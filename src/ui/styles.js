@@ -3,11 +3,17 @@
 // own paper (light) and chalkboard (dark) palettes.
 
 import { BOARD_FONT_FILES } from '../core/board-fonts.js'
+import { writesVietnamese } from '../core/vietnamese.js'
 
 // The bundled handwriting fonts first (Caveat for Latin, LXGW WenKai GB for
 // Chinese, served by the host's font route); the per-OS handwriting and Kaiti
 // stack covers characters outside their subsets.
 export const BOARD_FONT = "'Aha Hand Latin','Aha Hand','Segoe Print','Ink Free','Bradley Hand','Chalkboard SE','Noteworthy','Comic Sans MS','LXGW WenKai','Kaiti SC','STKaiti','KaiTi','楷体',cursive"
+// A board written in Vietnamese: Patrick Hand for every Latin letter, since
+// Caveat lacks the tone-marked vowels and a word must not mix two hands
+// (core/vietnamese.js decides, data-script=vi marks the board).
+export const BOARD_FONT_VI = BOARD_FONT.replace("'Aha Hand Latin'", "'Aha Hand Vietnamese'")
+export const boardFontFor = text => (writesVietnamese(text) ? BOARD_FONT_VI : BOARD_FONT)
 
 // Relative URLs resolve against the page, like the plugin's other routes.
 // Each slice downloads only when a character in its range is drawn.
@@ -426,6 +432,7 @@ a.aha-btn{text-decoration:none}
 /* ── the board ─────────────────────────────────────────────────────────── */
 .aha-board{--desk:#ecebe4;--ink:#23262f;--ink-soft:#4a4f5c;--head:#1f4fb8;--marker:rgba(255,214,79,.62);--accent:#d64545;--accent2:#2f9e6e;--paper:#fdfcf8;--grid:rgba(40,50,80,.05);--note:#fff7da;--note-line:#e9c45a;--pencil:#c98a2c;
   position:relative;flex:1 1 auto;min-height:0;container-type:inline-size;container-name:board;background:var(--paper);background-image:radial-gradient(var(--grid) 1px,transparent 1.2px);background-size:22px 22px;color:var(--ink);font-family:${BOARD_FONT};overflow:hidden}
+.aha-board[data-script=vi]{font-family:${BOARD_FONT_VI}}
 .aha-board[data-font=standard]{font-family:inherit}
 .aha-board[data-theme=dark]{--desk:#141a17;--ink:#ecebe4;--ink-soft:#c9c8bf;--head:#9cc2ff;--marker:rgba(214,178,58,.45);--accent:#ff8a80;--accent2:#7fd6a8;--paper:#1d2622;--grid:rgba(255,255,255,.05);--note:#2a3530;--note-line:#8f7a2f;--pencil:#e7c27a}
 .aha-boardScroll{position:absolute;inset:0;overflow:auto;padding:22px 30px 40px}

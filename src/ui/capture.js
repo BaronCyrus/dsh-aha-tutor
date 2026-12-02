@@ -6,6 +6,7 @@
 // KaTeX's rules and strokes) and draws it on a canvas. It covers the CSS the
 // board uses, not CSS at large.
 
+import { handFamilies } from '../core/vietnamese.js'
 import { fitFormula } from './board/fit.js'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -100,7 +101,7 @@ export async function settleFonts(root, { timeoutMs = 10000 } = {}) {
   const fonts = document.fonts
   if (!fonts) return
   const text = (root.textContent ?? '').slice(0, 20000)
-  const wanted = ['Aha Hand Latin', 'Aha Hand'].map(family => fonts.load?.(`20px '${family}'`, text).catch(() => undefined))
+  const wanted = handFamilies(text).map(family => fonts.load?.(`20px '${family}'`, text).catch(() => undefined))
   await Promise.race([Promise.all([...wanted, fonts.ready]), new Promise(resolve => { setTimeout(resolve, timeoutMs) })])
 }
 

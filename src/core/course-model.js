@@ -44,7 +44,9 @@ export function materialsTitle(titles, language = 'zh-CN') {
   const names = (titles ?? []).map(title => text(title, 200)).filter(Boolean)
   if (names.length <= 4) return names.join(' + ')
   const first = `${names[0]} + ${names[1]}`
-  return /^zh/iu.test(String(language)) ? `${first} 等 ${names.length} 份资料` : `${first} and ${names.length - 2} more`
+  if (/^zh/iu.test(String(language))) return `${first} 等 ${names.length} 份资料`
+  if (/^vi/iu.test(String(language))) return `${first} và ${names.length - 2} tài liệu khác`
+  return `${first} and ${names.length - 2} more`
 }
 
 function list(value, max, mapper) {

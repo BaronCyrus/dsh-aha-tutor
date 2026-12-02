@@ -5,6 +5,7 @@ import { conceptIndex, findLesson, LIMITS } from '../core/course-model.js'
 import { boundChunks } from '../core/lesson-sources.js'
 import { summarizeForPrompt } from '../core/mastery.js'
 import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages } from '../core/retrieval.js'
+import { writesVietnamese } from '../core/vietnamese.js'
 
 export const EMPTY_PROFILE = Object.freeze({ name: '', background: '', goals: [], strengths: [], weaknesses: [], preferences: {}, notes: [], updatedAt: null })
 
@@ -124,7 +125,7 @@ export function materialLanguage(chunks) {
   const latin = (sample.match(/[a-z]/giu) ?? []).length
   const top = Math.max(han, kana, hangul, latin)
   if (!top) return null
-  if (top === latin) return 'en'
+  if (top === latin) return writesVietnamese(sample) ? 'vi' : 'en'
   if (top === hangul) return 'ko'
   return kana > han / 4 ? 'ja' : 'zh-CN'
 }

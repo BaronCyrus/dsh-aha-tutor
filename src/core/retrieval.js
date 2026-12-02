@@ -11,8 +11,10 @@ const CJK_NUMBER_AFTER = /([一-鿿])\s?(\d{1,4})/gu
 const CJK_NUMBER_BEFORE = /(\d{1,4})\s?([一-鿿])/gu
 const LATIN_NUMBERED = /\b(example|exercise|problem|question|figure|fig|table|section|chapter|unit|lesson|page)\.?\s?(\d{1,4})\b/gu
 
+// Composed first: a PDF may write "ệ" as e plus combining marks, which the
+// word pattern would cut, and a query typed composed would never match it.
 export function tokenize(value) {
-  const textValue = String(value ?? '').toLowerCase()
+  const textValue = String(value ?? '').normalize('NFC').toLowerCase()
   const tokens = []
   for (const run of textValue.match(CJK_RUN) ?? []) {
     if (run.length === 1) tokens.push(run)

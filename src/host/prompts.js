@@ -3,6 +3,8 @@
 // the host repairs and normalizes them, so the prompts optimize for teaching
 // quality first and format second.
 
+import { vietnameseLetters } from '../core/vietnamese.js'
+
 const LANGUAGE_NAMES = Object.freeze({
   'zh-CN': 'Simplified Chinese (简体中文)',
   'zh-TW': 'Traditional Chinese (繁體中文)',
@@ -12,6 +14,7 @@ const LANGUAGE_NAMES = Object.freeze({
   fr: 'French',
   de: 'German',
   es: 'Spanish',
+  vi: 'Vietnamese (Tiếng Việt)',
 })
 
 export function languageName(code) {
@@ -20,12 +23,17 @@ export function languageName(code) {
   return LANGUAGE_NAMES[base] ?? (code ? String(code) : 'the learner\'s language')
 }
 
-// Course content follows the language the learner wrote in.
+// Course content follows the language the learner wrote in. Vietnamese wins
+// over Chinese when it has at least as many of its own letters as there are
+// Chinese characters ("H\u1ecdc ti\u1ebfng Trung: \u4f60\u597d" is a Vietnamese learner's goal).
 export function detectLanguage(textValue, fallback = 'zh-CN') {
   const value = String(textValue ?? '')
   if (/[\u3040-\u30ff]/u.test(value)) return 'ja'
   if (/[\uac00-\ud7af]/u.test(value)) return 'ko'
-  if (/[\u4e00-\u9fff]/u.test(value)) return 'zh-CN'
+  const han = (value.match(/[\u4e00-\u9fff]/gu) ?? []).length
+  const viet = vietnameseLetters(value)
+  if (viet && viet >= han) return 'vi'
+  if (han) return 'zh-CN'
   if (/[a-z]{3,}/iu.test(value)) return 'en'
   return fallback
 }

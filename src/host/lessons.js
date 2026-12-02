@@ -848,7 +848,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     if (recommendation.action === 'remediate' && !alreadyRemedial) {
       const weak = row.lesson.concepts.filter(concept => recommendation.conceptIds.includes(concept.id))
       inserted = insertLesson(course, lessonId, {
-        title: `${course.language?.startsWith('zh') ? '巩固：' : 'Revisit: '}${weak.map(concept => concept.name).join(course.language?.startsWith('zh') ? '、' : ', ') || row.lesson.title}`,
+        title: remedialTitle(course.language, weak.map(concept => concept.name), row.lesson.title),
         summary: row.lesson.summary,
         objectives: row.lesson.objectives,
         concepts: weak,
@@ -1173,6 +1173,15 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   }
 
   return Object.freeze({ get, prepare, ask, reexplain, challenge, challengeItem, explainItem, handout, record, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
+}
+
+// The title of a lesson inserted to revisit weak concepts, in the course's
+// language; the lesson's own title when no concept is named.
+export function remedialTitle(language, names, fallback) {
+  const code = String(language ?? '')
+  if (code.startsWith('zh')) return `巩固：${names.join('、') || fallback}`
+  if (code.startsWith('vi')) return `Ôn lại: ${names.join(', ') || fallback}`
+  return `Revisit: ${names.join(', ') || fallback}`
 }
 
 // The unit's concepts the learner is weakest on: tried, and below 70% or with

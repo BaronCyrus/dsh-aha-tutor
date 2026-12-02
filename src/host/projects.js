@@ -16,6 +16,34 @@ const READ_LIMIT_BYTES = 200 * 1024
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', '.idea', '.vscode', 'dist', 'build', '.next'])
 const TEXT_FILE = /\.(md|txt|py|ipynb|js|mjs|ts|tsx|jsx|json|csv|tsv|sql|r|java|c|cc|cpp|h|hpp|cs|go|rs|rb|php|swift|kt|html|css|scss|yaml|yml|toml|ini|sh|ps1|tex)$/iu
 
+// The headings and closing note of a project's PROJECT.md, and what the
+// workspace session is opened with (ask), in the course's language.
+export function briefWords(language, courseTitle) {
+  const code = String(language ?? '')
+  if (code.startsWith('zh')) {
+    return {
+      milestones: '## 里程碑',
+      rubric: '## 评分标准',
+      from: `> 来自课程「${courseTitle}」。完成后回到「开窍」提交，AI 老师会按评分标准点评。`,
+      ask: title => `我在做课程「${courseTitle}」里的实战项目「${title}」。请先阅读 PROJECT.md，帮我规划步骤，然后一步一步陪我完成。不要直接给出完整答案，先让我尝试，在我卡住时再提示。`,
+    }
+  }
+  if (code.startsWith('vi')) {
+    return {
+      milestones: '## Các mốc',
+      rubric: '## Tiêu chí chấm',
+      from: `> Thuộc khóa học "${courseTitle}". Làm xong, hãy nộp trong Aha Tutor để được nhận xét theo tiêu chí chấm.`,
+      ask: title => `Mình đang làm dự án "${title}" trong khóa học "${courseTitle}". Hãy đọc PROJECT.md trước, giúp mình lên kế hoạch các bước, rồi hướng dẫn mình làm từng bước một. Đừng đưa ngay lời giải hoàn chỉnh; để mình thử trước và gợi ý khi mình bí.`,
+    }
+  }
+  return {
+    milestones: '## Milestones',
+    rubric: '## Rubric',
+    from: `> From the course "${courseTitle}". When you are done, submit it in Aha Tutor for a rubric-based review.`,
+    ask: title => `I'm working on the project "${title}" from my course "${courseTitle}". Read PROJECT.md first, help me plan the steps, then guide me through them one at a time. Don't hand me the full solution; let me try first and give hints when I'm stuck.`,
+  }
+}
+
 export function createProjects({ store, llm, jobs, courses, projectsRoot = resolveProjectsRoot(), now = () => new Date() }) {
   async function find(courseId, projectId) {
     const course = await courses.readCourse(courseId)
@@ -44,19 +72,19 @@ export function createProjects({ store, llm, jobs, courses, projectsRoot = resol
     const { course, project } = await find(courseId, projectId)
     const folder = folderOf(course, project)
     await mkdir(folder, { recursive: true })
-    const zh = String(course.language).startsWith('zh')
+    const words = briefWords(course.language, course.title)
     const brief = [
       `# ${project.title}`,
       '',
       project.brief,
       '',
-      zh ? '## 里程碑' : '## Milestones',
+      words.milestones,
       ...project.milestones.map((item, index) => `${index + 1}. **${item.title}** ${item.detail ?? ''}`.trim()),
       '',
-      zh ? '## 评分标准' : '## Rubric',
+      words.rubric,
       ...project.rubric.map(item => `- ${item.criterion} (${item.points}) ${item.detail ?? ''}`.trim()),
       '',
-      zh ? `> 来自课程「${course.title}」。完成后回到「开窍」提交，AI 老师会按评分标准点评。` : `> From the course "${course.title}". When you are done, submit it in Aha Tutor for a rubric-based review.`,
+      words.from,
       '',
     ].join('\n')
     const files = [{ path: 'PROJECT.md', content: brief }, ...project.starterFiles]
@@ -76,10 +104,7 @@ export function createProjects({ store, llm, jobs, courses, projectsRoot = resol
       await writeFileAtomic(target, file.content)
       written.push(path)
     }
-    const prompt = zh
-      ? `我在做课程「${course.title}」里的实战项目「${project.title}」。请先阅读 PROJECT.md，帮我规划步骤，然后一步一步陪我完成。不要直接给出完整答案，先让我尝试，在我卡住时再提示。`
-      : `I'm working on the project "${project.title}" from my course "${course.title}". Read PROJECT.md first, help me plan the steps, then guide me through them one at a time. Don't hand me the full solution; let me try first and give hints when I'm stuck.`
-    return { path: folder, written, prompt, title: project.title }
+    return { path: folder, written, prompt: words.ask(project.title), title: project.title }
   }
 
   async function readWorkspace(folder) {

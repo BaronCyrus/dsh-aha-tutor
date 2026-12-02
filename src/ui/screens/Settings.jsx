@@ -51,6 +51,8 @@ export function SettingsScreen() {
 
   const lang = language === 'zh' ? 'zh-CN' : 'en'
   const matchingVoices = voices.filter(voice => voice.lang.toLowerCase().startsWith(lang.split('-')[0]))
+  const otherVoices = voices.filter(voice => !matchingVoices.includes(voice))
+  const voiceOption = voice => <option key={voice.id} value={voice.id}>{voice.name} · {voice.lang}{voice.local ? '' : ' ☁'}</option>
   const provider = settings.ttsProvider ?? 'openai'
   const fields = (settings.fields?.[provider] ?? []).filter(field => !field.secret)
   const providerConfig = settings.tts?.[provider] ?? {}
@@ -114,7 +116,9 @@ export function SettingsScreen() {
         <label className="aha-label">{t('browserVoice')}
           <select className="aha-select" value={settings.voiceId ?? ''} onChange={event => setVoiceId(event.currentTarget.value)}>
             <option value="">{t('autoVoice')}{pickVoice(lang) ? ` (${pickVoice(lang).name})` : ''}</option>
-            {(matchingVoices.length ? matchingVoices : voices).map(voice => <option key={voice.id} value={voice.id}>{voice.name} · {voice.lang}{voice.local ? '' : ' ☁'}</option>)}
+            {(matchingVoices.length ? matchingVoices : voices).map(voiceOption)}
+            {/* Voices of other languages (a Vietnamese voice for Vietnamese courses) stay reachable; Auto already picks one by each course's language. */}
+            {matchingVoices.length && otherVoices.length ? <optgroup label={t('otherLanguageVoices')}>{otherVoices.map(voiceOption)}</optgroup> : null}
           </select>
         </label>
         {browserSpeechAvailable() && !matchingVoices.length ? <p className="aha-hint">{t('noVoiceForLanguage')}</p> : null}

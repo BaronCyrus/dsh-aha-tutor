@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { BOARD_FONT_FILES } from '../src/core/board-fonts.js'
+import { estimateSpeechMs } from '../src/core/board-script.js'
 import { materialsTitle } from '../src/core/course-model.js'
 import { pictureAsk } from '../src/core/pictures.js'
 import { tokenize } from '../src/core/retrieval.js'
@@ -60,6 +61,22 @@ test('copy the host writes itself follows a Vietnamese course', () => {
   assert.equal(pictureAsk('solve', 'vi'), 'Giúp mình giải bài trong ảnh')
   assert.equal(pictureAsk('solve', 'zh-CN'), '帮我解图里的题')
   assert.equal(pictureAsk('solve', 'fr'), 'Help me solve the problem in the picture')
+})
+
+test('Vietnamese narration is timed by its syllables, not spelled out word by word', () => {
+  // 16 syllables, a comma and a full stop: about 4 s at the syllable rate a
+  // Chinese narration is timed by. Short words with marked vowels (từ, vận,
+  // tốc, độ) were taken for abbreviations and spelled, which made the board
+  // write about three times slower than the voice and catch up in bursts.
+  const sentence = 'Trước hết, hãy tính vận tốc trung bình từ giây thứ hai đến giây thứ ba.'
+  const ms = estimateSpeechMs(sentence)
+  assert.ok(ms > 3500 && ms < 5500, `${ms} ms`)
+  assert.equal(estimateSpeechMs(sentence.normalize('NFD')), ms)
+  assert.ok(Math.abs(estimateSpeechMs('vận tốc') - estimateSpeechMs('速度')) <= 1, 'a Vietnamese syllable takes as long as a Chinese one')
+  // Other languages' accented words are words, not abbreviations.
+  assert.ok(estimateSpeechMs('été') < estimateSpeechMs('ETE'), 'été is a word')
+  assert.equal(estimateSpeechMs('Photosynthesis'), Math.round(1000 / 2.6))
+  assert.ok(estimateSpeechMs('DNA') > estimateSpeechMs('Photosynthesis'), 'DNA is still spelled out')
 })
 
 function rangeSet(unicodeRange) {

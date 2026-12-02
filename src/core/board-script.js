@@ -9,6 +9,7 @@
 import { normalizeItem, text } from './course-model.js'
 import { normalizePlot, plotToSource, plotToText, rawFormulas } from './plot.js'
 import { repairSvg, svgProblems } from './svg-check.js'
+import { writesVietnamese } from './vietnamese.js'
 
 export const BOARD_LIMITS = Object.freeze({
   steps: 48,
@@ -272,7 +273,8 @@ const DIGIT_MS = SYLLABLE_MS * 0.85
 const WORD_MS = 1000 / 2.6
 // Short capitals and words without a vowel are spelled out: DNA, kJ, ln.
 const LETTER_MS = 350
-const spelled = word => [...word].length <= 4 && (word === word.toUpperCase() || !/[aeiouy]/iu.test(word))
+// A vowel with a mark (é, ư, ộ) is a vowel: "từ" and "vận" are words.
+const spelled = word => [...word].length <= 4 && (word === word.toUpperCase() || !/[aeiouy]/iu.test(word.normalize('NFD')))
 const MID_PAUSE_MS = 300
 const END_PAUSE_MS = 400
 
@@ -307,9 +309,12 @@ function numberSyllables(token) {
 // How long a narration takes to say at this rate: Chinese characters, words
 // in other scripts, numbers, symbols and abbreviations as they are read out
 // ("298" is five syllables, "ln10≈2.303" is not one word, DNA is three
-// letters) and the pauses at punctuation.
+// letters) and the pauses at punctuation. Vietnamese writes one syllable per
+// word and is spoken about as fast as Chinese, so its words are timed as
+// syllables, not as English words.
 export function estimateSpeechMs(value, rate = 1) {
-  let rest = String(value ?? '')
+  let rest = String(value ?? '').normalize('NFC')
+  const wordMs = writesVietnamese(rest) ? SYLLABLE_MS : WORD_MS
   let digits = 0
   rest = rest.replace(NUMBER, token => {
     digits += numberSyllables(token)
@@ -335,7 +340,7 @@ export function estimateSpeechMs(value, rate = 1) {
     if (spelled(word)) letters += [...word].length
     else words += 1
   }
-  const ms = (cjk + symbols) * SYLLABLE_MS + digits * DIGIT_MS + words * WORD_MS + letters * LETTER_MS + pauses
+  const ms = (cjk + symbols) * SYLLABLE_MS + digits * DIGIT_MS + words * wordMs + letters * LETTER_MS + pauses
   return Math.round(ms / Math.max(0.5, Math.min(2, rate || 1)))
 }
 
@@ -371,9 +376,11 @@ const sum = values => values.reduce((total, value) => total + value, 0)
 
 // Writing should finish a little before the narration it goes with, so the
 // last words land on a complete board. It speeds up at most to 0.35 of its
-// natural time and slows down at most to 1.6 times it.
+// natural time and slows down at most to 3 times it: a short heading over a
+// long sentence is written slowly rather than finished early, which left the
+// board still for seconds until the voice reached the next op.
 const WRITE_LEAD = 0.85
-const writeScale = (target, total) => (total > 0 ? Math.min(1.6, Math.max(0.35, target / total)) : 1)
+const writeScale = (target, total) => (total > 0 ? Math.min(3, Math.max(0.35, target / total)) : 1)
 
 // The sentence of the narration each op of a synced step is written during,
 // given how many sentences there are; null for an unsynced step.

@@ -276,7 +276,15 @@ test('a synced step gives each sentence\'s ops the time until the next sentence 
 
   // A sentence that writes nothing lends its time to the ops before it.
   const roomy = stepTiming({ say: step.say, ops: [{ t: 'svg', svg: '<svg/>', at: 0 }, { t: 'note', text: '斜率 = 速度', at: 2 }] }, { sentenceMs })
-  assert.equal(roomy.writeMs[0], Math.round(2200 * Math.min(1.6, (4300 * 0.85) / 2200)))
+  assert.equal(roomy.writeMs[0], Math.round(2200 * Math.min(3, (4300 * 0.85) / 2200)))
+
+  // A short heading over a long sentence is written slowly enough to fill
+  // most of it (up to three times its natural time), instead of finishing
+  // early and leaving the board still until the voice reaches the next op.
+  const heading = { t: 'h', text: 'Tổng kết bài học', at: 0 }
+  const long = stepTiming({ say: 'Một. Hai.', ops: [heading, { t: 'p', text: 'x', at: 1 }] }, { sentenceMs: [3809, 15850] })
+  assert.equal(long.writeMs[0], Math.round(estimateWriteMs(heading) * 3))
+  assert.ok(long.writeMs[0] <= 3809 * 0.85)
 
   // Real audio stretches the sentences; unsynced steps keep one speed.
   const stretched = stepTiming(step, { sentenceMs, speechMs: 13800 })

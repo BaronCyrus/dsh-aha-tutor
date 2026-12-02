@@ -188,8 +188,8 @@ test('the board fonts ship with their licenses, stay small and are all declared'
     total += entry.bytes
     assert.ok(STYLE.includes(`api/aha-tutor/font?f=${entry.file}`), `${entry.file} has an @font-face rule`)
   }
-  for (const license of ['OFL-LXGWWenKaiGB.txt', 'OFL-Caveat.txt']) assert.ok(existsSync(join(root, 'assets', 'fonts', license)), `${license} ships with the fonts`)
+  for (const license of ['OFL-LXGWWenKaiGB.txt', 'OFL-Caveat.txt', 'OFL-PatrickHand.txt']) assert.ok(existsSync(join(root, 'assets', 'fonts', license)), `${license} ships with the fonts`)
   assert.ok(total < 2.5 * 1024 * 1024, `the fonts add ${total} bytes`)
-  assert.deepEqual([...new Set(BOARD_FONT_FILES.map(entry => entry.family))], ['Aha Hand Latin', 'Aha Hand'])
+  assert.deepEqual([...new Set(BOARD_FONT_FILES.map(entry => entry.family))], ['Aha Hand Latin', 'Aha Hand Vietnamese', 'Aha Hand'])
   assert.equal(readdirSync(join(root, 'assets', 'fonts')).filter(name => name.endsWith('.woff2')).length, BOARD_FONT_FILES.length, 'no stray font files')
 })

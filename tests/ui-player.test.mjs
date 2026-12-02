@@ -329,7 +329,9 @@ test('in a synced step each op waits for its sentence, and the board highlights 
   const plain = harness()
   plain.player.setSteps([{ id: 's1', say, ops: [{ id: 'o1', t: 'p', text: '一' }, { id: 'o2', t: 'p', text: '二' }] }], { done: true })
   plain.player.play()
-  await plain.advance(1500)
+  // Two short ops stretched over the narration (at most three times their
+  // natural 450 ms each), with no sentence ever reported.
+  await plain.advance(3000)
   assert.equal(plain.player.state.op, 2, 'both ops are written without waiting for the second sentence')
   assert.deepEqual(plain.player.state.now, [])
 })
@@ -491,4 +493,60 @@ test('the side panel tracks goals and lists what was said, with questions', () =
 
   const corrected = transcriptEntries([main[0], { id: 'a3_s1', say: '这里错了', aside: true }], 1, [{ id: 'a3', kind: 'correction', label: '订正：漏了负根', streaming: false, steps: [{ id: 'a3_s1' }] }])
   assert.deepEqual(corrected.map(entry => [entry.kind, entry.text]), [['say', '开场'], ['correction', '订正：漏了负根'], ['say', '这里错了']])
+})
+
+test('the board learns how fast the voice really speaks and writes to that pace', async () => {
+  // A voice 2.5 times slower than the estimate (an Edge voice with a pause at
+  // the end of each sentence). Writing paced by the estimate finished each
+  // sentence's ops early and left the board still until the next sentence.
+  const sentence = 'Trước hết, hãy tính vận tốc trung bình từ giây thứ hai đến giây thứ ba.'
+  const say = `${sentence} ${sentence} ${sentence}`
+  const text = 'Vận tốc trung bình bằng quãng đường chia thời gian'
+  const step = id => ({ id, say, ops: [0, 1, 2].map(at => ({ id: `${id}o${at}`, t: 'p', text, at })) })
+  const estimate = estimateSpeechMs(sentence)
+  const slow = estimate * 2.5
+  // How long op `op` takes to write once its sentence has been reached.
+  const writing = async ({ player, advance }, op) => {
+    let ms = 0
+    while (player.state.op <= op && ms < 60000) { await advance(50); ms += 50 }
+    return ms
+  }
+
+  const fresh = harness()
+  fresh.player.setSteps([step('a')], { done: true })
+  fresh.player.play()
+  fresh.options[0].onSentence(0, 3)
+  const unlearned = await writing(fresh, 0)
+
+  const learning = harness()
+  learning.player.setSteps([step('a'), step('b')], { done: true })
+  learning.player.play()
+  learning.options[0].onSentence(0, 3)
+  await learning.advance(slow)
+  learning.options[0].onSentence(1, 3)
+  const learned = await writing(learning, 1)
+  assert.ok(learned > unlearned * 1.4, `the second sentence's op is written to the slower voice (${learned} vs ${unlearned} ms)`)
+
+  // The next step starts at the learned pace.
+  learning.player.next()
+  learning.options[1].onSentence(0, 3)
+  const nextStep = await writing(learning, 0)
+  assert.ok(nextStep > unlearned * 1.4, `and so does the next step (${nextStep} vs ${unlearned} ms)`)
+})
+
+test('a long op is redrawn as it is written, at any frame rate', async () => {
+  // Progress was compared with the previous frame's, not the last one shown:
+  // an op written over more than 8 s at 60 Hz (3.5 s at 144 Hz) moved less
+  // than the threshold each frame and was never redrawn until the next op.
+  const say = 'Một câu rất dài để bảng viết chậm một đoạn ghi chú dài trên bảng.'.repeat(6)
+  const steps = [{ id: 's1', say, ops: [{ id: 'o1', t: 'note', text: 'Một đoạn ghi chú dài '.repeat(12) }] }]
+  const { player, advance, snapshots } = harness()
+  player.setSteps(steps, { done: true })
+  player.play()
+  await advance(1000)
+  const shown = () => snapshots.filter(snapshot => snapshot.op === 0 && snapshot.status === 'playing').map(snapshot => snapshot.progress)
+  const before = shown().at(-1) ?? 0
+  await advance(4000)
+  const after = shown().at(-1) ?? 0
+  assert.ok(after - before > 0.05, `the board was told the op moved on (${before} → ${after})`)
 })

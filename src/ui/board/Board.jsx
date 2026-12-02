@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { defaultValues, formatPlotNumber, plotCurveLabels } from '../../core/plot.js'
+import { handFamilies, writesVietnamese } from '../../core/vietnamese.js'
 import { chartSvg } from '../charts.js'
 import { useApp } from '../hooks.js'
 import { TeX } from '../math.jsx'
@@ -606,9 +607,10 @@ export function Board({ steps, position, theme = 'light', font = 'hand', bufferi
   const { t } = useApp()
   const layout = useMemo(() => layoutBoard(steps), [steps])
   const text = useMemo(() => (font === 'hand' ? boardText(steps) : ''), [steps, font])
+  const script = writesVietnamese(text) ? 'vi' : undefined
   useEffect(() => {
     if (!text || typeof document === 'undefined' || !document.fonts?.load) return
-    for (const family of ['Aha Hand Latin', 'Aha Hand']) document.fonts.load(`20px '${family}'`, text).catch(() => undefined)
+    for (const family of handFamilies(text)) document.fonts.load(`20px '${family}'`, text).catch(() => undefined)
   }, [text])
   const opMeta = useMemo(() => {
     const meta = new Map()
@@ -649,7 +651,7 @@ export function Board({ steps, position, theme = 'light', font = 'hand', bufferi
   const pencil = activeOp && position && position.progress < 1 && PENCIL_OPS.has(activeOp.t) ? position : null
   const View = view === 'pages' ? PagedView : CanvasView
 
-  return <div className="aha-board" data-theme={theme} data-font={font} data-view={view === 'pages' ? 'pages' : 'canvas'}>
+  return <div className="aha-board" data-theme={theme} data-font={font} data-script={script} data-view={view === 'pages' ? 'pages' : 'canvas'}>
     <View board={board} layout={layout} position={position} activePage={activePage} pencil={pencil} cover={cover} />
     {buffering ? <div className="aha-buffering"><span className="aha-spinner" />{bufferingLabel}</div> : null}
   </div>
@@ -668,10 +670,11 @@ export function BoardSheets({ steps, title = '', theme = 'light', font = 'hand',
     for (const step of steps) for (const op of step.ops) if (op.t === 'mark') byOp.set(op.ref, [...(byOp.get(op.ref) ?? []), { id: op.id, style: op.style, reveal: 1 }])
     return byOp
   }, [steps])
+  const script = useMemo(() => (font === 'hand' && writesVietnamese(boardText(steps)) ? 'vi' : undefined), [steps, font])
   const pages = layout.pages.filter(page => page.columns.some(column => column.length))
   return pages.map((page, index) => {
     const heading = page.title || (index === 0 ? title : '')
-    return <div key={index} className="aha-board aha-exportPage" data-theme={theme} data-font={font} data-sheet={index}>
+    return <div key={index} className="aha-board aha-exportPage" data-theme={theme} data-font={font} data-script={script} data-sheet={index}>
       {heading ? <h2 className="aha-boardTitle"><span><Inline text={heading} /></span></h2> : null}
       <div className="aha-cols">
         {page.columns.map((column, columnIndex) => <div className="aha-colBody" key={columnIndex}>

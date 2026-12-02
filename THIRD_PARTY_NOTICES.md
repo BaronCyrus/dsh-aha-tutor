@@ -19,6 +19,7 @@ The board's handwriting fonts in `assets/fonts/` are subsets converted to WOFF2 
 | --- | --- | --- |
 | [LXGW WenKai GB](https://github.com/lxgw/LxgwWenkaiGB) 1.530 Regular, cut to GB 2312 and CJK punctuation | Chinese handwriting on the board | SIL OFL 1.1 (`assets/fonts/OFL-LXGWWenKaiGB.txt`); its additional permission keeps the name for web-delivery subsets |
 | [Caveat](https://github.com/googlefonts/caveat) 400, Latin (via [@fontsource/caveat](https://fontsource.org/fonts/caveat) 5.3.0) | Latin letters and digits on the board | SIL OFL 1.1 (`assets/fonts/OFL-Caveat.txt`) |
+| [Patrick Hand](https://github.com/google/fonts/tree/main/ofl/patrickhand) 400, Latin and Vietnamese (via [@fontsource/patrick-hand](https://fontsource.org/fonts/patrick-hand) 5.3.0) | Latin letters on boards written in Vietnamese, whose tone-marked vowels Caveat lacks | SIL OFL 1.1 (`assets/fonts/OFL-PatrickHand.txt`) |
 
 DeepSeek Harness packages (`@deepseek-ai/*`) and React are provided by the DSH runtime and are not redistributed.
 

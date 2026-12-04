@@ -14,13 +14,6 @@ const VOICE_WAIT_MS = 3000
 // How much faster than planned the board writes what it still owes once the
 // voice has reached a later sentence with ops of its own, or has finished.
 const CATCH_UP = 2.5
-// The voice's real pace against the estimate, learned from the time between
-// the sentences it reports: an Edge voice says Vietnamese about 2.5 times
-// slower than estimated, with a pause after each sentence. Each sentence
-// moves the pace halfway to what was measured, within these bounds.
-const PACE_MIN = 0.5
-const PACE_MAX = 4
-const PACE_STEP = 0.5
 
 const total = values => values.reduce((sum, value) => sum + value, 0)
 
@@ -32,8 +25,6 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
   let steps = []
   let complete = false
   let rate = 1
-  // Real duration / estimated duration of the voice's sentences so far.
-  let pace = 1
   let handle = null
   let run = null
   const answered = new Set()
@@ -52,14 +43,7 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
     return run.step.ops.filter((op, index) => index <= state.op && run.owners[index] === state.sentence).map(op => (op.t === 'mark' ? op.ref : op.id))
   }
   const snapshot = () => ({ ...state, total: steps.length, complete, rate, step: steps[state.index] ?? null, now: nowOps() })
-  // The progress the board was last told: a frame compares with it, not with
-  // the frame before, or an op written slowly (more than 8 s at 60 Hz) moves
-  // less than the threshold every frame and is never redrawn.
-  let shownProgress = 0
-  const emit = () => {
-    shownProgress = state.progress
-    onChange?.(snapshot())
-  }
+  const emit = () => onChange?.(snapshot())
 
   function stopLoop() {
     if (handle !== null) cancel(handle)
@@ -80,15 +64,13 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
     state.sentence = 0
     state.status = 'playing'
     const sentences = captionSentences(step.say).map(spokenText)
-    const estimates = sentences.map(sentence => estimateSpeechMs(sentence, rate))
-    const sentenceMs = estimates.map(ms => ms * pace)
+    const sentenceMs = sentences.map(sentence => estimateSpeechMs(sentence, rate))
     const timing = stepTiming(step, { rate, sentenceMs })
     // Synced steps write each op when its sentence starts (see tick).
     const owners = opSentences(step, sentences.length)
     // offset: time spent waiting for the voice to start, which the step's
     // clock leaves out. tracked: the voice reports each sentence it starts.
-    // heardAt: the step's clock when each sentence was reported.
-    run = { step, timing, estimates, sentenceMs, heardAt: [], owners, startedAt: now(), elapsedBefore: 0, offset: 0, speechDone: !step.say, silent: false, silentUntil: null, token: {}, sentences, exactSentence: false, heardSentence: 0, tracked: false, synced: Boolean(owners), written: 0, lastTime: 0, finishAt: null }
+    run = { step, timing, sentenceMs, owners, startedAt: now(), elapsedBefore: 0, offset: 0, speechDone: !step.say, silent: false, silentUntil: null, token: {}, sentences, exactSentence: false, heardSentence: 0, tracked: false, synced: Boolean(owners), written: 0, lastTime: 0, finishAt: null }
     const token = run.token
     if (step.say) {
       const spoken = speech?.speak(spokenText(step.say), {
@@ -100,7 +82,6 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
         // (see sentenceAt).
         onSentence: index => {
           if (!run || run.token !== token) return
-          learnPace(index)
           run.exactSentence = true
           run.heardSentence = index
           if (state.sentence !== index) {
@@ -127,29 +108,6 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
     }
     emit()
     loop()
-  }
-
-  // A sentence reported right after the one before it tells how long that
-  // one really took. The pace moves toward it, and the sentences still to
-  // come in a synced step are timed by the new pace. Ops of the sentences
-  // already reached keep their times, so what is written never jumps.
-  function learnPace(index) {
-    // A sentence a system voice says in pieces is reported once per piece:
-    // its start is the first report.
-    if (run.heardAt[index] !== undefined) return
-    const at = elapsed() - run.offset
-    const before = run.heardAt[index - 1]
-    run.heardAt[index] = at
-    if (before === undefined) return
-    const measured = at - before
-    const estimate = run.estimates[index - 1]
-    if (!(measured > 0) || !(estimate > 0)) return
-    pace = Math.min(PACE_MAX, Math.max(PACE_MIN, pace + (measured / estimate - pace) * PACE_STEP))
-    if (!run.synced) return
-    run.sentenceMs = run.estimates.map((ms, sentence) => (sentence < index && run.heardAt[sentence + 1] !== undefined && run.heardAt[sentence] !== undefined ? run.heardAt[sentence + 1] - run.heardAt[sentence] : ms * pace))
-    const previous = run.timing.writeMs
-    const timing = stepTiming(run.step, { rate, sentenceMs: run.sentenceMs })
-    run.timing = { ...timing, writeMs: timing.writeMs.map((ms, op) => (run.owners[op] < index ? previous[op] : ms)) }
   }
 
   // Which sentence is being spoken, estimated from the step's clock and how
@@ -217,7 +175,7 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
       }
       acc += writes[index]
     }
-    const changed = op !== state.op || Math.abs(progress - shownProgress) > 0.002 || sentence !== state.sentence
+    const changed = op !== state.op || Math.abs(progress - state.progress) > 0.002 || sentence !== state.sentence
     state.op = op
     state.sentence = sentence
     state.progress = Math.min(1, Math.max(0, progress))
@@ -327,9 +285,7 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
         run.elapsedBefore = time * ratio
         run.offset *= ratio
         run.startedAt = now()
-        run.estimates = run.sentences.map(sentence => estimateSpeechMs(sentence, nextRate))
-        run.sentenceMs = run.estimates.map(ms => ms * pace)
-        run.heardAt = run.heardAt.map(at => at * ratio)
+        run.sentenceMs = run.sentences.map(sentence => estimateSpeechMs(sentence, nextRate))
         run.timing = stepTiming(run.step, { rate: nextRate, sentenceMs: run.sentenceMs })
         run.written *= ratio
         run.lastTime = run.elapsedBefore - run.offset

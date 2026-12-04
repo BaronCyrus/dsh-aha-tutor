@@ -376,11 +376,9 @@ const sum = values => values.reduce((total, value) => total + value, 0)
 
 // Writing should finish a little before the narration it goes with, so the
 // last words land on a complete board. It speeds up at most to 0.35 of its
-// natural time and slows down at most to 3 times it: a short heading over a
-// long sentence is written slowly rather than finished early, which left the
-// board still for seconds until the voice reached the next op.
+// natural time and slows down at most to 1.6 times it.
 const WRITE_LEAD = 0.85
-const writeScale = (target, total) => (total > 0 ? Math.min(3, Math.max(0.35, target / total)) : 1)
+const writeScale = (target, total) => (total > 0 ? Math.min(1.6, Math.max(0.35, target / total)) : 1)
 
 // The sentence of the narration each op of a synced step is written during,
 // given how many sentences there are; null for an unsynced step.

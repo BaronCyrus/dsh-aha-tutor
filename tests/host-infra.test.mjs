@@ -593,31 +593,3 @@ test('a written working is asked for once per lesson, graded line by line and co
   assert.match(fix.user, /First wrong line: \$x\+3=4\$/u)
   assert.match(fix.user, /"style":"box"/u)
 })
-
-test('an OpenAI-compatible voice can name its own audio format', async () => {
-  // An Edge TTS proxy takes the OpenAI body but names formats the Edge way.
-  assert.deepEqual(PROVIDER_FIELDS.openai.find(field => field.key === 'format'), { key: 'format', default: 'mp3' })
-  const root = await temp()
-  const bodies = []
-  const fetchImpl = async (url, init) => {
-    bodies.push(JSON.parse(init.body))
-    return new Response(Buffer.from([0xff, 0xf3, 0x64, 0xc4]), { status: 200 })
-  }
-  try {
-    const tts = createTts({ cacheDir: join(root, 'tts-cache'), fetchImpl, getSecret: async () => 'sk-test' })
-    const edge = { baseUrl: 'https://tts.example.workers.dev/v1', model: 'm', voice: 'vi-VN-HoaiMyNeural', format: 'audio-24khz-48kbitrate-mono-mp3' }
-    await tts.synthesize({ provider: 'openai', config: edge, text: 'Xin chào' })
-    assert.equal(bodies[0].response_format, 'audio-24khz-48kbitrate-mono-mp3')
-    assert.equal(bodies[0].voice, 'vi-VN-HoaiMyNeural')
-    // Another format is other audio, not the cached one.
-    await tts.synthesize({ provider: 'openai', config: { ...edge, format: 'audio-24khz-96kbitrate-mono-mp3' }, text: 'Xin chào' })
-    assert.equal(bodies.length, 2)
-    // Left empty, the OpenAI name.
-    await tts.synthesize({ provider: 'openai', config: { ...edge, format: '' }, text: 'Xin chào' })
-    assert.equal(bodies[2].response_format, 'mp3')
-    // Only a format name: letters, digits and dashes.
-    await assert.rejects(tts.synthesize({ provider: 'openai', config: { ...edge, format: 'mp3", "x": "y' }, text: 'Xin chào' }), error => error instanceof TtsError && error.code === 'config')
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})

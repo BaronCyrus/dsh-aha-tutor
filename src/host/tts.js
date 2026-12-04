@@ -46,14 +46,10 @@ export const PROVIDER_FIELDS = Object.freeze({
     { key: 'voice', default: 'stella', options: [{ value: 'stella', label: 'deepseekVoiceStella' }, { value: 'tide', label: 'deepseekVoiceTide' }] },
     { key: 'apiKey', secret: true },
   ],
-  // Also any OpenAI-compatible service. `format` is its response_format for
-  // MP3: "mp3" for OpenAI, the Edge name (audio-24khz-48kbitrate-mono-mp3)
-  // for an Edge TTS proxy that takes the OpenAI body.
   openai: [
     { key: 'baseUrl', default: 'https://api.openai.com/v1' },
     { key: 'model', default: 'gpt-4o-mini-tts' },
     { key: 'voice', default: 'alloy' },
-    { key: 'format', default: 'mp3' },
     { key: 'apiKey', secret: true },
   ],
   volcengine: [
@@ -319,12 +315,10 @@ const synthesizers = {
     const base = checkEndpoint(config.baseUrl || 'https://api.openai.com/v1')
     const path = base.pathname.replace(/\/+$/u, '')
     const url = new URL(`${path}/audio/speech`, base)
-    const format = String(config.format || 'mp3')
-    if (!/^[a-z0-9][a-z0-9-]{0,63}$/iu.test(format)) throw new TtsError('config', 'TTS audio format must be a format name such as mp3')
     return send(url, {
       method: 'POST',
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-      body: JSON.stringify({ model: config.model || 'gpt-4o-mini-tts', input: text, voice: config.voice || 'alloy', response_format: format, speed: rateNumber(rate) }),
+      body: JSON.stringify({ model: config.model || 'gpt-4o-mini-tts', input: text, voice: config.voice || 'alloy', response_format: 'mp3', speed: rateNumber(rate) }),
     }, MAX_AUDIO_BYTES)
   },
 
@@ -465,7 +459,7 @@ export function createTts({ cacheDir, fetchImpl = globalThis.fetch, getSecret, l
   let pruning
 
   const cacheKey = (provider, config, rate, text) => createHash('sha256')
-    .update(JSON.stringify([provider, config.baseUrl ?? '', config.model ?? '', config.voice ?? '', config.cluster ?? '', config.region ?? '', rateNumber(rate), text, ...(config.format && config.format !== 'mp3' ? [config.format] : [])]))
+    .update(JSON.stringify([provider, config.baseUrl ?? '', config.model ?? '', config.voice ?? '', config.cluster ?? '', config.region ?? '', rateNumber(rate), text]))
     .digest('hex')
     .slice(0, 40)
 

@@ -24,6 +24,7 @@ test('a goal written in Vietnamese makes a Vietnamese course, not an English one
   // a Chinese learner's goal naming Vietnamese words stays Chinese.
   assert.equal(detectLanguage('Học tiếng Trung: 你好'), 'vi')
   assert.equal(detectLanguage('学越南语的问候 chào bạn'), 'zh-CN')
+  assert.equal(detectLanguage('汉 đ'), 'zh-CN')
   // French and pinyin share some accents, not Vietnamese's own letters.
   assert.equal(detectLanguage('Comprendre la dérivée à côté des limites'), 'en')
   assert.equal(detectLanguage('nǐ hǎo, xièxie'), 'en')
@@ -36,6 +37,7 @@ test('decomposed Vietnamese, as a PDF may give it, is still Vietnamese and still
   assert.notEqual(decomposed, VIETNAMESE)
   assert.equal(vietnameseLetters(decomposed), vietnameseLetters(VIETNAMESE))
   assert.equal(detectLanguage(decomposed), 'vi')
+  assert.equal(materialLanguage([{ text: decomposed }]), 'vi')
   assert.deepEqual(tokenize(decomposed), tokenize(VIETNAMESE))
   assert.ok(tokenize(decomposed).includes('đạo'))
 })
@@ -44,6 +46,19 @@ test('a material in Vietnamese is told apart from one in English', () => {
   const chunks = text => [{ text }, { text }]
   assert.equal(materialLanguage(chunks(`${VIETNAMESE} ${VIETNAMESE}`)), 'vi')
   assert.equal(materialLanguage(chunks('The Mekong delta around Cần Thơ grows rice. Farmers plant two or three crops a year, and the river floods each autumn, bringing fresh silt to the fields.')), 'en')
+})
+
+test('other Latin-script text with Vietnamese names or shared letters stays outside Vietnamese', () => {
+  const examples = [
+    'I want to learn how to cook phở and bánh mì at home',
+    'A short history of the Nguyễn dynasty for English readers',
+    'Vreau să învăț matematică de liceu în trei luni',
+    'Učenje hrvatskog: građevinarstvo i mađarski utjecaj',
+  ]
+  for (const text of examples) {
+    assert.equal(detectLanguage(text), 'en', text)
+    assert.equal(materialLanguage([{ text }]), 'en', text)
+  }
 })
 
 test('copy the host writes itself follows a Vietnamese course', () => {
@@ -61,6 +76,8 @@ test('copy the host writes itself follows a Vietnamese course', () => {
   assert.equal(pictureAsk('solve', 'vi'), 'Giúp mình giải bài trong ảnh')
   assert.equal(pictureAsk('solve', 'zh-CN'), '帮我解图里的题')
   assert.equal(pictureAsk('solve', 'fr'), 'Help me solve the problem in the picture')
+  assert.equal(pictureAsk('solve', 'constructor'), pictureAsk('solve', 'en'))
+  assert.equal(pictureAsk('constructor', 'vi'), pictureAsk('explain', 'vi'))
 })
 
 test('Vietnamese narration is timed by its syllables, not spelled out word by word', () => {

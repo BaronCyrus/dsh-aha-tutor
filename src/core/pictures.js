@@ -44,6 +44,7 @@ const ASKS = Object.freeze({
 // learner's language. It is saved as the question, so the thread reads
 // like any other.
 export function pictureAsk(mode, language = 'zh-CN') {
-  const asks = ASKS[String(language).split('-')[0].toLowerCase()] ?? ASKS.en
-  return asks[mode] ?? asks.explain
+  const code = String(language).split('-')[0].toLowerCase()
+  const asks = Object.hasOwn(ASKS, code) ? ASKS[code] : ASKS.en
+  return Object.hasOwn(asks, mode) ? asks[mode] : asks.explain
 }

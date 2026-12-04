@@ -607,7 +607,7 @@ export function Board({ steps, position, theme = 'light', font = 'hand', bufferi
   const { t } = useApp()
   const layout = useMemo(() => layoutBoard(steps), [steps])
   const text = useMemo(() => (font === 'hand' ? boardText(steps) : ''), [steps, font])
-  const script = writesVietnamese(text) ? 'vi' : undefined
+  const script = useMemo(() => (writesVietnamese(text) ? 'vi' : undefined), [text])
   useEffect(() => {
     if (!text || typeof document === 'undefined' || !document.fonts?.load) return
     for (const family of handFamilies(text)) document.fonts.load(`20px '${family}'`, text).catch(() => undefined)

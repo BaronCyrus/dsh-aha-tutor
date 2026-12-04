@@ -3,7 +3,7 @@
 // the host repairs and normalizes them, so the prompts optimize for teaching
 // quality first and format second.
 
-import { vietnameseLetters } from '../core/vietnamese.js'
+import { vietnameseLetters, writesVietnamese } from '../core/vietnamese.js'
 
 const LANGUAGE_NAMES = Object.freeze({
   'zh-CN': 'Simplified Chinese (简体中文)',
@@ -31,9 +31,8 @@ export function detectLanguage(textValue, fallback = 'zh-CN') {
   if (/[\u3040-\u30ff]/u.test(value)) return 'ja'
   if (/[\uac00-\ud7af]/u.test(value)) return 'ko'
   const han = (value.match(/[\u4e00-\u9fff]/gu) ?? []).length
-  const viet = vietnameseLetters(value)
-  if (viet && viet >= han) return 'vi'
-  if (han) return 'zh-CN'
+  if (han) return vietnameseLetters(value) >= han ? 'vi' : 'zh-CN'
+  if (writesVietnamese(value)) return 'vi'
   if (/[a-z]{3,}/iu.test(value)) return 'en'
   return fallback
 }

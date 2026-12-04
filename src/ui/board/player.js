@@ -43,7 +43,13 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
     return run.step.ops.filter((op, index) => index <= state.op && run.owners[index] === state.sentence).map(op => (op.t === 'mark' ? op.ref : op.id))
   }
   const snapshot = () => ({ ...state, total: steps.length, complete, rate, step: steps[state.index] ?? null, now: nowOps() })
-  const emit = () => onChange?.(snapshot())
+  // A slow op can move less than the redraw threshold every frame. Compare
+  // with the last progress sent to the board so those small changes add up.
+  let shownProgress = 0
+  const emit = () => {
+    shownProgress = state.progress
+    onChange?.(snapshot())
+  }
 
   function stopLoop() {
     if (handle !== null) cancel(handle)
@@ -175,7 +181,7 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
       }
       acc += writes[index]
     }
-    const changed = op !== state.op || Math.abs(progress - state.progress) > 0.002 || sentence !== state.sentence
+    const changed = op !== state.op || Math.abs(progress - shownProgress) > 0.002 || sentence !== state.sentence
     state.op = op
     state.sentence = sentence
     state.progress = Math.min(1, Math.max(0, progress))

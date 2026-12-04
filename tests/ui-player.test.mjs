@@ -492,3 +492,20 @@ test('the side panel tracks goals and lists what was said, with questions', () =
   const corrected = transcriptEntries([main[0], { id: 'a3_s1', say: '这里错了', aside: true }], 1, [{ id: 'a3', kind: 'correction', label: '订正：漏了负根', streaming: false, steps: [{ id: 'a3_s1' }] }])
   assert.deepEqual(corrected.map(entry => [entry.kind, entry.text]), [['say', '开场'], ['correction', '订正：漏了负根'], ['say', '这里错了']])
 })
+
+test('a long op is redrawn as it is written, at any frame rate', async () => {
+  // Progress was compared with the previous frame's, not the last one shown:
+  // an op written over more than 8 s at 60 Hz (3.5 s at 144 Hz) moved less
+  // than the threshold each frame and was never redrawn until the next op.
+  const say = 'Một câu rất dài để bảng viết chậm một đoạn ghi chú dài trên bảng.'.repeat(6)
+  const steps = [{ id: 's1', say, ops: [{ id: 'o1', t: 'note', text: 'Một đoạn ghi chú dài '.repeat(12) }] }]
+  const { player, advance, snapshots } = harness()
+  player.setSteps(steps, { done: true })
+  player.play()
+  await advance(1000)
+  const shown = () => snapshots.filter(snapshot => snapshot.op === 0 && snapshot.status === 'playing').map(snapshot => snapshot.progress)
+  const before = shown().at(-1) ?? 0
+  await advance(4000)
+  const after = shown().at(-1) ?? 0
+  assert.ok(after - before > 0.05, `the board was told the op moved on (${before} → ${after})`)
+})

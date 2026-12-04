@@ -5,12 +5,13 @@
 // system voices cannot be recorded, so those videos carry captions only.
 
 import { estimateSpeechMs, opSentences, stepTiming } from '../core/board-script.js'
+import { handFamilies } from '../core/vietnamese.js'
 import { captionSentences, spokenText, texToText } from './board/inline.js'
 import { boardText } from './board/layout.js'
 import { chartSvg } from './charts.js'
 import { plotSvg } from './plot.js'
 import { sanitizeSvg } from './sanitize.js'
-import { BOARD_FONT } from './styles.js'
+import { BOARD_FONT, boardFontFor } from './styles.js'
 import { fitSvgMarkup } from './svg-fit.js'
 
 // What a picture that could not be drawn says, unless the caller names it
@@ -395,11 +396,12 @@ export function syncedStarts(step, writes, speechMs, lengths = null) {
 // says (FIGURE_LABELS).
 export async function exportVideo({ steps, title, fetchAudio, watermark, theme = 'light', font: fontChoice = 'hand', labels = FIGURE_LABELS, onProgress, signal }) {
   if (!videoSupported()) throw new Error('unsupported')
-  family = fontChoice === 'standard' ? getComputedStyle(document.body).fontFamily || 'system-ui,sans-serif' : BOARD_FONT
+  const written = boardText(steps)
+  family = fontChoice === 'standard' ? getComputedStyle(document.body).fontFamily || 'system-ui,sans-serif' : boardFontFor(written)
   // A canvas draws with whatever is loaded: fetch the slices first.
   if (fontChoice !== 'standard' && document.fonts?.load) {
-    const text = `${boardText(steps)}${steps.map(step => spokenText(step.say)).join('')}`
-    const loading = Promise.all(['Aha Hand Latin', 'Aha Hand'].map(name => document.fonts.load(`25px '${name}'`, text))).catch(() => undefined)
+    const text = `${written}${steps.map(step => spokenText(step.say)).join('')}`
+    const loading = Promise.all(handFamilies(written).map(name => document.fonts.load(`25px '${name}'`, text))).catch(() => undefined)
     await Promise.race([loading, new Promise(resolve => { setTimeout(resolve, 8000) })])
   }
   const palette = PALETTE[theme] ?? PALETTE.light

@@ -36,7 +36,7 @@ The plugin runs inside DSH on both systems. Every change must keep working on bo
 - Write files with `writeFileAtomic` (it retries `EPERM`/`EBUSY` renames that Windows antivirus and indexers cause).
 - Spawn processes without a shell. The pnpm launcher prefers DSH's own `process.execPath` + `pnpm.mjs`; the Windows fallback `pnpm.cmd` is the only place a shell is allowed.
 - Text uploads decode as UTF-8 with a GB18030 fallback; normalize `\r\n`.
-- UI fonts and voices come from per-OS stacks; never hard-code a single system font or voice name. The one exception is the board's handwriting: the bundled LXGW WenKai GB and Caveat subsets in `assets/fonts/` come first, with the per-OS stack as the fallback.
+- UI fonts and voices come from per-OS stacks; never hard-code a single system font or voice name. The one exception is the board's handwriting: the bundled LXGW WenKai GB and Caveat subsets in `assets/fonts/` come first (Patrick Hand instead of Caveat on a board written in Vietnamese), with the per-OS stack as the fallback.
 - Tests that need links use junctions on Windows. CI runs the tests on Ubuntu, macOS and Windows.
 
 ## Security requirements

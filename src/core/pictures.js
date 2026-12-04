@@ -37,12 +37,14 @@ export function pictureMime(bytes) {
 const ASKS = Object.freeze({
   zh: { solve: '帮我解图里的题', explain: '讲讲图里的内容', visualize: '把图里的内容画出来讲讲' },
   en: { solve: 'Help me solve the problem in the picture', explain: 'Explain what the picture shows', visualize: 'Draw out what the picture shows' },
+  vi: { solve: 'Giúp mình giải bài trong ảnh', explain: 'Giảng giúp mình nội dung trong ảnh', visualize: 'Vẽ ra và giảng nội dung trong ảnh' },
 })
 
 // What a question with pictures and no words asks, by mode, in the
 // learner's language. It is saved as the question, so the thread reads
 // like any other.
 export function pictureAsk(mode, language = 'zh-CN') {
-  const asks = /^zh/iu.test(String(language)) ? ASKS.zh : ASKS.en
-  return asks[mode] ?? asks.explain
+  const code = String(language).split('-')[0].toLowerCase()
+  const asks = Object.hasOwn(ASKS, code) ? ASKS[code] : ASKS.en
+  return Object.hasOwn(asks, mode) ? asks[mode] : asks.explain
 }

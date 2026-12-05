@@ -2,6 +2,21 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 1.18.0 - 2026-12-05
+
+### Added
+
+- **Vietnamese courses**: Vietnamese is written in Latin letters, so a goal or material in Vietnamese was taken for English and the whole course came out in English. Vietnamese is now recognized by its own letters (đ, ă, ơ, ư and the tone-marked vowels), and the course is designed and taught in Vietnamese. A few Vietnamese words in English or French text, Romanian ă and Croatian đ do not count as Vietnamese. A goal in Vietnamese that also contains Chinese characters, such as a Vietnamese learner's goal for learning Chinese, counts as Vietnamese. Text from a PDF that stores its tone marks apart from their letters is recognized and found as well. The plugin's own interface stays in Chinese and English.
+- **Vietnamese handwriting**: Caveat has none of Vietnamese's tone-marked vowels, so a Vietnamese board mixed Caveat with a system font inside words and lost some marks. A board written in Vietnamese now writes every Latin letter in Patrick Hand (SIL OFL 1.1, bundled, about 35 KiB). It is loaded only for such boards and is used in the lesson, its PDF and PNG pages and its video. Chinese characters stay in LXGW WenKai.
+- **Vietnamese narration**: the system voice follows the course's language, so a Vietnamese course is narrated by a Vietnamese voice when the OS has one, such as macOS's Linh. Settings lists other languages' system voices in a group of their own. Vietnamese writes one syllable per word, so its words are now timed as syllables, about as fast as Chinese. Short words with marked vowels (từ, vận, tốc) are no longer spelled out as abbreviations. Before, a Vietnamese sentence was estimated about three times longer than it is said, and the board fell well behind the voice.
+- **Copy the plugin writes itself**: a revisit lesson's title, a project's PROJECT.md and the prompt its workspace opens with, a question sent as a picture only, and the title of several materials taken together are in Vietnamese in a Vietnamese course.
+
+### Fixed
+
+- **Long ops on fast screens**: an op that takes long to write, such as a long paragraph, was not redrawn while it was being written. A frame was drawn only when progress moved more than 0.002 since the previous frame, so at high refresh rates the board stayed still until the next op or sentence, and then the whole op appeared at once. This hit ops longer than about 4 s on a 120 Hz screen and 8 s on a 60 Hz one; 9 of the 62 ops in the two sample lessons are over the 120 Hz line. The board is now redrawn as each op is written, at any refresh rate.
+
+Thanks to nviquang, who wrote both in [#5](https://github.com/BaronCyrus/dsh-aha-tutor/pull/5) and [#6](https://github.com/BaronCyrus/dsh-aha-tutor/pull/6).
+
 ## 1.17.3 - 2026-11-24
 
 ### Fixed

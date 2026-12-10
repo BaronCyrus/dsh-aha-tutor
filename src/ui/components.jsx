@@ -60,12 +60,14 @@ export function Modal({ title, onClose, children, footer, width }) {
   </div>
 }
 
-export function Confirm({ text, onConfirm, onCancel, danger = false }) {
+// detail: a second paragraph, such as what else the action affects. busy:
+// the action is running; both buttons wait for it.
+export function Confirm({ text, detail, onConfirm, onCancel, danger = false, busy = false }) {
   const { t } = useApp()
-  return <Modal title={t('confirm')} onClose={onCancel} footer={<>
-    <button type="button" className="aha-btn" onClick={onCancel}>{t('cancel')}</button>
-    <button type="button" className="aha-btn" data-kind={danger ? 'danger' : 'primary'} onClick={onConfirm}>{t('confirm')}</button>
-  </>}><p>{text}</p></Modal>
+  return <Modal title={t('confirm')} onClose={busy ? undefined : onCancel} footer={<>
+    <button type="button" className="aha-btn" disabled={busy} onClick={onCancel}>{t('cancel')}</button>
+    <button type="button" className="aha-btn" data-kind={danger ? 'danger' : 'primary'} disabled={busy} onClick={onConfirm}>{busy ? <span className="aha-spinner" /> : null}{t('confirm')}</button>
+  </>}><p>{text}</p>{detail ? <p>{detail}</p> : null}</Modal>
 }
 
 // A ⋯ button with a short list of actions: items [{ label, onSelect,

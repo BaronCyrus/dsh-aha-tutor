@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useState } from 'react'
 
 import { LIMITS } from '../../core/course-model.js'
-import { Confirm, describeMaterial, Empty, ErrorLine, FolderBar, Modal, MoreMenu, OutlineList, PageRef, readingNotes, Spinner, StudyJobLine, UploadZone } from '../components.jsx'
-import { ALL, inView, knownView, UNFILED } from '../folders.js'
+import { MATERIAL_REMOVE_BATCH } from '../../core/library.js'
+import { Confirm, courseName, describeMaterial, Empty, ErrorLine, FolderBar, Modal, MoreMenu, OutlineList, PageRef, readingNotes, Spinner, StudyJobLine, UploadZone } from '../components.jsx'
+import { ALL, inView, knownView, UNFILED, usageOf } from '../folders.js'
 import { useApp, useJob, useLoad, usePersistentState } from '../hooks.js'
 
 const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -13,6 +14,14 @@ function Marked({ text, query }) {
   if (!words.length) return text
   const pattern = new RegExp(`(${words.map(escapeRegExp).join('|')})`, 'giu')
   return text.split(pattern).map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : <Fragment key={index}>{part}</Fragment>))
+}
+
+// What deleting takes from courses: the courses that use the materials, by
+// name (three at most).
+function inUseText({ scope, usage }, t) {
+  if (!usage.used) return null
+  const names = usage.courses.slice(0, 3).map(course => t('courseQuoted', { name: courseName(course) })).join(t('listJoin')) + (usage.courses.length > 3 ? t('coursesEtc') : '')
+  return scope === 'one' ? t('materialInUse', { courses: usage.courses.length, names }) : t('materialsInUse', { count: usage.used, courses: usage.courses.length, names })
 }
 
 // A folder's name, new or changed: refused names (one already used) are
@@ -58,7 +67,12 @@ export function MaterialsScreen() {
   const [busy, setBusy] = useState(null)
   const [error, setError] = useState(null)
   const job = useJob()
+  // What is about to be deleted: { materials, scope, usage }, scope being
+  // 'one', 'all' (every unfiled material) or 'shown' (those the title
+  // filter shows there).
   const [removing, setRemoving] = useState(null)
+  const [checking, setChecking] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [naming, setNaming] = useState(null)
   const [dropping, setDropping] = useState(null)
   const [tooMany, setTooMany] = useState(null)
@@ -162,6 +176,52 @@ export function MaterialsScreen() {
     }
   }
 
+  // The courses that use what is to be deleted are looked up first, so the
+  // confirmation can name them.
+  async function askRemove(list, scope) {
+    if (!list.length || checking) return
+    setChecking(true)
+    setError(null)
+    try {
+      const { courses } = await api.call('material/usage')
+      setRemoving({ materials: list, scope, usage: usageOf(list.map(material => material.id), courses) })
+    } catch (failure) {
+      setError(failure)
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  // Many go in turns of as many as one call takes; a turn that fails does
+  // not stop the others, and the list then shows what is left.
+  async function remove() {
+    const { materials: list, scope } = removing
+    const ids = list.map(material => material.id)
+    const turns = scope === 'one' ? [['material/remove', { id: ids[0] }]] : []
+    for (let start = 0; scope !== 'one' && start < ids.length; start += MATERIAL_REMOVE_BATCH) turns.push(['material/remove-many', { ids: ids.slice(start, start + MATERIAL_REMOVE_BATCH) }])
+    setDeleting(true)
+    let failure = null
+    for (const [endpoint, payload] of turns) {
+      try {
+        await api.call(endpoint, payload)
+      } catch (error) {
+        failure = error
+      }
+    }
+    setDeleting(false)
+    setRemoving(null)
+    if (scope === 'one') {
+      const gone = ids[0]
+      setFound(value => (value ? { ...value, results: value.results.filter(hit => hit.materialId !== gone) } : value))
+    } else {
+      setQuery('')
+      setFound(null)
+    }
+    if (failure) setError(failure)
+    else if (scope !== 'one') toast(t('materialsDeleted', { count: ids.length }))
+    materials.reload()
+  }
+
   async function dropFolder() {
     const target = dropping
     setDropping(null)
@@ -175,7 +235,9 @@ export function MaterialsScreen() {
     }
   }
 
-  const emptyText = folder ? t('folderEmpty') : view === UNFILED && all.length ? t('unfiledEmpty') : all.length ? t('libraryNoTitleMatch') : t('noMaterials')
+  // The title filter is on (the text search's results list every material).
+  const filtering = Boolean(wanted) && !found
+  const emptyText = inFolder.length ? t('libraryNoTitleMatch') : folder ? t('folderEmpty') : view === UNFILED && all.length ? t('unfiledEmpty') : t('noMaterials')
 
   return <div className="aha-page">
     <div className="aha-col" style={{ gap: 4 }}>
@@ -190,6 +252,10 @@ export function MaterialsScreen() {
         <button type="button" className="aha-btn" data-size="sm" data-kind="primary" disabled={!inFolder.length || Boolean(busy)} onClick={() => folderCourse()}>{busy === 'folder-course' ? <span className="aha-spinner" /> : null}{t('folderCourse')}</button>
         <MoreMenu items={[{ label: t('folderRename'), onSelect: () => setNaming({ folder }) }, { label: t('folderDelete'), danger: true, onSelect: () => setDropping(folder) }]} />
       </div>
+    </div> : null}
+    {view === UNFILED && inFolder.length ? <div className="aha-spread aha-folderHead">
+      <div className="aha-row" style={{ gap: 6, minWidth: 0 }}><b className="aha-folderName">{t('foldersUnfiled')}</b><span className="aha-hint">{t('folderCount', { count: inFolder.length })}</span></div>
+      {shown.length ? <button type="button" className="aha-btn" data-size="sm" data-kind="danger" disabled={checking || deleting} onClick={() => askRemove(shown, filtering ? 'shown' : 'all')}>{filtering ? t('unfiledDeleteShown', { count: shown.length }) : t('unfiledDeleteAll')}</button> : null}
     </div> : null}
     {inFolder.length ? <form className="aha-row aha-librarySearch" onSubmit={searchText} role="search">
       <input className="aha-input" type="search" value={query} placeholder={folder ? t('librarySearchFolder', { name: folder.name }) : t('librarySearch')} aria-label={t('librarySearch')}
@@ -219,7 +285,7 @@ export function MaterialsScreen() {
               <option value="">{t('foldersUnfiled')}</option>
               {folders.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select> : null}
-            <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => setRemoving(material)}>{t('delete')}</button>
+            <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" disabled={checking || deleting} onClick={() => askRemove([material], 'one')}>{t('delete')}</button>
           </div>
         </div>
         {readingNotes(material, t).map(note => <p key={note} className="aha-hint aha-readingNote">{note}</p>)}
@@ -233,7 +299,9 @@ export function MaterialsScreen() {
         {busy?.endsWith(`:${material.id}`) && !busy.startsWith('course:') ? <StudyJobLine kind={busy.split(':')[0]} job={job} /> : null}
       </div>)}
     </div> : <Empty>{emptyText}</Empty>}
-    {removing ? <Confirm danger text={`${t('delete')}「${removing.title}」?`} onCancel={() => setRemoving(null)} onConfirm={async () => { await api.call('material/remove', { id: removing.id }); setRemoving(null); materials.reload() }} /> : null}
+    {removing ? <Confirm danger busy={deleting}
+      text={removing.scope === 'one' ? `${t('delete')}「${removing.materials[0].title}」?` : t(removing.scope === 'all' ? 'unfiledDeleteAllConfirm' : 'unfiledDeleteShownConfirm', { count: removing.materials.length })}
+      detail={inUseText(removing, t)} onCancel={() => setRemoving(null)} onConfirm={remove} /> : null}
     {naming ? <FolderName folder={naming.folder} onCancel={() => setNaming(null)} onDone={made => { setNaming(null); folderList.reload(); if (!naming.folder) show(made.id) }} /> : null}
     {dropping ? <Confirm danger text={t('folderDeleteConfirm', { name: dropping.name, count: inView(all, dropping.id).length })} onCancel={() => setDropping(null)} onConfirm={dropFolder} /> : null}
     {tooMany ? <Confirm text={t('folderCourseTooMany', { count: inFolder.length, max: LIMITS.materials })} onCancel={() => setTooMany(null)} onConfirm={() => folderCourse(true)} /> : null}

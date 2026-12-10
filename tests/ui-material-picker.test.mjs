@@ -297,3 +297,139 @@ test('a material moves to a folder from its card', async () => {
   assert.deepEqual(calls.find(([endpoint]) => endpoint === 'material/move')[1], { id: 'mat_move0001', folderId: 'fld_math0001' })
   assert.deepEqual(toasts, ['「讲义」已移到「数学」。'])
 })
+
+// A library on the library page: its materials can be deleted (the list
+// follows), and material/usage says which courses use which.
+function deletingApi({ library, courses = [], failFirst = false }) {
+  const calls = []
+  const api = {
+    async call(endpoint, payload) {
+      calls.push([endpoint, payload])
+      if (endpoint === 'material/list') return [...library]
+      if (endpoint === 'folder/list') return { folders: [{ id: 'fld_math0001', name: '数学' }] }
+      if (endpoint === 'material/usage') return { courses }
+      if (endpoint === 'material/remove-many') {
+        if (failFirst && calls.filter(([name]) => name === 'material/remove-many').length === 1) throw Object.assign(new Error('busy'), { code: 'aha-tutor/materials-remove-failed' })
+        for (const id of payload.ids) library.splice(library.findIndex(material => material.id === id), 1)
+        return { removed: payload.ids }
+      }
+      if (endpoint === 'material/remove') {
+        library.splice(library.findIndex(material => material.id === payload.id), 1)
+        return { removed: payload.id }
+      }
+      return {}
+    },
+  }
+  return { api, calls }
+}
+
+async function renderLibrary(api) {
+  const toasts = []
+  let renderer
+  await act(async () => {
+    renderer = TestRenderer.create(h(bundle.AppContext.Provider, { value: { api, t, language: 'zh', navigate() {}, toast: text => toasts.push(text) } }, h(bundle.MaterialsScreen)))
+  })
+  const exact = label => renderer.root.findAll(node => node.type === 'button' && textOf(node) === label)
+  const click = label => act(async () => { exact(label)[0].props.onClick() })
+  const chip = name => act(async () => { renderer.root.findAll(node => node.type === 'button' && node.props.className === 'aha-chip').find(node => textOf(node).startsWith(name)).props.onClick() })
+  const dialog = () => renderer.root.findAll(node => node.props.role === 'dialog').map(textOf).join('')
+  const filter = value => act(async () => { renderer.root.find(node => node.type === 'input' && node.props.type === 'search').props.onChange({ currentTarget: { value } }) })
+  const titles = () => renderer.root.findAll(node => node.props['data-material']).map(node => textOf(node.findByType('b')))
+  return { renderer, toasts, exact, click, chip, dialog, filter, titles }
+}
+
+const UNFILED_LIBRARY = () => [
+  { id: 'mat_img000001', title: 'IMG_2041.jpg', kind: 'image', chars: 30 },
+  { id: 'mat_img000002', title: 'IMG_2042.jpg', kind: 'image', chars: 30 },
+  { id: 'mat_note00001', title: '讲义', kind: 'markdown' },
+  { id: 'mat_math0001', title: '第1讲', kind: 'pdf', pages: 3, folderId: 'fld_math0001' },
+]
+
+test('未分类 deletes all of its materials at once, naming the courses that use some', async () => {
+  const library = UNFILED_LIBRARY()
+  const courses = [
+    { id: 'crs_phys0001', title: '物理', materialIds: ['mat_img000001', 'mat_note00001'] },
+    { id: 'crs_calc0001', title: '微积分', materialIds: ['mat_note00001', 'mat_math0001'] },
+    { id: 'crs_other001', title: '只用文件夹里的', materialIds: ['mat_math0001'] },
+  ]
+  const { api, calls } = deletingApi({ library, courses })
+  const page = await renderLibrary(api)
+  assert.equal(page.exact('全部删除').length, 0, 'not on 全部')
+  await page.chip('数学')
+  assert.equal(page.exact('全部删除').length, 0, 'nor in a folder')
+  await page.chip('未分类')
+  assert.match(textOf(page.renderer.root.find(node => node.props.className === 'aha-spread aha-folderHead')), /^未分类3 份资料全部删除$/u)
+
+  await page.click('全部删除')
+  assert.match(page.dialog(), /删除“未分类”里的全部 3 份资料吗？删除后不能恢复。/u)
+  assert.match(page.dialog(), /其中 2 份正被 2 门课程使用：「物理」、「微积分」。删除后，相关课程里还没备好的课就引用不到原文和页码了。/u)
+  assert.equal(calls.filter(([endpoint]) => endpoint === 'material/remove-many').length, 0, 'nothing goes before the learner agrees')
+  await page.click('确定')
+  assert.deepEqual(calls.filter(([endpoint]) => endpoint === 'material/remove-many').map(([, payload]) => payload.ids), [['mat_img000001', 'mat_img000002', 'mat_note00001']])
+  assert.deepEqual(page.toasts, ['已删除 3 份资料。'])
+  assert.equal(page.renderer.root.findAll(node => node.props.role === 'dialog').length, 0)
+  assert.equal(page.exact('全部删除').length, 0, 'nothing left to delete')
+  assert.match(textOf(page.renderer.root), /所有资料都已经放进文件夹了。/u)
+  assert.deepEqual(library.map(material => material.id), ['mat_math0001'], 'the folder is left alone')
+})
+
+test('with a title filter on, 未分类 deletes only the materials shown', async () => {
+  const library = UNFILED_LIBRARY()
+  const { api, calls } = deletingApi({ library })
+  const page = await renderLibrary(api)
+  await page.chip('未分类')
+  await page.filter('IMG')
+  assert.deepEqual(page.titles(), ['IMG_2041.jpg', 'IMG_2042.jpg'])
+  assert.equal(page.exact('全部删除').length, 0)
+  await page.click('删除这 2 份')
+  assert.match(page.dialog(), /删除“未分类”里筛出的这 2 份资料吗？删除后不能恢复。/u)
+  assert.doesNotMatch(page.dialog(), /课程使用/u, 'no course uses them')
+  await page.click('取消')
+  assert.equal(calls.filter(([endpoint]) => endpoint === 'material/remove-many').length, 0, 'cancelled: nothing deleted')
+
+  await page.click('删除这 2 份')
+  await page.click('确定')
+  assert.deepEqual(calls.filter(([endpoint]) => endpoint === 'material/remove-many').map(([, payload]) => payload.ids), [['mat_img000001', 'mat_img000002']])
+  assert.deepEqual(page.titles(), ['讲义'], 'the filter is cleared and the rest shows')
+  assert.equal(page.exact('全部删除').length, 1)
+
+  await page.filter('没有这个')
+  assert.deepEqual(page.titles(), [])
+  assert.equal(page.renderer.root.findAll(node => node.type === 'button' && /^删除这/u.test(textOf(node))).length, 0, 'no button for nothing')
+  assert.match(textOf(page.renderer.root), /没有标题或主题对得上的资料，按回车可以在正文里搜。/u, 'said as a filter that matched nothing, not as an empty view')
+})
+
+test('a long 未分类 is deleted in turns; a turn that fails does not stop the others', async () => {
+  const library = Array.from({ length: 450 }, (_, index) => ({ id: `mat_many${String(index).padStart(5, '0')}`, title: `照片 ${index}`, kind: 'image', chars: 10 }))
+  const { api, calls } = deletingApi({ library, failFirst: true })
+  const page = await renderLibrary(api)
+  await page.chip('未分类')
+  await page.click('全部删除')
+  assert.match(page.dialog(), /全部 450 份资料/u)
+  await page.click('确定')
+  const turns = calls.filter(([endpoint]) => endpoint === 'material/remove-many').map(([, payload]) => payload.ids.length)
+  assert.deepEqual(turns, [200, 200, 50])
+  assert.deepEqual(page.toasts, [], 'no 已删除 when some failed')
+  assert.match(textOf(page.renderer.root), /有资料没能删除，文件可能正被其他程序占用，请稍后再试。/u)
+  assert.equal(page.renderer.root.findAll(node => node.props['data-material']).length, 200, 'the list shows what is left')
+})
+
+test('deleting one material names the courses using it; more than three are cut short', async () => {
+  const library = UNFILED_LIBRARY()
+  const courses = ['甲', '乙', '丙', '丁'].map((title, index) => ({ id: `crs_name000${index}`, title, materialIds: ['mat_note00001'] }))
+  const { api, calls } = deletingApi({ library, courses })
+  const page = await renderLibrary(api)
+  const card = page.renderer.root.find(node => node.props['data-material'] === 'mat_note00001')
+  await act(async () => { card.findAll(node => node.type === 'button' && textOf(node) === '删除')[0].props.onClick() })
+  assert.match(page.dialog(), /删除「讲义」\?/u)
+  assert.match(page.dialog(), /它正被 4 门课程使用：「甲」、「乙」、「丙」等。删除后，相关课程里还没备好的课就引用不到原文和页码了。/u)
+  await page.click('确定')
+  assert.deepEqual(calls.filter(([endpoint]) => endpoint === 'material/remove').map(([, payload]) => payload), [{ id: 'mat_note00001' }])
+  assert.equal(page.renderer.root.findAll(node => node.props['data-material'] === 'mat_note00001').length, 0)
+
+  // One no course uses: no line about courses.
+  const photo = page.renderer.root.find(node => node.props['data-material'] === 'mat_img000002')
+  await act(async () => { photo.findAll(node => node.type === 'button' && textOf(node) === '删除')[0].props.onClick() })
+  assert.match(page.dialog(), /删除「IMG_2042\.jpg」\?/u)
+  assert.doesNotMatch(page.dialog(), /课程使用/u)
+})

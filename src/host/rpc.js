@@ -4,6 +4,7 @@
 // Only messages written for users leave the host.
 
 import { LIMITS } from '../core/course-model.js'
+import { MATERIAL_REMOVE_BATCH } from '../core/library.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { TutorError } from './generate.js'
 import { publicCode, publicMessage } from './jobs.js'
@@ -29,6 +30,14 @@ function optional(payload, key, prefix) {
 // Lists of ids are material lists: as many as a course may use.
 function idList(value, prefix, max = LIMITS.materials) {
   return (Array.isArray(value) ? value : []).filter(item => typeof item === 'string' && IDS[prefix].test(item)).slice(0, max)
+}
+
+// Materials to delete: the whole list is refused when anything in it is not
+// a material id or it is longer than one call takes, so none is dropped
+// unsaid.
+function removeList(value) {
+  if (!Array.isArray(value) || !value.length || value.length > MATERIAL_REMOVE_BATCH || !value.every(item => typeof item === 'string' && IDS.mat.test(item))) throw new TutorError('invalid', 'Invalid ids')
+  return value
 }
 
 // A board scope may name the job still writing that board (the one the
@@ -202,6 +211,8 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'material/get': payload => studio.getMaterial({ id: need(payload, 'id', 'mat') }),
     'material/rename': payload => studio.renameMaterial({ id: need(payload, 'id', 'mat'), title: payload.title }),
     'material/remove': payload => studio.removeMaterial({ id: need(payload, 'id', 'mat') }),
+    'material/remove-many': payload => studio.removeMaterials({ ids: removeList(payload.ids) }),
+    'material/usage': () => courses.materialUsage(),
     'material/move': payload => folders.move({ id: need(payload, 'id', 'mat'), folderId: folderOf(payload) }),
     'folder/list': () => folders.list(),
     'folder/create': payload => folders.create({ name: typeof payload.name === 'string' ? payload.name : '', reuse: payload.reuse === true }),

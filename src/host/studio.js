@@ -183,9 +183,34 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     return { material: meta }
   }
 
+  // A material goes with everything kept for it. A digest still being
+  // written for it is stopped first (it would not be saved anyway).
+  async function dropMaterial(id) {
+    jobs.cancelKey(`digest:${id}`)
+    await store.removeDir(store.paths.materialDir(id))
+  }
+
   async function removeMaterial({ id }) {
-    await store.removeDir(store.paths.materialDir(assertId(id, 'mat')))
+    await dropMaterial(assertId(id, 'mat'))
     return { removed: id }
+  }
+
+  // Several at once (未分类's 全部删除). Each is tried even when one before
+  // it could not be removed (a file held open on Windows); then the call
+  // fails, and the library shows what is left.
+  async function removeMaterials({ ids }) {
+    const removed = []
+    let failed = 0
+    for (const id of new Set(ids)) {
+      try {
+        await dropMaterial(assertId(id, 'mat'))
+        removed.push(id)
+      } catch {
+        failed += 1
+      }
+    }
+    if (failed) throw new TutorError('materials-remove-failed', `${failed} material(s) could not be deleted. Try again later.`)
+    return { removed }
   }
 
   // The whole document is read: short ones in one call, long ones part by
@@ -245,7 +270,11 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       const result = await generateJson(llm, { purpose: 'teach', prompt, maxTokens: 9000, signal: api.signal, normalize: raw => checkDigest(normalizeDigest(raw), pagesRead, material.chunks) })
       // Parts that could not be read are named in the digest, not hidden.
       if (missing.length) result.missing = missing
-      const meta = await store.updateJson(store.paths.material(id), null, value => ({ ...value, digest: { ...result, pagesChecked: true, createdAt: stamp() } }))
+      // A material deleted while its digest was written is not written back.
+      const meta = await store.updateJson(store.paths.material(id), null, value => {
+        if (!value) throw new TutorError('not-found', 'Material not found')
+        return { ...value, digest: { ...result, pagesChecked: true, createdAt: stamp() } }
+      })
       return { material: meta }
     }, { key: `digest:${id}` })
   }
@@ -649,7 +678,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
   }
 
   return Object.freeze({
-    upload, addUrl, listMaterials, searchMaterials, getMaterial, renameMaterial, removeMaterial, digest,
+    upload, addUrl, listMaterials, searchMaterials, getMaterial, renameMaterial, removeMaterial, removeMaterials, digest,
     makeSheet, makeTopicSheet, makeNotes, makeCards, makeQuiz, listItems, getItem, removeItem, saveStandaloneLayout, reviewDeckCard,
     assist, assistImages, keepPicture, makeShort,
   })

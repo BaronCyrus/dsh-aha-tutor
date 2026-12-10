@@ -99,6 +99,17 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
   }
 
+  // The courses the library's materials are used by (drafts and archived
+  // courses too), each with its materials, most recently changed first: a
+  // material about to be deleted is named with them.
+  async function materialUsage() {
+    const ids = await store.listIds(store.paths.courses(), 'crs')
+    const courses = (await Promise.all(ids.map(id => store.readJson(store.paths.course(id), null).catch(() => null))))
+      .filter(course => course?.materialIds?.length && !abandoned(course))
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+    return { courses: courses.map(course => ({ id: course.id, title: course.title || course.goal || '', materialIds: course.materialIds })) }
+  }
+
   async function get({ courseId }) {
     const course = await readCourse(courseId)
     if (abandoned(course)) throw new TutorError('not-found', 'Course not found')
@@ -567,7 +578,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     return summary(course.id)
   }
 
-  return Object.freeze({ list, get, summary, readCourse, saveCourse, startCraft, submitIntake, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, writeLecturePractice, confirm, update, remove, exportPack, importPack })
+  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, writeLecturePractice, confirm, update, remove, exportPack, importPack })
 }
 
 function sanitizeAnswers(questionnaire, answers) {

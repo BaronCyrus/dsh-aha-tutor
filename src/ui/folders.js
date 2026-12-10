@@ -41,6 +41,21 @@ export function inView(materials, view) {
   return view === UNFILED ? shown : [...shown].sort((a, b) => compareNames(sortName(a), sortName(b)))
 }
 
+// Which of these materials courses use, and which courses use them, in the
+// order material/usage lists them ([{ id, title, materialIds }]).
+export function usageOf(ids, courses) {
+  const wanted = new Set(ids ?? [])
+  const used = new Set()
+  const using = []
+  for (const course of courses ?? []) {
+    const mine = (course?.materialIds ?? []).filter(id => wanted.has(id))
+    if (!mine.length) continue
+    for (const id of mine) used.add(id)
+    using.push(course)
+  }
+  return { used: used.size, courses: using }
+}
+
 // How many materials each view shows, by view key.
 export function viewCounts(materials) {
   const counts = new Map([[ALL, 0], [UNFILED, 0]])

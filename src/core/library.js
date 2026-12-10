@@ -5,6 +5,10 @@
 
 export const FOLDER_NAME_CHARS = 60
 
+// Materials deleted in one call: the browser sends more in turns of this
+// many, and the host refuses a longer list rather than drop the rest.
+export const MATERIAL_REMOVE_BATCH = 200
+
 // A folder's name as it is kept: control characters and runs of spaces as
 // one space, trimmed, at most FOLDER_NAME_CHARS (empty when nothing is left).
 export function cleanFolderName(name) {

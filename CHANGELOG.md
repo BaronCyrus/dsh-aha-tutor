@@ -2,6 +2,19 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **Delete all unfiled materials**: 未分类 in the library now has a header with its count and a 全部删除 button, so photos and files that piled up there no longer have to be deleted one at a time. With the title filter on, the button deletes only the materials shown (删除这 N 份). The confirmation gives the count and says that deleting cannot be undone. More than 200 materials are deleted in turns.
+- **Courses that use a material**: deleting materials, one or many, now says how many of them courses use and names up to three of those courses, because lessons of those courses that are not prepared yet can no longer cite them. Drafts and archived courses count.
+
+### Fixed
+
+- **A digest after its material was deleted**: a digest still being written when its material was deleted saved itself back into the library as a material with no title. Deleting a material now stops its digest, and a digest never writes back a material that is gone.
+- **Filters that match nothing**: in 未分类 or a folder, a title filter that matched nothing said that every material was in a folder, or that the folder was empty. It now says that no title or topic matches.
+- **A delete that failed**: the confirmation stayed open without a word. It now closes and says what went wrong.
+
 ## 1.18.0 - 2026-12-05
 
 ### Added

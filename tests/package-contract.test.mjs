@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import semver from 'semver'
 import { parse } from 'yaml'
 
 import { BOARD_FONT_FILES } from '../src/core/board-fonts.js'
@@ -29,14 +30,34 @@ test('manifest declares the DSH bundle, client entry and sub-entry for the prese
   assert.equal(manifest.exports['./client'], './lib/client.js')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.dsh.client.platform, 'web')
-  for (const [name, range] of Object.entries(manifest.peerDependencies)) {
-    if (name.startsWith('@deepseek-ai/dsh')) assert.equal(range, '>=0.2.1-rc.1 <0.3.0-0', `${name} peer range`)
-  }
   for (const entry of manifest.files.filter(entry => !entry.includes('*') && !entry.startsWith('lib/'))) {
     assert.ok(existsSync(join(root, entry)), `${entry} is listed in files but missing`)
   }
+})
+
+test('DSH accepts the tested 0.2 and 0.3 runtimes and rejects unsupported versions', () => {
   const compatibility = JSON.parse(readFileSync(join(root, 'compatibility.json'), 'utf8'))
-  assert.equal(compatibility.acceptedRuntimeRange, '>=0.2.1-rc.1 <0.3.0-0')
+  // dsh-app-boot checks every DSH peer with prereleases included, unless
+  // engines.dsh overrides all peers. Keep a single range for both sources.
+  const range = compatibility.acceptedRuntimeRange
+  if ('dsh' in manifest.engines) assert.equal(manifest.engines.dsh, range)
+  for (const [name, peer] of Object.entries(manifest.peerDependencies)) {
+    if (name.startsWith('@deepseek-ai/dsh')) assert.equal(peer, range, name)
+  }
+  assert.ok(compatibility.supported.includes(compatibility.latestTested))
+  for (const version of ['0.2.1-rc.1', '0.2.2', '0.3.0', '0.3.1-rc.1', ...compatibility.supported]) {
+    assert.ok(semver.satisfies(version, range, { includePrerelease: true }), `must accept DSH ${version}`)
+  }
+  for (const version of ['0.2.0', '0.2.1-alpha.1', '0.3.0-alpha.1', '0.4.0-rc.1', '0.4.0']) {
+    assert.ok(!semver.satisfies(version, range, { includePrerelease: true }), `must reject DSH ${version}`)
+  }
+  assert.ok(semver.satisfies('0.3.0-rc.1', range), 'package managers must also accept the 0.3 release candidate')
+})
+
+test('the client accepts React from both DSH runtime generations', () => {
+  for (const version of ['18.3.1', '19.3.1']) {
+    assert.ok(semver.satisfies(version, manifest.peerDependencies.react), `must accept React ${version}`)
+  }
 })
 
 test('the plugin page can read the icon and the display text in both languages', () => {

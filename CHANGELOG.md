@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 1.19.1 - 2026-12-12
+
+### Fixed
+
+- **Installation on DSH 0.3.0-rc.1** now passes the compatibility checks for the tools, credentials and UI packages. The client also accepts React 19. Existing DSH 0.2.x and React 18 support is unchanged.
+- **Voice input documentation** now explains how to keep transcription local when DSH 0.3 can select a cloud recognizer automatically.
+
 ## 1.19.0 - 2026-12-10
 
 ### Added

@@ -32,6 +32,13 @@ function idList(value, prefix, max = LIMITS.materials) {
   return (Array.isArray(value) ? value : []).filter(item => typeof item === 'string' && IDS[prefix].test(item)).slice(0, max)
 }
 
+// Silently dropping part of a written answer could change its grade.
+function answerPictures({ pictureIds: ids }) {
+  if (ids === undefined) return {}
+  if (!Array.isArray(ids) || ids.length > QUESTION_PICTURES || new Set(ids).size !== ids.length || idList(ids, 'pic', QUESTION_PICTURES).length !== ids.length) throw new TutorError('invalid', 'Invalid answer pictures')
+  return ids.length ? { pictureIds: ids } : {}
+}
+
 // Materials to delete: the whole list is refused when anything in it is not
 // a material id or it is longer than one call takes, so none is dropped
 // unsaid.
@@ -101,9 +108,10 @@ function sigOf(payload) {
 // without them.
 function answeredItem(payload, courseId) {
   if (!payload?.source || payload.source.kind === 'deck') return null
+  const pictures = answerPictures(payload)
   try {
     const source = itemSource(payload)
-    return source.courseId === courseId ? { source, response: answerOf(payload.response), ...sigOf(payload) } : null
+    return source.courseId === courseId ? { source, response: answerOf(payload.response), ...sigOf(payload), ...pictures } : null
   } catch {
     return null
   }
@@ -178,10 +186,10 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
         correct: typeof payload.evidence?.correct === 'boolean' ? payload.evidence.correct : undefined,
       },
     }),
-    'lesson/grade': payload => lessons.grade({ item: payload.item, response: payload.response, language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined }),
-    'item/challenge': payload => ({ job: lessons.challengeItem({ source: itemSource(payload), response: answerOf(payload.response), shown: shownGrade(payload.shown), evidenceId: optional(payload, 'evidenceId', 'evd'), note: typeof payload.note === 'string' ? payload.note : '', ...sigOf(payload) }) }),
-    'item/explain': payload => ({ job: lessons.explainItem({ source: itemSource(payload), response: answerOf(payload.response), shown: shownGrade(payload.shown), book: payload.book === true, newThreadId: optional(payload, 'newThreadId', 'thd'), ...sigOf(payload) }) }),
-    'lesson/correct': payload => ({ job: lessons.correct({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, item: payload.item, response: payload.response, grade: payload.grade }) }),
+    'lesson/grade': payload => lessons.grade({ item: payload.item, response: answerOf(payload.response), ...answerPictures(payload), language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined }),
+    'item/challenge': payload => ({ job: lessons.challengeItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), evidenceId: optional(payload, 'evidenceId', 'evd'), note: typeof payload.note === 'string' ? payload.note : '', ...sigOf(payload) }) }),
+    'item/explain': payload => ({ job: lessons.explainItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), book: payload.book === true, newThreadId: optional(payload, 'newThreadId', 'thd'), ...sigOf(payload) }) }),
+    'lesson/correct': payload => ({ job: lessons.correct({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, item: payload.item, response: payload.response, ...answerPictures(payload), grade: payload.grade }) }),
     'lesson/position': payload => lessons.savePosition({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), stepIndex: payload.stepIndex }),
     'lesson/complete': payload => lessons.complete({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), selfRating: Number(payload.selfRating) || undefined }),
     'lesson/handout': payload => lessons.handout({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), force: payload.force === true }),
@@ -247,7 +255,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     // HTTP upload route.
     'picture/upload': payload => {
       if (typeof payload.base64 !== 'string' || payload.base64.length > PICTURE_BASE64_MAX) throw new TutorError('image-too-large', 'Pictures must be smaller than 10 MB')
-      return { job: pictures.upload({ name: typeof payload.name === 'string' ? payload.name : '', base64: payload.base64 }) }
+      return { job: pictures.upload({ name: typeof payload.name === 'string' ? payload.name : '', base64: payload.base64, answer: payload.answer === true }) }
     },
     'picture/discard': payload => pictures.discard(need(payload, 'id', 'pic')),
     'picture/get': payload => pictures.list(idList(payload.ids, 'pic', QUESTION_PICTURES)),

@@ -1,7 +1,5 @@
-// Pictures in a question (即时答疑): pasted or dropped into a composer,
-// shown as chips while the question is written, and over the board once it
-// is asked. They go to the host's question pictures (host/pictures.js),
-// not to the library; 存进资料库 copies one there.
+// Shared uploads and thumbnails for questions and written answers.
+// 存进资料库 saves an independent copy.
 
 import { useEffect, useRef, useState } from 'react'
 
@@ -18,11 +16,11 @@ export function pictureUrl(id) {
 
 // Raw bytes over the upload route; base64 over RPC on hosts without it.
 // Resolves to the picture as the host shows it.
-async function sendPicture(api, file, { onJob, onPreview, onProgress }) {
+async function sendPicture(api, file, { answer, onJob, onPreview, onProgress }) {
   const name = file.name || 'image.png'
   let started = null
   try {
-    const response = await fetch(new URL(`api/aha-tutor/upload?${new URLSearchParams({ name, for: 'question' })}`, document.baseURI), {
+    const response = await fetch(new URL(`api/aha-tutor/upload?${new URLSearchParams({ name, for: answer ? 'answer' : 'question' })}`, document.baseURI), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': file.type || 'application/octet-stream' },
@@ -36,7 +34,7 @@ async function sendPicture(api, file, { onJob, onPreview, onProgress }) {
   } catch (error) {
     if (error?.message !== 'Failed to fetch') throw error
   }
-  started ??= await api.call('picture/upload', { name, base64: await fileToBase64(file) })
+  started ??= await api.call('picture/upload', { name, base64: await fileToBase64(file), ...(answer ? { answer } : {}) })
   onJob?.(started.job)
   return (await api.follow(started, { onPreview, onProgress })).picture
 }
@@ -45,7 +43,7 @@ async function sendPicture(api, file, { onJob, onPreview, onProgress }) {
 // picture, error }], status being 'uploading', 'reading' (its text is
 // being read), 'ready' or 'failed'. initial: pictures already uploaded (a
 // question started on the home page).
-export function usePictureUploads(initial = []) {
+export function usePictureUploads(initial = [], { answer = false } = {}) {
   const { api } = useApp()
   const [items, setItems] = useState(() => (Array.isArray(initial) ? initial : []).filter(picture => picture?.id).map(picture => ({ key: picture.id, status: 'ready', name: picture.name, picture })))
   const [leftOut, setLeftOut] = useState(0)
@@ -64,6 +62,7 @@ export function usePictureUploads(initial = []) {
     setItems(existing => [...existing, ...taken.map(({ file, key }) => ({ key, status: 'uploading', name: file.name || 'image.png', picture: null }))])
     for (const { file, key } of taken) {
       sendPicture(api, file, {
+        answer,
         onJob: job => jobs.current.set(key, job?.id),
         onPreview: preview => update(key, { picture: preview }),
         onProgress: progress => { if (progress?.label === 'recognizing') update(key, { status: 'reading' }) },
@@ -133,7 +132,7 @@ function chipLine(item, t) {
 
 // The composer's row of pictures, with what each means for the teacher and
 // a line on how to let the teacher see them when no model can.
-export function PictureChips({ uploads }) {
+export function PictureChips({ uploads, answer = false, disabled = false }) {
   const { t, navigate } = useApp()
   const { items, leftOut } = uploads
   if (!items.length && !leftOut) return null
@@ -147,13 +146,14 @@ export function PictureChips({ uploads }) {
         return <div key={item.key} className="aha-attach" data-warn={line.warn ? 'true' : undefined} title={item.picture?.text?.trim() || undefined}>
           {item.picture ? <img className="aha-attachThumb" src={pictureUrl(item.picture.id)} alt="" /> : <span className="aha-attachThumb" data-wait="true"><span className="aha-spinner" /></span>}
           <span className="aha-attachText"><b>{item.picture?.name ?? item.name}</b><small>{line.text}</small></span>
-          <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('removePicture')} title={t('removePicture')} onClick={() => uploads.remove(item.key)}>✕</button>
+          <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" disabled={disabled} aria-label={t('removePicture')} title={t('removePicture')} onClick={() => uploads.remove(item.key)}>✕</button>
         </div>
       })}
     </div> : null}
-    {leftOut ? <p className="aha-hint" role="status">{t('picturesLeftOut', { count: leftOut, max: QUESTION_PICTURES })}</p> : null}
-    {blind ? <p className="aha-hint aha-pictureNote" data-warn="true" role="status">{t('picturesNeedVision')} <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => navigate('settings')}>{t('openSettings')}</button></p> : null}
-    {textOnly ? <p className="aha-hint" role="status">{t('picturesTextOnly')}</p> : null}
+    {leftOut ? <p className="aha-hint" role="status">{t(answer ? 'answerPicturesLeftOut' : 'picturesLeftOut', { count: leftOut, max: QUESTION_PICTURES })}</p> : null}
+    {blind ? <p className="aha-hint aha-pictureNote" data-warn="true" role="status">{t(answer ? 'answerNeedVision' : 'picturesNeedVision')} <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => navigate('settings')}>{t('openSettings')}</button></p> : null}
+    {textOnly ? <p className="aha-hint" role="status">{t(answer ? 'answerTextOnly' : 'picturesTextOnly')}</p> : null}
+    {answer && textOnly && ready.some(item => pictureUse(item.picture) === 'none') ? <p className="aha-error" role="status">{t('err_answer-unread')}</p> : null}
   </div>
 }
 
@@ -201,7 +201,7 @@ export function useFileDrop(onFiles) {
 
 // The pictures a question showed, over its board. Each opens large and can
 // be kept in the library. pictures: the turn's [{ id, seen }].
-export function TurnPictures({ pictures }) {
+export function TurnPictures({ pictures, answer = false }) {
   const { api, t } = useApp()
   const ids = (pictures ?? []).map(picture => picture.id)
   const found = useLoad(() => (ids.length ? api.call('picture/get', { ids }) : Promise.resolve({ pictures: [] })), [ids.join(',')])
@@ -210,7 +210,10 @@ export function TurnPictures({ pictures }) {
   const [kept, setKept] = useState({})
   const [error, setError] = useState(null)
   const live = useRef(true)
-  useEffect(() => () => { live.current = false }, [])
+  useEffect(() => {
+    live.current = true
+    return () => { live.current = false }
+  }, [])
   if (!ids.length) return null
   const metas = new Map((found.value?.pictures ?? []).filter(Boolean).map(picture => [picture.id, picture]))
   async function keep(id) {
@@ -226,7 +229,7 @@ export function TurnPictures({ pictures }) {
     }
   }
   return <div className="aha-col" style={{ gap: 4 }}>
-    <div className="aha-turnPictures" aria-label={t('turnPictures')}>
+    <div className="aha-turnPictures" aria-label={t(answer ? 'answerPictures' : 'turnPictures')}>
       {pictures.map((entry, index) => {
         const meta = metas.get(entry.id)
         if (found.value && !meta) return <span key={entry.id} className="aha-tag">{t('pictureGone')}</span>

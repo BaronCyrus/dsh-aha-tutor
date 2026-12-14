@@ -49,7 +49,7 @@ export function itemForCheck(item) {
 }
 
 // The grade a model gives an open answer, in the shape lesson/grade returns.
-function normalizeGrade(raw, kind) {
+export function normalizeGrade(raw, kind) {
   if (!raw || typeof raw !== 'object' || !Number.isFinite(Number(raw.score))) return null
   const score = Math.min(1, Math.max(0, Number(raw.score)))
   return {

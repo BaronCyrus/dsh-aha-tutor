@@ -14,6 +14,7 @@ import { ErrorLine, errorText, Spinner } from './components.jsx'
 import { openMainScreen } from './context.js'
 import { useApp, useDarkMode, useLasting, usePersistentState } from './hooks.js'
 import { ItemCard } from './ItemCard.jsx'
+import { givenAnswer } from './item-check.js'
 import { PREP_DELAY_MS } from './prep.js'
 import { PrepProgress } from './PrepProgress.jsx'
 import { revealTop } from './scroll.js'
@@ -367,7 +368,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
     setAsking('correcting')
     await runAside({
       endpoint: 'lesson/correct',
-      payload: { item: { prompt: item.prompt, answer: item.answer }, response: result.response, grade: { feedback: result.feedback, errorTag: result.errorTag, wrongStep: result.wrongStep, why: result.why, fix: result.fix } },
+      payload: { item: { prompt: item.prompt, answer: item.answer }, ...givenAnswer(result), grade: { feedback: result.feedback, errorTag: result.errorTag, wrongStep: result.wrongStep, why: result.why, fix: result.fix } },
       kind: 'correction',
       label: correctionLabel(result.errorTag),
       anchorIndex: index,
@@ -490,8 +491,8 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
       evidence: { kind: 'check', score: result.score, correct: result.correct === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 40_000, errorTag: result.errorTag },
       // A check on the board itself is kept there, so a later fix of it grades
       // this answer again, and a wrong answer goes to the mistake book.
-      ...(lesson && current?.id && !current.aside ? { source: { kind: 'check', courseId: scope.courseId, lessonId: scope.lessonId, stepId: current.id }, response: result.given ?? result.response ?? '', sig: itemSig(check) } : {}),
-    }).catch(() => undefined)
+      ...(lesson && current?.id && !current.aside ? { source: { kind: 'check', courseId: scope.courseId, lessonId: scope.lessonId, stepId: current.id }, ...givenAnswer(result), sig: itemSig(check) } : {}),
+    }).catch(() => { if (result.pictures?.length) setError({ code: 'answer-save-failed' }) })
   }
 
   const status = snapshot?.status ?? 'idle'
@@ -511,7 +512,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   const doneGoals = goals ? goals.filter(state => state === 'done').length : 0
   const writingAside = Boolean(writing) || Boolean(asking)
 
-  const needsCorrection = check?.kind === 'work' && checkResult?.checkId === check.id && !checkResult.result.correct && Boolean(checkResult.result.response?.trim())
+  const needsCorrection = check?.kind === 'work' && checkResult?.checkId === check.id && !checkResult.result.correct && Boolean(checkResult.result.response?.trim() || checkResult.result.pictures?.length)
   function continueCheck() {
     if (!check) return
     if (needsCorrection) {
@@ -555,7 +556,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
           {preparing ? <PrepProgress prep={prep} label={bufferingLabel} first={!steps.length} hand={settings.boardFont !== 'standard'} /> : null}
           {check ? <div ref={checkCard} className="aha-checkCard">
             <div className="aha-spread"><b>{t('checkTitle')}</b></div>
-            <ItemCard item={check} language={language} onResult={onCheckResult} onContinue={continueCheck} continueLabel={needsCorrection ? t('seeCorrection') : undefined} keyboard />
+            <ItemCard key={check.id} item={check} language={language} allowPictures={scope.kind === 'lesson' && recordChecks && !current?.aside} onResult={onCheckResult} onContinue={continueCheck} continueLabel={needsCorrection ? t('seeCorrection') : undefined} keyboard />
           </div> : null}
         </div>
         {captions && caption ? <div className="aha-caption"><Inline text={caption} /></div> : <div className="aha-caption" />}

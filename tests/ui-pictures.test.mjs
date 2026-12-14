@@ -9,6 +9,7 @@ import TestRenderer, { act } from 'react-test-renderer'
 import { build } from 'tsdown'
 
 import { format, zh } from '../src/ui/i18n.js'
+import { explainRequest, givenAnswer } from '../src/ui/item-check.js'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -293,4 +294,77 @@ test('a course takes dropped pictures into the library; a short takes no files',
   await home.drop([pdf('讲义.pdf')])
   assert.equal(home.uploads.length, 1)
   assert.match(textOf(home.renderer.root), /两分钟短片只用主题或网址，不收文件和图片/u)
+}))
+
+// Exercise the actual answer card, including the handoff to record and explain.
+async function answerCard(kind, sight, text = null) {
+  const item = { id: 'i1', kind, prompt: '写出回复力。', answer: 'F=-kx' }
+  const page = picture('pic_page0001', { sight, text })
+  const results = []
+  const uploads = []
+  const requests = []
+  globalThis.fetch = async (url, init) => {
+    uploads.push([new URL(url).searchParams.get('for'), init.body.name])
+    return new Response(JSON.stringify({ ok: true, value: { job: { id: 'job_upload01' } } }))
+  }
+  const api = {
+    follow: async () => ({ picture: page }),
+    call: async (endpoint, payload) => {
+      if (endpoint === 'picture/get') return { pictures: [page] }
+      assert.equal(endpoint, 'lesson/grade')
+      requests.push(payload)
+      return { score: 0.5, verdict: 'partial', feedback: '看方向。', wrongStep: 'F=kx', why: '少了负号。', fix: 'F=-kx', pictures: [{ id: page.id, seen: sight }] }
+    },
+  }
+  const renderer = await render(h(bundle.ItemCard, { item, allowPictures: true, askConfidence: false, onResult: result => results.push(result) }), { api })
+  const button = label => renderer.root.find(node => node.type === 'button' && textOf(node) === label)
+  const submit = () => button(zh.submit)
+  const input = () => renderer.root.findByType('textarea')
+  const file = new File(['body'], 'answer.png', { type: 'image/png' })
+  return { item, page, file, renderer, submit, input, results, requests, uploads }
+}
+
+test('pasting a screenshot into a work answer enables photo-only submission, a step correction and a saved-picture preview', withDocument(async () => {
+  const { item, page, file, renderer, submit, input, results, requests, uploads } = await answerCard('work', 'image')
+  assert.equal(submit().props.disabled, true)
+  await act(async () => input().props.onPaste({ clipboardData: { files: [file], getData: () => '' }, preventDefault() {} }))
+  await flush()
+  assert.deepEqual(uploads, [['answer', file.name]])
+  assert.equal(submit().props.disabled, false)
+  await act(async () => submit().props.onClick())
+  assert.equal(requests[0].response, '')
+  assert.deepEqual(requests[0].pictureIds, [page.id])
+  assert.match(textOf(renderer.root), /少了负号/u)
+  assert.ok(textOf(renderer.root).includes(zh.keepPicture))
+  assert.equal(renderer.root.findAllByType('textarea').length, 0)
+  const answer = givenAnswer(results[0])
+  assert.deepEqual(answer, { response: '', pictureIds: [page.id] })
+  const request = explainRequest({ courseId: 'crs_testcourse', lessonId: 'les_testlesson' }, item, results[0]).request
+  assert.deepEqual(request.pictureIds, answer.pictureIds)
+}))
+
+test('short answers with unreadable photos need words, while recognized text can stand alone', withDocument(async () => {
+  for (const [sight, text, needsText] of [['none', null, true], ['text', '', true], ['text', 'F=-kx', false]]) {
+    const { renderer, file, submit, input, requests } = await answerCard('short', sight, text)
+    const picker = renderer.root.find(node => node.type === 'input' && node.props.multiple)
+    await act(async () => picker.props.onChange({ currentTarget: { files: [file], value: '' } }))
+    await flush()
+    assert.equal(submit().props.disabled, needsText)
+    assert.ok(textOf(renderer.root).includes(sight === 'none' ? zh.answerNeedVision : zh.answerTextOnly))
+    await act(async () => input().props.onChange({ currentTarget: { value: '方向相反' } }))
+    assert.equal(submit().props.disabled, false)
+    await act(async () => submit().props.onClick())
+    assert.equal(requests[0].response, '方向相反')
+    assert.deepEqual(requests[0].pictureIds, ['pic_page0001'])
+    act(() => renderer.unmount())
+  }
+}))
+
+test('objective questions keep their local grading and have no picture picker', withDocument(async () => {
+  const { renderer, submit, results, requests } = await answerCard('blank', 'image')
+  assert.equal(renderer.root.findAll(node => node.type === 'input' && node.props.type === 'file').length, 0)
+  act(() => renderer.root.findByType('input').props.onChange({ currentTarget: { value: 'F=-kx' } }))
+  await act(async () => submit().props.onClick())
+  assert.equal(requests.length, 0)
+  assert.equal(results.length, 1)
 }))

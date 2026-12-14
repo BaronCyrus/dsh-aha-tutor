@@ -1,18 +1,14 @@
-// Pictures pasted or dropped into a question (即时答疑): a screenshot of a
-// problem, a photo of a page. They are kept with the thread that asked
-// about them, not in the library, and are deleted with it; 存进资料库
-// copies one into the library (studio.keepPicture). A picture no question
-// has used yet is pending, and is removed a day after it came.
+// Pictures belong to an instant-help thread or to a single course answer.
+// 存进资料库 copies one independently into the library (studio.keepPicture).
+// Unused uploads expire after a day.
 //
 // How the teacher takes one in is decided each time it is asked about:
-// a teaching model that sees images is given the picture itself; else the
-// text in it, read by the quick route when that one sees images
-// (recognize.js); else nothing, and the learner is told. Never another
-// model than the learner chose.
+// the selected model sees the image directly, or gets the text read by
+// the other selected route (recognize.js), or neither can see it.
 
 import { text } from '../core/course-model.js'
 import { newId, isId } from '../core/ids.js'
-import { pictureMime } from '../core/pictures.js'
+import { pictureMime, QUESTION_PICTURES } from '../core/pictures.js'
 import { TutorError } from './generate.js'
 import { publicCode } from './jobs.js'
 import { MAX_IMAGE_BYTES } from './materials.js'
@@ -45,18 +41,16 @@ export function shownPicture(meta) {
 export function createPictures({ store, llm, jobs, now = () => new Date(), pendingMs = PENDING_MS }) {
   const stamp = () => now().toISOString()
   const missing = () => new TutorError('picture-missing', 'This picture is gone; paste it again')
+  let nextSweep = 0
 
   async function get(id) {
     return isId(id, 'pic') ? store.readJson(store.paths.picture(id), null) : null
   }
 
-  // How the teacher would take in a picture now: 'image' (the teaching
-  // model sees images), 'text' (the quick route reads the text in it) or
-  // 'none' (no model the learner chose sees images).
-  async function sight(signal) {
+  async function sight(purpose, signal) {
     await llm.refreshCapabilities?.(signal)
-    if (llm.supportsImages?.('teach')) return 'image'
-    return llm.supportsImages?.('quick') ? 'text' : 'none'
+    if (llm.supportsImages?.(purpose)) return 'image'
+    return llm.supportsImages?.(purpose === 'teach' ? 'quick' : 'teach') ? 'text' : 'none'
   }
 
   // The text in a picture, read by the learner's model, as fields to save:
@@ -73,22 +67,27 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
 
   // From the HTTP upload route (bytes) or the RPC fallback (base64). The
   // picture is shown (the job's preview) as soon as it is stored; its text
-  // is read first when only the quick route sees images.
-  function upload({ name, bytes, base64 }) {
+  // is read first when only the other route sees images.
+  function upload({ name, bytes, base64, answer = false }) {
     const data = bytes ? Buffer.from(bytes) : Buffer.from(typeof base64 === 'string' ? base64 : '', 'base64')
     if (!data.length) throw new TutorError('empty', 'This file is empty')
     if (data.length > MAX_IMAGE_BYTES) throw new TutorError('image-too-large', 'Pictures must be smaller than 10 MB')
     const mime = pictureMime(data)
-    if (!mime) throw new TutorError('picture-unsupported', 'Only PNG, JPEG, WebP and GIF pictures can go with a question')
+    if (!mime) throw new TutorError('picture-unsupported', 'Only PNG, JPEG, WebP and GIF pictures are supported')
     return jobs.start('picture/upload', async api => {
-      await sweep().catch(() => undefined)
+      // A batch of photos shares a sweep. Avoid rereading the whole
+      // collection for each page of every answer in a practice session.
+      if (now().getTime() >= nextSweep) {
+        nextSweep = now().getTime() + Math.min(pendingMs, 60 * 60_000)
+        await sweep().catch(() => { nextSweep = 0 })
+      }
       const id = newId('pic')
-      const meta = { id, name: pictureName(name), mime, size: data.length, threadId: null, sight: null, text: null, failed: null, createdAt: stamp() }
+      const meta = { id, name: pictureName(name), mime, size: data.length, threadId: null, ...(answer ? { answer: true } : {}), sight: null, text: null, failed: null, createdAt: stamp() }
       try {
         await store.writeBlob(store.paths.pictureBlob(id), data)
         await store.writeJson(store.paths.picture(id), meta)
         api.preview(shownPicture(meta))
-        meta.sight = await sight(api.signal)
+        meta.sight = await sight(answer ? 'quick' : 'teach', api.signal)
         if (meta.sight === 'text') {
           api.progress(0, 1, 'recognizing')
           Object.assign(meta, await readText(meta, data, api.signal))
@@ -111,11 +110,10 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return data ? { mime: meta.mime, data } : null
   }
 
-  // A picture taken out of a question before it was asked. One a question
-  // has used stays with its thread.
+  // Only an unused upload can be discarded from a composer.
   async function discard(id) {
     const meta = await get(id)
-    if (meta && !meta.threadId) await store.removeDir(store.paths.pictureDir(id))
+    if (meta && !meta.threadId && !meta.owner) await store.removeDir(store.paths.pictureDir(id))
     return { removed: id }
   }
 
@@ -125,7 +123,7 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     const metas = []
     for (const id of ids) {
       const meta = await get(id)
-      if (!meta || (meta.threadId && meta.threadId !== threadId)) throw missing()
+      if (!meta || meta.answer || (meta.threadId && meta.threadId !== threadId)) throw missing()
       metas.push(meta)
     }
     return metas
@@ -143,12 +141,12 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
 
   // How the teacher takes in each picture of a question now: { way, views:
   // [{ meta, seen, text }] }, way being sight() and seen 'image', 'text' or
-  // 'none'. Text not read yet is read now (and kept) when only the quick
+  // 'none'. Text not read yet is read now (and kept) when only the other
   // route sees images; text read before is used even when no route sees
   // images any more.
-  async function prepare(metas, { signal } = {}) {
+  async function prepare(metas, { purpose = 'teach', signal } = {}) {
     if (!metas.length) return { way: null, views: [] }
-    const way = await sight(signal)
+    const way = await sight(purpose, signal)
     const views = []
     for (const meta of metas) {
       if (way === 'image') {
@@ -160,7 +158,10 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
         const data = await store.readBlob(store.paths.pictureBlob(meta.id))
         if (!data) throw missing()
         const read = await readText(meta, data, signal)
-        current = await store.updateJson(store.paths.picture(meta.id), meta, value => ({ ...value, ...read, sight: read.sight ?? 'text' }))
+        current = await store.updateJson(store.paths.picture(meta.id), null, value => {
+          if (!value) throw missing()
+          return { ...value, ...read, sight: read.sight ?? 'text' }
+        })
       }
       const textValue = typeof current.text === 'string' ? current.text.trim() : ''
       views.push({ meta: current, seen: textValue ? 'text' : 'none', text: textValue || null })
@@ -179,21 +180,60 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return shown
   }
 
+  // A first grading takes only pending answer uploads. A later check or
+  // explanation may reuse the same answer, never another question's photos.
+  async function forAnswer(ids, { purpose, courseId, key, evidenceId, signal }) {
+    if (ids.length > QUESTION_PICTURES || new Set(ids).size !== ids.length) throw new TutorError('invalid', 'Invalid answer pictures')
+    const metas = await Promise.all(ids.map(get))
+    for (const meta of metas) {
+      if (!meta?.answer || meta.threadId) throw missing()
+      const owner = meta.owner
+      if (owner && (owner.courseId !== courseId || owner.key !== key || (evidenceId && owner.evidenceId !== evidenceId))) throw missing()
+      if (!owner && evidenceId) throw missing()
+    }
+    const { views } = await prepare(metas, { purpose, signal })
+    const files = await images(views)
+    if (files.length !== views.filter(view => view.seen === 'image').length) throw missing()
+    return { views, images: files, refs: views.map(({ meta, seen }) => ({ id: meta.id, seen })) }
+  }
+
+  // Claim once, under the same per-file lock as OCR and library updates.
+  async function claimAnswer(ids, owner) {
+    const refs = []
+    try {
+      for (const id of ids) {
+        const saved = await store.updateJson(store.paths.picture(id), null, meta => {
+          if (!meta?.answer || !meta.graded || meta.owner || meta.threadId) throw missing()
+          return { ...meta, owner, claimedAt: stamp() }
+        })
+        refs.push({ id, seen: saved.graded })
+      }
+    } catch (error) {
+      // If a later page disappeared, the other pages can still be retried.
+      for (const { id } of refs) await remember(id, { owner: null, claimedAt: null }).catch(() => undefined)
+      throw error
+    }
+    return refs
+  }
+
   // A question was saved with these pictures: they belong to its thread.
   async function claim(ids, threadId) {
     for (const id of ids) {
-      await store.updateJson(store.paths.picture(id), null, meta => (meta && !meta.threadId ? { ...meta, threadId } : meta)).catch(() => undefined)
+      await store.updateJson(store.paths.picture(id), null, meta => (meta && !meta.answer && !meta.threadId ? { ...meta, threadId } : meta)).catch(() => undefined)
     }
   }
 
-  async function all() {
+  async function* all() {
     const ids = await store.listIds(store.paths.pictures(), 'pic')
-    return (await Promise.all(ids.map(id => get(id)))).filter(Boolean)
+    for (let index = 0; index < ids.length; index += 32) {
+      const batch = await Promise.all(ids.slice(index, index + 32).map(get))
+      yield* batch.filter(Boolean)
+    }
   }
 
   // Everything a thread's questions used, removed with the thread.
   async function removeThread(threadId) {
-    for (const meta of await all()) {
+    for await (const meta of all()) {
       if (meta.threadId === threadId) await store.removeDir(store.paths.pictureDir(meta.id))
     }
   }
@@ -201,16 +241,39 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
   // Pictures of a thread its questions no longer name (the oldest questions
   // of a long thread are dropped).
   async function removeUnused(threadId, kept) {
-    for (const meta of await all()) {
+    for await (const meta of all()) {
       if (meta.threadId === threadId && !kept.has(meta.id)) await store.removeDir(store.paths.pictureDir(meta.id))
     }
   }
 
-  // Pending pictures older than a day: pasted, then never asked about.
+  async function removeCourse(courseId) {
+    for await (const meta of all()) {
+      if (meta.owner?.courseId === courseId) await store.removeDir(store.paths.pictureDir(meta.id))
+    }
+  }
+
+  // Once an attempt has aged out of both bounded histories, its photos can
+  // go too. Read each course only once, and leave new claims time to settle.
+  async function retained(courseId) {
+    const progress = await store.readJson(store.paths.progress(courseId), null)
+    const book = await store.readJson(store.paths.mistakes(courseId), null)
+    return new Set([
+      ...(progress?.evidenceLog ?? []).map(entry => entry.id),
+      ...(book?.items ?? []).flatMap(entry => entry.attempts.map(attempt => attempt.id)),
+    ])
+  }
+
   async function sweep() {
     const cutoff = now().getTime() - pendingMs
-    for (const meta of await all()) {
-      if (!meta.threadId && Date.parse(meta.createdAt) < cutoff) await store.removeDir(store.paths.pictureDir(meta.id))
+    const courses = new Map()
+    for await (const meta of all()) {
+      if (meta.threadId || Date.parse(meta.claimedAt ?? meta.createdAt) >= cutoff) continue
+      if (meta.owner) {
+        const { courseId, evidenceId } = meta.owner
+        if (!courses.has(courseId)) courses.set(courseId, await retained(courseId))
+        if (courses.get(courseId).has(evidenceId)) continue
+      }
+      await store.removeDir(store.paths.pictureDir(meta.id))
     }
   }
 
@@ -226,5 +289,5 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return store.updateJson(store.paths.picture(id), null, meta => (meta ? { ...meta, ...fields } : meta))
   }
 
-  return Object.freeze({ upload, get, list, blob, discard, forQuestion, existing, prepare, images, claim, removeThread, removeUnused, sweep, remember })
+  return Object.freeze({ upload, get, list, blob, discard, forQuestion, forAnswer, claimAnswer, existing, prepare, images, claim, removeThread, removeCourse, removeUnused, sweep, remember })
 }

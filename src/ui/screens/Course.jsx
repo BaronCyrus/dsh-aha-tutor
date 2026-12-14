@@ -8,6 +8,7 @@ import { Icon } from '../icons.jsx'
 import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } from '../../core/course-model.js'
 import { masteryPercent, masteryStage } from '../../core/mastery.js'
 import { RichText } from '../markdown.jsx'
+import { TurnPictures } from '../pictures.jsx'
 import { courseNextStep, dayName, lessonStage, mistakesDue, mistakeWhen, STAGE_LABELS } from '../practice.js'
 
 // Flashcards live in the practice tab, per unit; links to the old tab land there.
@@ -243,6 +244,7 @@ function MistakeRow({ row, course, now, onExplain }) {
   return <li className="aha-mistakeRow" data-due={due ? 'true' : undefined}>
     <RichText text={row.prompt} compact className="aha-mistakePrompt" />
     {row.answer ? <RichText text={t('mistakeLastAnswer', { answer: row.answer })} compact className="aha-mistakeAnswer" /> : null}
+    {row.pictures?.length ? <TurnPictures answer pictures={row.pictures} /> : null}
     <div className="aha-mistakeMeta">
       <span>{where}</span>
       {row.figure ? <span>{t('mistakeFigure')}</span> : null}

@@ -4,9 +4,10 @@ import { Empty, ErrorLine, errorText, JobProgress, pageWords, Spinner } from '..
 import { ApiError } from '../api.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
-import { checkDone, checkNotice, explainRequest, itemSource, regradeResults, shownGrade } from '../item-check.js'
+import { checkDone, checkNotice, explainRequest, givenAnswer, itemSource, regradeResults, shownGrade } from '../item-check.js'
 import { ItemCard } from '../ItemCard.jsx'
 import { RichText } from '../markdown.jsx'
+import { TurnPictures } from '../pictures.jsx'
 import { TeX } from '../math.jsx'
 import { nextStepFor, sessionStats, STAGE_LABELS } from '../practice.js'
 import { conceptIndex, flattenLessons, lessonAfter, nextLesson } from '../../core/course-model.js'
@@ -105,13 +106,16 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       conceptIds: item?.conceptIds ?? [],
       evidence: { kind: unitId ? 'quiz' : 'practice', score: result.score, correct: result.correct === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 60_000, errorTag: result.errorTag },
       source: itemSource({ courseId, lessonId, unitId, conceptId }, item),
-      response: result.given ?? result.response ?? '',
+      ...givenAnswer(result),
       sig: itemSig(item),
     }).then(response => {
       if (response?.mastery) setAfter(current => ({ ...current, ...response.mastery }))
       if (response?.recommendation) setRecommendation(response.recommendation)
       return response?.evidenceId ?? null
-    }).catch(() => null))
+    }).catch(() => {
+      if (result.pictures?.length) notify(t('err_answer-save-failed'))
+      return null
+    }))
   }
   const stats = useMemo(() => sessionStats(results), [results])
 
@@ -136,7 +140,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     try {
       const evidenceId = await (evidence.current.get(at) ?? null)
       // sig: the question as the learner sees it (fixed by an earlier check of it, or not).
-      const value = await api.run('item/challenge', { source, response: answered.given ?? answered.response ?? '', shown: shownGrade(answered), ...(evidenceId ? { evidenceId } : {}), note, sig: itemSig(checks[at]?.item ?? asked) })
+      const value = await api.run('item/challenge', { source, ...givenAnswer(answered), shown: shownGrade(answered), ...(evidenceId ? { evidenceId } : {}), note, sig: itemSig(checks[at]?.item ?? asked) })
       if (round.current !== started) {
         // The round started over meanwhile: its question is the fixed one
         // (unless another round of questions is on the page now).
@@ -215,7 +219,11 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     </div>)}
     {item?.context ? <p className="aha-hint">{[item.context.courseTitle, item.context.conceptName, item.context.mistake ? t('mistakeContext', { count: item.context.mistake.wrong }) : ''].filter(Boolean).join(' · ')}</p> : null}
     {!done ? <>
-      <div className="aha-card"><ItemCard key={`${index}`} item={item} language={set.language} onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null}
+      {item.context?.mistake?.pictures?.length ? <details key={index} className="aha-previousAnswer">
+        <summary>{t('previousAnswerPictures')}</summary>
+        <TurnPictures answer pictures={item.context.mistake.pictures} />
+      </details> : null}
+      <div className="aha-card"><ItemCard key={`${index}`} item={item} language={set.language} allowPictures onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null}
         onExplain={itemSource(place, item) ? () => setExplaining(index) : undefined}
         onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null} /></div>
       <p className="aha-hint">{t('keysHint')}</p>

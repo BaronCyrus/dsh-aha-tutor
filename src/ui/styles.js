@@ -111,6 +111,12 @@ a.aha-btn{text-decoration:none}
 .aha-composer{position:relative;display:flex;flex-direction:column;gap:10px;border:1px solid var(--aha-border);border-radius:14px;background:var(--aha-surface);padding:12px}
 .aha-composer textarea{border:0;outline:none;resize:none;background:transparent;color:var(--aha-text);font:inherit;font-size:${px(16)};line-height:${px(25.5)};min-height:52px}
 .aha-composer[data-over=true]{border-color:var(--aha-brand);background:color-mix(in srgb,var(--aha-brand) 6%,var(--aha-surface))}
+.aha-answerBox{position:relative;min-width:0;border-radius:9px}
+.aha-answerTools{gap:8px}
+.aha-answerTools .aha-camera{display:none}
+@media (pointer:coarse){.aha-answerTools .aha-camera{display:inline-flex}}
+.aha-previousAnswer summary{color:var(--aha-muted);cursor:pointer;font-size:${px(13.5)}}
+.aha-previousAnswer[open] summary{margin-bottom:8px}
 .aha-dropCover{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:12px;border:2px dashed var(--aha-brand);border-radius:inherit;background:color-mix(in srgb,var(--aha-surface) 82%,transparent);color:var(--aha-brand);font-weight:600;text-align:center;pointer-events:none}
 .aha-attachRow{display:flex;flex-wrap:wrap;gap:8px}
 .aha-attach{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0;padding:4px;border:1px solid var(--aha-border);border-radius:10px;background:var(--aha-soft)}

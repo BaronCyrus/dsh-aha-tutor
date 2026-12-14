@@ -55,6 +55,7 @@ function attemptOf(answer) {
     score: round2(Math.min(1, Math.max(0, Number(answer.score) || 0))),
     correct: answeredRight(answer),
     response: answer.response ?? '',
+    ...(answer.pictures?.length ? { pictures: answer.pictures } : {}),
   }
 }
 
@@ -73,6 +74,7 @@ export function mistakeState(entry) {
     wrong: (Number(entry.wrongBefore) || 0) + attempts.filter(attempt => !attempt.correct).length,
     lastWrongAt: wrong.at,
     response: wrong.response,
+    ...(wrong.pictures?.length ? { pictures: wrong.pictures } : {}),
     score: wrong.score,
     dueAt: parseDay(addDays(day, 1)).toISOString(),
     resolvedAt: resolving?.at ?? null,
@@ -205,6 +207,7 @@ export function listMistakes(entries) {
       prompt: item.prompt ?? '',
       figure: Boolean(item.svg || item.plot),
       answer: clip(responseText(item, cleanResponse(item, state.response)), 120),
+      ...(state.pictures ? { pictures: state.pictures } : {}),
       wrong: state.wrong,
       lastWrongAt: state.lastWrongAt,
       dueAt: state.dueAt,

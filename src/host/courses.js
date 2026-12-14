@@ -29,6 +29,7 @@ import { COURSE_MATERIALS, emptyProgress, materialImages, materialPassages, mate
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
 import { createMistakes } from './mistakes.js'
+import { createPictures } from './pictures.js'
 import { blueprintPrompt, detectLanguage, materialsRevisePrompt, practicePrompt, projectsPrompt, questionnairePrompt, revisePrompt, reworkPrompt } from './prompts.js'
 
 const TIMELINES = ['intensive', 'balanced', 'relaxed']
@@ -59,7 +60,7 @@ function outlineStream(api) {
 
 // research: optional web research (research.js) run before the questions.
 // removeWaitMs: how long removing a course waits for its cancelled jobs.
-export function createCourses({ store, llm, jobs, research, mistakes = createMistakes({ store }), now = () => new Date(), removeWaitMs = REMOVE_WAIT_MS }) {
+export function createCourses({ store, llm, jobs, research, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), removeWaitMs = REMOVE_WAIT_MS }) {
   const stamp = () => now().toISOString()
 
   async function readCourse(courseId) {
@@ -529,6 +530,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     await waitAtMost(ended, removeWaitMs)
     await store.removeDir(folder)
     ended.then(() => store.removeDir(folder)).catch(() => undefined)
+    await pictures.removeCourse(courseId)
     return { removed: courseId }
   }
 

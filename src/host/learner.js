@@ -324,7 +324,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       conceptName: conceptId ? index.get(conceptId).name : '',
       item: entry.item,
       source: { ...entry.source, courseId: course.id },
-      mistake: { wrong: state.wrong, lastWrongAt: state.lastWrongAt },
+      mistake: { wrong: state.wrong, lastWrongAt: state.lastWrongAt, ...(state.pictures ? { pictures: state.pictures } : {}) },
     }
   }
 

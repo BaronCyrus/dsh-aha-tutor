@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { gradeObjective, wrongLabel } from '../core/grading.js'
+import { isPictureFile, QUESTION_PICTURES } from '../core/pictures.js'
 import { ErrorLine } from './components.jsx'
 import { useApp } from './hooks.js'
+import { Icon } from './icons.jsx'
 import { fixedLines, ITEM_VERDICT_KEYS } from './item-check.js'
 import { RichText } from './markdown.jsx'
+import { PictureChips, TurnPictures, unusableAlone, useFileDrop, usePictureUploads } from './pictures.jsx'
 import { plotSvg } from './plot.js'
 import { sanitizeSvg } from './sanitize.js'
 import { VoiceButton } from './VoiceButton.jsx'
@@ -24,7 +27,7 @@ const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'c
 // summary, explanation, item, result, error, note }). A check that fixed the
 // question or graded the answer again shows the fixed question and the new
 // grade.
-export function ItemCard({ item: asked, language, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, check = null }) {
+export function ItemCard({ item: asked, language, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, check = null, allowPictures = false }) {
   const { api, t } = useApp()
   const item = check?.item ?? asked
   const [response, setResponse] = useState(item.kind === 'multi' || item.kind === 'order' ? [] : '')
@@ -38,6 +41,22 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
   const [doubt, setDoubt] = useState(null)
   const started = useRef(Date.now())
   const result = ownResult && check?.result ? check.result : ownResult
+  const written = item.kind === 'short' || item.kind === 'work'
+  const uploads = usePictureUploads([], { answer: true })
+  const picker = useRef(null)
+  const camera = useRef(null)
+  const canAttach = allowPictures && written && !result
+  function addPictures({ files }) {
+    if (!canAttach || grading) return
+    const photos = files.filter(file => isPictureFile(file))
+    setError(photos.length < files.length ? { code: 'picture-unsupported' } : null)
+    uploads.add(photos)
+  }
+  const drop = useFileDrop(addPictures)
+  function pick(event) {
+    addPictures({ files: [...event.currentTarget.files] })
+    event.currentTarget.value = ''
+  }
 
   useEffect(() => {
     setResponse(asked.kind === 'multi' || asked.kind === 'order' ? (asked.kind === 'order' ? asked.options.map(option => option.id) : []) : '')
@@ -47,22 +66,29 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     setError(null)
     setNudge(false)
     setDoubt(null)
+    uploads.clear()
     started.current = Date.now()
   }, [asked])
 
-  const answered = item.kind === 'multi' ? response.length > 0 : item.kind === 'order' ? true : String(response).trim() !== ''
-  const ready = answered && (!askConfidence || confidence)
+  const photos = canAttach && uploads.ready.length > 0
+  const readable = photos && !unusableAlone(uploads.ready)
+  const answered = item.kind === 'multi' ? response.length > 0 : item.kind === 'order' ? true : String(response).trim() !== '' || readable
+  const ready = answered && !uploads.busy && !uploads.items.some(entry => entry.status === 'failed') && (!askConfidence || confidence)
 
   async function submit() {
     if (!ready || result || grading) return
     const timeMs = Date.now() - started.current
     let outcome
-    if (item.kind === 'short' || item.kind === 'work') {
+    if (written) {
       setGrading(true)
       setError(null)
       try {
-        const graded = await api.call('lesson/grade', { item: { kind: item.kind, prompt: item.prompt, answer: item.answer, rubric: item.rubric }, response, language })
+        const graded = await api.call('lesson/grade', {
+          item: { kind: item.kind, prompt: item.prompt, answer: item.answer, rubric: item.rubric }, response, language,
+          ...(photos ? { pictureIds: uploads.ready.map(picture => picture.id) } : {}),
+        })
         outcome = { score: graded.score, correct: graded.verdict === 'correct', partial: graded.verdict === 'partial', feedback: graded.feedback, errorTag: graded.errorTag, misconception: graded.misconception }
+        if (graded.pictures?.length) outcome.pictures = graded.pictures
         if (item.kind === 'work') Object.assign(outcome, { wrongStep: graded.wrongStep ?? '', why: graded.why ?? '', fix: graded.fix ?? '' })
       } catch (failure) {
         setError(failure)
@@ -102,7 +128,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       const typing = target instanceof HTMLElement && (/^(input|textarea|select)$/iu.test(target.tagName) || target.isContentEditable)
       if (event.key === 'Enter') {
         // Inputs submit on their own; a textarea takes the newline.
-        if (typing) return
+        if (typing || (target instanceof HTMLElement && target.closest('.aha-answerBox, .aha-turnPictures, .aha-modal'))) return
         if (state.result) {
           if (state.onContinue) {
             event.preventDefault()
@@ -181,10 +207,23 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
         onChange={event => setResponse(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Enter') submit() }} />
       {item.unit ? <span className="aha-hint">{item.unit}</span> : null}
     </div> : null}
-    {item.kind === 'short' ? <textarea className="aha-textarea" value={response} disabled={Boolean(result)} placeholder={t('yourAnswer')} onChange={event => setResponse(event.currentTarget.value)} /> : null}
-    {item.kind === 'work' ? <div className="aha-col" style={{ gap: 6 }}>
-      <textarea className="aha-textarea aha-work" rows={6} value={response} disabled={Boolean(result)} placeholder={t('workPlaceholder')} onChange={event => setResponse(event.currentTarget.value)} />
-      {!result && /\$[^$\n]+\$/u.test(response) ? <div className="aha-workPreview" aria-label={t('workPreview')}>
+    {written ? <div className="aha-col aha-answerBox" style={{ gap: 6 }} {...(canAttach ? drop.box : {})}>
+      {!result?.pictures?.length || response.trim() ? <textarea className={item.kind === 'work' ? 'aha-textarea aha-work' : 'aha-textarea'} rows={item.kind === 'work' ? 6 : undefined}
+        value={response} disabled={Boolean(result) || grading} aria-label={t('yourAnswer')} placeholder={t(readable ? 'answerSupplement' : item.kind === 'work' ? 'workPlaceholder' : 'yourAnswer')}
+        onPaste={canAttach ? drop.paste : undefined} onChange={event => setResponse(event.currentTarget.value)} /> : null}
+      {canAttach ? <>
+        <PictureChips uploads={uploads} answer disabled={grading} />
+        <div className="aha-row aha-answerTools">
+          <input ref={picker} hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={pick} />
+          <input ref={camera} hidden type="file" accept="image/*" capture="environment" onChange={pick} />
+          <button type="button" className="aha-btn" data-size="sm" disabled={grading || uploads.ready.length >= QUESTION_PICTURES} onClick={() => picker.current?.click()}><Icon name="upload" size={15} />{t('attachAnswer')}</button>
+          <button type="button" className="aha-btn aha-camera" data-size="sm" disabled={grading || uploads.ready.length >= QUESTION_PICTURES} onClick={() => camera.current?.click()}>{t('takeAnswerPhoto')}</button>
+          <span className="aha-hint">{t('answerPicturesHint', { max: QUESTION_PICTURES })}</span>
+        </div>
+        {drop.box['data-over'] ? <div className="aha-dropCover" aria-hidden="true">{t('dropToAttach')}</div> : null}
+      </> : null}
+      {result?.pictures?.length ? <TurnPictures answer pictures={result.pictures} /> : null}
+      {item.kind === 'work' && !result && /\$[^$\n]+\$/u.test(response) ? <div className="aha-workPreview" aria-label={t('workPreview')}>
         {response.split('\n').filter(line => line.trim()).map((line, index) => <RichText key={index} text={line} compact />)}
       </div> : null}
     </div> : null}
@@ -207,6 +246,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       {result.wrongStep ? <div className="aha-wrongStep">
         <span className="aha-hint">{t('wrongStep')}</span>
         <RichText text={result.wrongStep} compact />
+        {result.why ? <RichText text={result.why} compact /> : null}
         {result.fix ? <><span className="aha-hint">{t('fixedStep')}</span><RichText text={result.fix} compact /></> : null}
       </div> : null}
       {item.kind !== 'short' && item.kind !== 'work' && !result.correct ? <RichText text={answerLabel(item)} compact className="aha-hint" /> : null}
@@ -247,7 +287,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     <div className="aha-row aha-itemActions">
       {!result ? <button type="button" className="aha-btn" data-kind="primary" disabled={!ready || grading} onClick={submit}>{grading ? <><span className="aha-spinner" />{t('grading')}</> : t('submit')}</button> : null}
       {result && onContinue ? <button type="button" className="aha-btn" data-kind="primary" onClick={onContinue}>{continueLabel ?? t('continue')}</button> : null}
-      {!result && onContinue ? <button type="button" className="aha-btn" data-kind="ghost" onClick={onContinue}>{t('skip')}</button> : null}
+      {!result && onContinue ? <button type="button" className="aha-btn" data-kind="ghost" disabled={grading} onClick={onContinue}>{t('skip')}</button> : null}
     </div>
   </div>
 }

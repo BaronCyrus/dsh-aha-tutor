@@ -28,8 +28,8 @@ const REPAIR = 'Your previous reply could not be parsed as JSON. Reply again wit
 
 // onText(delta), when given, streams the first answer (used for progress).
 // effort: as for boards; left out, the model reasons at its default.
-export async function generateJson(llm, { purpose = 'teach', effort, prompt, maxTokens = 8000, images, signal, normalize = value => value, onText }) {
-  const request = { purpose, ...(effort ? { effort } : {}), system: prompt.system, user: prompt.user, images, maxTokens, signal }
+export async function generateJson(llm, { purpose = 'teach', effort, prompt, maxTokens = 8000, images, requireImages = false, signal, normalize = value => value, onText }) {
+  const request = { purpose, ...(effort ? { effort } : {}), system: prompt.system, user: prompt.user, images, requireImages, maxTokens, signal }
   const first = onText ? await llm.stream({ ...request, onText }) : await llm.complete(request)
   try {
     return normalize(extractJson(first))
@@ -128,7 +128,7 @@ function cleanBoard(board, clean) {
 // a step shows them as being redrawn. clean(step), when given, changes every
 // step before it is shown or kept (pages not read are left out), redrawn
 // pictures too.
-export async function generateSteps(llm, { purpose = 'teach', effort, prompt, maxTokens = 12000, signal, conceptIds = [], onStep, onProgress, progressEveryMs = PROGRESS_EVERY_MS, minSteps = 1, images, repair = true, logger, clean }) {
+export async function generateSteps(llm, { purpose = 'teach', effort, prompt, maxTokens = 12000, signal, conceptIds = [], onStep, onProgress, progressEveryMs = PROGRESS_EVERY_MS, minSteps = 1, images, requireImages = false, repair = true, logger, clean }) {
   const raw = []
   let buffer = ''
   let emitted = 0
@@ -174,6 +174,7 @@ export async function generateSteps(llm, { purpose = 'teach', effort, prompt, ma
     system: prompt.system,
     user: prompt.user,
     images,
+    requireImages,
     maxTokens,
     signal,
     onText: delta => {

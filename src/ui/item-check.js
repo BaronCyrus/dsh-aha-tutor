@@ -59,6 +59,14 @@ export function spelledAnswer(item, answer = item?.answer, given = false) {
 
 const OPEN_KINDS = ['short', 'work']
 
+// The same answer goes to the record, the examiner and the board.
+export function givenAnswer(result) {
+  return {
+    response: result.given ?? result.response ?? '',
+    ...(result.pictures?.length ? { pictureIds: result.pictures.map(ref => ref.id) } : {}),
+  }
+}
+
 // What the learner sends the chat teacher when a quiz card is done: how
 // many were right, then each question with their answer, the key when they
 // missed it and the grading of an open answer, so the teacher can correct
@@ -117,7 +125,7 @@ export function explainRequest(place, item, result, { lessonId } = {}) {
   if (!source || !result) return null
   const courseId = source.courseId ?? null
   return {
-    request: { source, response: result.given ?? result.response ?? '', shown: shownGrade(result), sig: itemSig(item) },
+    request: { source, ...givenAnswer(result), shown: shownGrade(result), sig: itemSig(item) },
     record: courseId ? { courseId, lessonId: item.context?.lessonId ?? source.lessonId ?? lessonId ?? null, conceptIds: item.conceptIds ?? [] } : null,
   }
 }

@@ -35,8 +35,18 @@ export function exportCoursePack({ course, progress, boards = {}, practice = {},
     sheets,
     cards,
     unitCards,
-    progress: includeProgress ? progress ?? null : null,
+    progress: includeProgress ? portableProgress(progress) : null,
   }
+}
+
+// An exported course carries no local answer files or handles to them.
+function portableProgress(progress) {
+  if (!Array.isArray(progress?.evidenceLog)) return progress ?? null
+  return { ...progress, evidenceLog: progress.evidenceLog.map(entry => {
+    if (!entry.item?.pictures) return entry
+    const { pictures, ...item } = entry.item
+    return { ...entry, item }
+  }) }
 }
 
 // Errors carry a code: 'pack-too-large', 'pack-too-new', or 'bad-pack'.

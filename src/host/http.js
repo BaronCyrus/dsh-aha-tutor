@@ -35,8 +35,7 @@ export async function readCapped(stream, max, signal) {
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 const failure = (code, message, status) => json({ ok: false, error: { code: `aha-tutor/${code}`, message, details: {} } }, status)
 
-// for=question: a picture pasted into a question (host/pictures.js), not a
-// library material.
+// Questions and answers use the same picture limits and storage.
 export function uploadRoute({ studio, pictures }) {
   return {
     path: UPLOAD_PATH,
@@ -47,7 +46,8 @@ export function uploadRoute({ studio, pictures }) {
       const name = query.get('name') ?? 'file'
       // The library folder to file it under; anything else files it under none.
       const folderId = isId(query.get('folder'), 'fld') ? query.get('folder') : null
-      const picture = query.get('for') === 'question'
+      const answer = query.get('for') === 'answer'
+      const picture = answer || query.get('for') === 'question'
       let bytes
       try {
         bytes = await readCapped(request.body, picture ? MAX_IMAGE_BYTES : MAX_UPLOAD_BYTES, request.signal)
@@ -56,7 +56,7 @@ export function uploadRoute({ studio, pictures }) {
       }
       if (bytes === null) return picture ? failure('image-too-large', 'Pictures must be smaller than 10 MB', 413) : failure('too-large', `The file is larger than ${MAX_UPLOAD_MB} MB`, 413)
       try {
-        return json({ ok: true, value: { job: picture ? pictures.upload({ name, bytes }) : studio.upload({ name, bytes, folderId }) } })
+        return json({ ok: true, value: { job: picture ? pictures.upload({ name, bytes, answer }) : studio.upload({ name, bytes, folderId }) } })
       } catch (error) {
         return failure(publicCode(error), error?.name === 'TutorError' ? error.message : 'Upload failed', 400)
       }

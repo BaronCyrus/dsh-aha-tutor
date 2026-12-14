@@ -2,6 +2,16 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 1.20.0 - 2026-12-14
+
+### Added
+
+- **Photo answers** for short questions and written solutions in practice, lesson checks, quizzes and review. Paste, drop or choose up to four images, or take a photo on a touch device. Typed notes are optional when the tutor can read the work. Objective questions still grade instantly.
+- **Step-by-step feedback** uses the learner’s selected grading model. When only the teaching model supports images, it transcribes the work first. Each picture shows what the grader can read. Unreadable photo-only submissions can be retried without recording a zero.
+- **Review and regrading** use the photos from the corresponding attempt. Open the last incorrect answer from the mistake notebook or during review, and keep a separate copy in the library. Course packs omit the photos and their local references. Deleting the course removes its answer photos.
+
+Thanks to harbinresearcher for [#7](https://github.com/BaronCyrus/dsh-aha-tutor/issues/7).
+
 ## 1.19.1 - 2026-12-12
 
 ### Fixed

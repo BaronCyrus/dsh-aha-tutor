@@ -124,14 +124,14 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
     {tab === 'sheets' ? <div className="aha-grid">
       {course.units.map((unit, unitIndex) => <div key={unit.id} className="aha-card" data-click="true" onClick={() => navigate('sheet', { courseId, unitId: unit.id })}>
         <span className="aha-hint">{t('unitN', { n: unitIndex + 1 })}</span><b>{unit.title}</b>
-        <span className="aha-tag">{detail.value.ready.sheets.includes(unit.id) ? t('open') : t('generate')}</span>
+        <span className="aha-tag aha-cardFoot">{detail.value.ready.sheets.includes(unit.id) ? t('open') : t('generate')}</span>
       </div>)}
     </div> : null}
 
     {tab === 'projects' ? (course.projects?.length ? <div className="aha-grid">
       {course.projects.map(project => <div key={project.id} className="aha-card" data-click="true" onClick={() => navigate('project', { courseId, projectId: project.id })}>
         <b>{project.title}</b><p className="aha-hint">{project.brief.slice(0, 160)}</p>
-        <span className="aha-tag">{progress?.projects?.[project.id]?.status === 'passed' ? '✔' : project.kind}</span>
+        <span className="aha-tag aha-cardFoot">{progress?.projects?.[project.id]?.status === 'passed' ? '✔' : project.kind}</span>
       </div>)}
     </div> : <Empty>{t('empty')}</Empty>) : null}
 

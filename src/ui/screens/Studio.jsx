@@ -52,7 +52,7 @@ export function StudioScreen() {
       {list.value.map(item => <div key={item.id} className="aha-card" data-click="true" onClick={() => openItem(item)}>
         <span className="aha-tag">{item.kind === 'cheatsheet' ? t('sheets') : item.kind === 'notes' ? t('notes') : item.kind === 'cards' ? t('decks') : t('quizzes')}</span>
         <b>{item.title}</b>
-        <div className="aha-spread"><span className="aha-hint">{new Date(item.updatedAt).toLocaleDateString()}</span><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={event => { event.stopPropagation(); remove(kind, item.id) }}>{t('delete')}</button></div>
+        <div className="aha-spread aha-cardFoot"><span className="aha-hint">{new Date(item.updatedAt).toLocaleDateString()}</span><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={event => { event.stopPropagation(); remove(kind, item.id) }}>{t('delete')}</button></div>
       </div>)}
     </div> : <Empty>{t('empty')}</Empty>}
   </section>

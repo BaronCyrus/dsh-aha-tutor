@@ -70,6 +70,16 @@ export const STYLE = `${FONT_FACES}
 .aha-card[data-click=true]{cursor:pointer;transition:border-color .15s,transform .15s}.aha-card[data-click=true]:hover{border-color:var(--aha-brand)}
 .aha-cardTitle{font-weight:600;font-size:${px(16)};line-height:${px(23.5)}}
 .aha-hint{color:var(--aha-muted);font-size:${px(13.5)};line-height:${px(20.5)}}
+/* A card's foot (progress, dates, actions) keeps to its bottom edge, so the feet of a grid row line up however long the text above them runs. */
+.aha-cardFoot{margin-top:auto}
+/* A course card (CourseCard.jsx): the emoji beside a title of at most two lines, a subtitle of at most three, the lessons line on one. */
+.aha-courseHead{display:flex;align-items:flex-start;gap:10px}
+.aha-courseEmoji{flex:none;font-size:${px(24)};line-height:${px(23.5)}}
+.aha-courseTitle,.aha-courseSub{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.aha-courseTitle{flex:1 1 auto;min-width:0;-webkit-line-clamp:2}
+.aha-courseSub{-webkit-line-clamp:3}
+.aha-courseFoot{display:flex;flex-direction:column;gap:8px}
+.aha-courseMeta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .aha-itemHint{display:flex;gap:6px;align-items:flex-start}
 .aha-readingNote{color:var(--aha-bad)}
 .aha-aboutHead{display:flex;align-items:center;gap:12px}

@@ -6,27 +6,30 @@
 // one pick.
 export const NAV_NARROW = 640
 
-// The screens with a classroom (a lesson, instant answers, explainer
-// shorts), whose board needs the room: the navigation keeps to its icons
-// there, as on a narrow page.
-export const CLASS_SCREENS = Object.freeze(['lesson', 'assist', 'shorts'])
+// The screens that keep the navigation to its icons, as a narrow page does:
+// a lesson, whose board needs the room. Instant answers and explainer shorts
+// have a board too, but the navigation itself opens them, and folding it
+// there pulled it from under the pointer that had just picked them (#8): they
+// keep the learner's choice, and their fold button changes it.
+export const FOLDING_SCREENS = Object.freeze(['lesson'])
 
 // What the navigation shows:
 // - 'open': icons and names;
 // - 'folded': icons only, each name in a bubble on hover or keyboard focus;
 // - 'peek': opened over the page.
 // choice is the learner's 'open' or 'folded', kept in this browser. A narrow
-// page and a class leave it aside, and the pages after them show it again.
-export function navState({ choice, narrow, inClass = false, peek }) {
-  if (narrow || inClass) return peek ? 'peek' : 'folded'
+// page and a folding screen leave it aside, and the pages after them show it
+// again.
+export function navState({ choice, narrow, folding = false, peek }) {
+  if (narrow || folding) return peek ? 'peek' : 'folded'
   return choice === 'folded' ? 'folded' : 'open'
 }
 
-// The fold button. On a narrow page or in a class it opens or closes the
-// navigation over the page and keeps the learner's choice; otherwise it
+// The fold button. On a narrow page or a folding screen it opens or closes
+// the navigation over the page and keeps the learner's choice; otherwise it
 // flips the choice.
-export function foldNav({ choice, narrow, inClass = false, peek }) {
-  if (narrow || inClass) return { choice, peek: !peek }
+export function foldNav({ choice, narrow, folding = false, peek }) {
+  if (narrow || folding) return { choice, peek: !peek }
   return { choice: choice === 'folded' ? 'open' : 'folded', peek: false }
 }
 

@@ -4,7 +4,7 @@ import { CrashNotice, ErrorBoundary } from './boundary.js'
 import { forgetRoute, ROUTE_EVENT, useAppValue, useRoute } from './context.js'
 import { AppContext, usePersistentState } from './hooks.js'
 import { Icon } from './icons.jsx'
-import { CLASS_SCREENS, foldNav, NAV_NARROW, navState, tipPlace } from './nav.js'
+import { FOLDING_SCREENS, foldNav, NAV_NARROW, navState, tipPlace } from './nav.js'
 import { AboutScreen } from './screens/About.jsx'
 import { AssistScreen } from './screens/Assist.jsx'
 import { CourseScreen } from './screens/Course.jsx'
@@ -102,7 +102,7 @@ function Page({ rpc, t, language, dsh }) {
   }, [navigate])
 
   const { value, toastText, textSize } = useAppValue({ rpc, t, language, dsh, navigate, back })
-  const nav = useNav(CLASS_SCREENS.includes(route.screen))
+  const nav = useNav(FOLDING_SCREENS.includes(route.screen))
   const Screen = SCREENS[route.screen] ?? HomeScreen
   const activeRoot = rootOf(route)
   // Opening a screen starts a new history. Opening the one on show again
@@ -134,8 +134,8 @@ function Page({ rpc, t, language, dsh }) {
 
 // The navigation's state (nav.js), with the bubble that names a folded icon.
 // root goes on the page, whose width decides whether the page is narrow;
-// inClass: a classroom screen is on show.
-function useNav(inClass) {
+// folding: a screen that folds the navigation (a lesson) is on show.
+function useNav(folding) {
   const [choice, setChoice] = usePersistentState('nav', 'open')
   const [narrow, setNarrow] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -153,8 +153,8 @@ function useNav(inClass) {
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => setPeek(false), [narrow, inClass])
-  const state = navState({ choice, narrow, inClass, peek })
+  useEffect(() => setPeek(false), [narrow, folding])
+  const state = navState({ choice, narrow, folding, peek })
   // A bubble belongs to the state it was shown in; Esc closes the navigation
   // opened over the page.
   useEffect(() => {
@@ -174,7 +174,7 @@ function useNav(inClass) {
     tip,
     hideTip,
     fold() {
-      const next = foldNav({ choice, narrow, inClass, peek })
+      const next = foldNav({ choice, narrow, folding, peek })
       setChoice(next.choice)
       setPeek(next.peek)
     },

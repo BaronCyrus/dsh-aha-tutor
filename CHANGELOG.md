@@ -2,6 +2,18 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Changed
+
+- **The navigation stays as you left it** when you open 即时答疑 or 讲解短片 from it: they no longer fold it to icons under the pointer that picked them, and unfold it again when you leave. Fold it with 收起 to give the board more room; the choice is remembered. A lesson still folds it while it is on show.
+
+### Fixed
+
+- **Course cards line up**: on 首页 (继续学习 and 示例课程) and 我的课程, a card's progress bar, lesson line and button now sit at its bottom edge, so the cards of a row line up however long their titles and subtitles are. The emoji stays beside the title instead of above it, a title takes at most two lines and a subtitle three, and the lessons done and the next lesson share one line; the full text shows on hover. Cards in 学习工具 and on a course's 速查表 and 项目 tabs keep their last line at the bottom edge too.
+
+Thanks to unmagic for [#8](https://github.com/BaronCyrus/dsh-aha-tutor/issues/8).
+
 ## 1.20.0 - 2026-12-14
 
 ### Added

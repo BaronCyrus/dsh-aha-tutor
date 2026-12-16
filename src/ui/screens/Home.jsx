@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 
-import { describeMaterial, Empty, ErrorLine, errorText, MaterialPicker, Modal, Progress, Spinner, useLibraryIntake } from '../components.jsx'
+import { describeMaterial, Empty, ErrorLine, errorText, MaterialPicker, Modal, Spinner, useLibraryIntake } from '../components.jsx'
+import { CourseCard, CourseStatus } from '../CourseCard.jsx'
 import { useApp, useLoad, usePersistentState } from '../hooks.js'
 import { Icon } from '../icons.jsx'
 import { PictureChips, useFileDrop, usePictureUploads } from '../pictures.jsx'
@@ -191,14 +192,10 @@ export function HomeScreen() {
     {active.length || pending.length ? <section className="aha-col">
       <h3 className="aha-cardTitle">{t('continueLearning')}</h3>
       <div className="aha-grid">
-        {[...pending, ...active].map(course => <div key={course.id} className="aha-card" data-click="true" onClick={() => navigate(course.status === 'ready' ? 'course' : 'craft', { courseId: course.id })}>
-          <div className="aha-row"><span style={{ fontSize: 24 }}>{course.emoji}</span><span className="aha-cardTitle">{course.title}</span></div>
-          {course.status === 'ready' ? <>
-            <Progress value={course.progress.percent} />
-            <div className="aha-spread"><span className="aha-hint">{t('lessonsCount', course.progress)}</span>{course.next ? <span className="aha-hint">{t('nextUp', { title: course.next.title })}</span> : null}</div>
-            {course.next ? <button type="button" className="aha-btn" data-kind="primary" onClick={event => { event.stopPropagation(); navigate('lesson', { courseId: course.id, lessonId: course.next.lessonId }) }}><Icon name="play" size={14} />{t('continueLearning')}</button> : null}
-          </> : <span className="aha-tag">{course.status === 'intake' ? t('statusIntake') : t('statusBlueprint')}</span>}
-        </div>)}
+        {[...pending, ...active].map(course => <CourseCard key={course.id} emoji={course.emoji} title={course.title} onOpen={() => navigate(course.status === 'ready' ? 'course' : 'craft', { courseId: course.id })}>
+          <CourseStatus course={course} />
+          {course.status === 'ready' && course.next ? <button type="button" className="aha-btn" data-kind="primary" onClick={event => { event.stopPropagation(); navigate('lesson', { courseId: course.id, lessonId: course.next.lessonId }) }}><Icon name="play" size={14} />{t('continueLearning')}</button> : null}
+        </CourseCard>)}
       </div>
     </section> : null}
 
@@ -215,9 +212,7 @@ export function HomeScreen() {
       <h3 className="aha-cardTitle">{t('sampleCourses')}</h3>
       <p className="aha-hint">{t('sampleHint')}</p>
       <div className="aha-grid">
-        {samples.value.map(sample => <div key={sample.id} className="aha-card">
-          <div className="aha-row"><span style={{ fontSize: 24 }}>{sample.emoji}</span><span className="aha-cardTitle">{sample.title}</span></div>
-          <p className="aha-hint">{sample.subtitle}</p>
+        {samples.value.map(sample => <CourseCard key={sample.id} emoji={sample.emoji} title={sample.title} subtitle={sample.subtitle}>
           <button type="button" className="aha-btn" onClick={async () => {
             try {
               const course = await api.call('samples/import', { id: sample.id })
@@ -227,7 +222,7 @@ export function HomeScreen() {
               toast(errorText(t, failure))
             }
           }}>{t('importSample')}</button>
-        </div>)}
+        </CourseCard>)}
       </div>
     </section> : null}
 

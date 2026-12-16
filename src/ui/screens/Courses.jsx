@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 
-import { Confirm, courseName, Empty, ErrorLine, MoreMenu, Progress, Spinner } from '../components.jsx'
+import { Confirm, courseName, Empty, ErrorLine, MoreMenu, Spinner } from '../components.jsx'
+import { CourseCard, CourseStatus } from '../CourseCard.jsx'
 import { useApp, useLoad } from '../hooks.js'
 
 const FILTERS = [['all', 'filterAll'], ['active', 'filterActive'], ['done', 'filterDone'], ['archived', 'filterArchived']]
@@ -63,18 +64,11 @@ export function CoursesScreen() {
     </div>
     <ErrorLine error={error ?? courses.error} />
     {courses.loading && !courses.value ? <Spinner label={t('loading')} /> : rows.length ? <div className="aha-grid">
-      {rows.map(course => <div key={course.id} className="aha-card" data-click="true" onClick={() => navigate(course.status === 'ready' ? 'course' : 'craft', { courseId: course.id })}>
-        <div className="aha-row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-          <span style={{ fontSize: 26 }}>{course.emoji}</span>
-          <span className="aha-cardTitle" style={{ flex: 1, minWidth: 0 }}>{course.title}</span>
-          {course.status !== 'ready' ? <MoreMenu items={[{ label: t('deleteCourse'), danger: true, onSelect: () => setRemoving(course) }]} /> : null}
-        </div>
-        {course.subtitle ? <p className="aha-hint">{course.subtitle}</p> : null}
-        {course.status === 'ready' ? <>
-          <Progress value={course.progress.percent} />
-          <span className="aha-hint">{t('lessonsCount', course.progress)}{course.next ? ` · ${t('nextUp', { title: course.next.title })}` : ''}</span>
-        </> : <span className="aha-tag">{course.status === 'intake' ? t('statusIntake') : t('statusBlueprint')}</span>}
-      </div>)}
+      {rows.map(course => <CourseCard key={course.id} emoji={course.emoji} title={course.title} subtitle={course.subtitle}
+        menu={course.status !== 'ready' ? <MoreMenu items={[{ label: t('deleteCourse'), danger: true, onSelect: () => setRemoving(course) }]} /> : null}
+        onOpen={() => navigate(course.status === 'ready' ? 'course' : 'craft', { courseId: course.id })}>
+        <CourseStatus course={course} />
+      </CourseCard>)}
     </div> : <Empty>{t('noCourses')}</Empty>}
     {removing ? <Confirm danger text={t('deleteConfirm', { title: courseName(removing) })} onCancel={() => setRemoving(null)} onConfirm={() => remove(removing)} /> : null}
   </div>

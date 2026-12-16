@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { en, zh } from '../src/ui/i18n.js'
-import { CLASS_SCREENS, foldNav, NAV_NARROW, navState, tipPlace } from '../src/ui/nav.js'
+import { FOLDING_SCREENS, foldNav, NAV_NARROW, navState, tipPlace } from '../src/ui/nav.js'
 import { STYLE } from '../src/ui/styles.js'
 
 test('the navigation shows its names until the learner folds it; a narrow page shows icons', () => {
@@ -22,15 +22,24 @@ test('the fold button flips the learner\'s choice, or opens a narrow page\'s nav
   assert.deepEqual(foldNav({ choice: 'folded', narrow: true, peek: true }), { choice: 'folded', peek: false })
 })
 
-test('a class folds the navigation to leave the board room, and the pages after it show the learner\'s choice', () => {
-  assert.deepEqual(CLASS_SCREENS, ['lesson', 'assist', 'shorts'])
-  assert.equal(navState({ choice: 'open', narrow: false, inClass: true, peek: false }), 'folded')
-  assert.equal(navState({ choice: 'open', narrow: false, inClass: false, peek: false }), 'open', 'back to the choice once the class is left')
-  assert.equal(navState({ choice: 'folded', narrow: false, inClass: false, peek: false }), 'folded')
-  // In class, » opens the navigation over the board and leaves the choice alone.
-  assert.deepEqual(foldNav({ choice: 'open', narrow: false, inClass: true, peek: false }), { choice: 'open', peek: true })
-  assert.equal(navState({ choice: 'open', narrow: false, inClass: true, peek: true }), 'peek')
-  assert.deepEqual(foldNav({ choice: 'folded', narrow: false, inClass: true, peek: true }), { choice: 'folded', peek: false })
+test('a lesson folds the navigation to leave the board room, and the pages after it show the learner\'s choice', () => {
+  assert.deepEqual(FOLDING_SCREENS, ['lesson'])
+  assert.equal(navState({ choice: 'open', narrow: false, folding: true, peek: false }), 'folded')
+  assert.equal(navState({ choice: 'open', narrow: false, folding: false, peek: false }), 'open', 'back to the choice once the lesson is left')
+  assert.equal(navState({ choice: 'folded', narrow: false, folding: false, peek: false }), 'folded')
+  // In a lesson, » opens the navigation over the board and leaves the choice alone.
+  assert.deepEqual(foldNav({ choice: 'open', narrow: false, folding: true, peek: false }), { choice: 'open', peek: true })
+  assert.equal(navState({ choice: 'open', narrow: false, folding: true, peek: true }), 'peek')
+  assert.deepEqual(foldNav({ choice: 'folded', narrow: false, folding: true, peek: true }), { choice: 'folded', peek: false })
+})
+
+test('instant answers and explainer shorts, opened from the navigation, leave it as the learner set it (#8)', () => {
+  for (const screen of ['assist', 'shorts']) assert.ok(!FOLDING_SCREENS.includes(screen), screen)
+  // Picking 即时答疑 from the open navigation no longer folds it under the pointer.
+  assert.equal(navState({ choice: 'open', narrow: false, folding: FOLDING_SCREENS.includes('assist'), peek: false }), 'open')
+  assert.equal(navState({ choice: 'folded', narrow: false, folding: FOLDING_SCREENS.includes('shorts'), peek: false }), 'folded')
+  // There the fold button changes the choice for every page, as on any other page.
+  assert.deepEqual(foldNav({ choice: 'open', narrow: false, folding: FOLDING_SCREENS.includes('shorts'), peek: false }), { choice: 'folded', peek: false })
 })
 
 test('a folded icon\'s name sits beside the icon, centred on it, in the page\'s coordinates', () => {

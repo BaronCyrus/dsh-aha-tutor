@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Fixed
+
+- **A lesson you mastered is followed by a deeper one**, as the end of the lesson says. The next lesson is now written once you finish a lesson and rate it, so it is taught knowing how that lesson went: when you mastered every concept in it, the next lesson spends less time on the basics, goes deeper and asks harder checks. Before, the next lesson was written as soon as the current lesson's board was, before any of its checks were answered, and the promised deeper lesson never came. The note now shows only when the next lesson is really taught that way. A remedial lesson added at the end of a lesson is prepared the same way.
+- **Every lesson is prepared when you finish the one before.** Before, opening a lesson that had been prepared in advance did not prepare the one after it, so only every other lesson was ready when you opened it. A lesson you open before it is ready starts as soon as its first step is written, as before.
+
 ## 1.20.1 - 2026-12-15
 
 ### Changed

@@ -1,6 +1,7 @@
 // The classroom: lesson boards generated on demand (and the next one
-// prefetched), raised-hand questions, re-explanations, understanding checks
-// feeding the mastery model, and adaptive follow-ups when a lesson ends.
+// prepared once a lesson is finished), raised-hand questions,
+// re-explanations, understanding checks feeding the mastery model, and
+// adaptive follow-ups when a lesson ends.
 // Also practice and quizzes: their questions are checked again when the
 // learner challenges one, and the evidence corrected.
 
@@ -8,7 +9,7 @@ import { applyFixes, boardForCheck, describeFixes, normalizeVerdict, sanitizeSte
 import { boardToPlainText } from '../core/board-script.js'
 import { orderOptions } from '../core/choice-order.js'
 import { checkSheet, mentionedPages, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownAside, shownBoard, shownSheet } from '../core/citations.js'
-import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, lessonAfter, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
+import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, lessonAfter, lessonBefore, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
 import { answersTo, correctEvidence, itemKey, logEvidence, stateBefore, takeEvidence } from '../core/evidence-log.js'
 import { OBJECTIVE_KINDS } from '../core/grading.js'
 import { assertId, isId, newId } from '../core/ids.js'
@@ -27,8 +28,11 @@ const EVENTS_KEPT = 200
 // Questions and re-explanations kept per lesson, replayed where they were asked.
 const ASIDES_KEPT = 30
 const STEP_ID = /^s\d{1,4}$/u
-// Jobs that write a lesson's board: opened by the learner, or prefetched.
+// Jobs that write a lesson's board: opened by the learner, or prepared once
+// the lesson before it is finished.
 const BOARD_JOBS = ['lesson/board', 'lesson/prefetch']
+// How a lesson of each kind is taught (see directiveFor).
+const KIND_DIRECTIVES = Object.freeze({ remedial: 'remediate', review: 'review', challenge: 'challenge' })
 // Jobs that write an instant-help thread's board: a question, or 「讲这题」.
 const THREAD_JOBS = ['assist/turn', 'item/explain']
 // Earlier open answers to a fixed question the grader looks at again.
@@ -89,6 +93,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }
   }
 
+  // directive: how to teach it (see directiveFor); left out, it is worked
+  // out here, and null teaches it the usual way.
   async function buildBoard({ course, row, signal, onStep, onProgress, directive, style }) {
     const progress = await readProgress(store, course.id)
     const profile = await readProfile(store)
@@ -98,7 +104,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const lessonsInOrder = [...new Set([...rows.values()].map(concept => concept.lessonId))]
     const previousId = lessonsInOrder[lessonsInOrder.indexOf(row.lesson.id) - 1]
     const previous = previousId ? findLesson(course, previousId)?.lesson : null
-    const kindDirective = row.lesson.kind === 'remedial' ? 'remediate' : row.lesson.kind === 'review' ? 'review' : row.lesson.kind === 'challenge' ? 'challenge' : undefined
+    const taught = directive === undefined ? directiveFor(course, progress, row) : directive
     // The board names only pages it was given.
     const read = materialPassages(materials, { query, maxChars: 8000, around: courseSpan(course, [row.lesson.id]), sources: row.lesson.sources })
     const allowed = readPages(read.passages)
@@ -111,7 +117,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       learner: { profile, mastery: masteryFor(course, progress, row.lesson.id) },
       passages: read.text,
       previous: previous ? `${previous.title}: ${previous.summary}` : '',
-      directive: directive ?? kindDirective,
+      directive: taught ?? undefined,
       style,
     })
     const board = await generateSteps(llm, {
@@ -126,7 +132,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       minSteps: 3,
       clean: step => scrubStep(step, allowed),
     })
-    return { ...board, pagesChecked: true }
+    return { ...board, pagesChecked: true, ...(taught ? { directive: taught } : {}) }
   }
 
   // Generate (or regenerate) a lesson board; steps stream into the job.
@@ -141,10 +147,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }
     if (!force) {
       const existing = await store.readJson(store.paths.board(courseId, lessonId), null)
-      if (existing) {
-        prefetchNext(course, lessonId)
-        return { board: shownBoard(existing) }
-      }
+      if (existing) return { board: shownBoard(existing) }
     }
     const job = jobs.start('lesson/board', async api => {
       api.progress(0, 1, 'writing')
@@ -152,29 +155,36 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const saved = { ...board, title: board.title || row.lesson.title, lessonId, createdAt: stamp() }
       await store.writeJson(store.paths.board(courseId, lessonId), saved)
       api.progress(1, 1, 'done')
-      prefetchNext(course, lessonId)
       return { board: saved }
     }, { key: `board:${courseId}:${lessonId}`, meta: { courseId, lessonId } })
     return { job }
   }
 
-  // Quietly prepare the following lesson so it starts instantly.
-  function prefetchNext(course, lessonId) {
+  // Prepare the following lesson in the background once the learner has
+  // finished this one, so that it is taught knowing how this one went (see
+  // directiveFor) and is under way when they open it. A lesson already
+  // written, or being written, is left as it is. Returns how the following
+  // lesson is taught: its directive, or null for the usual way, for none
+  // and when it cannot be told.
+  async function prefetchNext(course, lessonId) {
     const next = lessonAfter(course, lessonId)
-    if (!next) return
+    if (!next) return null
     const key = `board:${course.id}:${next.lesson.id}`
-    if (jobs.running(key)) return
-    store.exists(store.paths.board(course.id, next.lesson.id)).then(exists => {
-      if (exists || jobs.running(key)) return
-      jobs.start('lesson/prefetch', async api => {
-        // Opening the lesson while it is prefetched follows this job, so it
-        // reports progress too.
-        const board = await buildBoard({ course, row: next, signal: api.signal, onStep: step => api.push(step), onProgress: info => api.preview(info) })
-        const saved = { ...board, title: board.title || next.lesson.title, lessonId: next.lesson.id, createdAt: stamp() }
-        await store.writeJson(store.paths.board(course.id, next.lesson.id), saved)
-        return { board: saved }
-      }, { key, meta: { courseId: course.id, lessonId: next.lesson.id, prefetch: true } })
-    }).catch(() => undefined)
+    const writing = () => jobs.running(key)?.meta?.directive ?? null
+    if (jobs.running(key)) return writing()
+    const saved = await store.readJson(store.paths.board(course.id, next.lesson.id), null)
+    if (saved) return saved.directive ?? null
+    const directive = directiveFor(course, await readProgress(store, course.id), next) ?? null
+    if (jobs.running(key)) return writing()
+    jobs.start('lesson/prefetch', async api => {
+      // Opening the lesson while it is prepared follows this job, so it
+      // reports progress too.
+      const board = await buildBoard({ course, row: next, signal: api.signal, onStep: step => api.push(step), onProgress: info => api.preview(info), directive })
+      const done = { ...board, title: board.title || next.lesson.title, lessonId: next.lesson.id, createdAt: stamp() }
+      await store.writeJson(store.paths.board(course.id, next.lesson.id), done)
+      return { board: done }
+    }, { key, meta: { courseId: course.id, lessonId: next.lesson.id, prefetch: true, directive } })
+    return directive
   }
 
   // The job writing the board on the learner's screen, when the classroom
@@ -899,7 +909,12 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       await courses.saveCourse(course)
     }
     learner.noteLesson({ course, lesson: row.lesson, states }).catch(() => undefined)
-    return { recommendation, inserted, next: lessonAfter(course, lessonId)?.lesson ?? null }
+    // The lesson after this one (a remedial lesson just added, if any) is
+    // written now, knowing how this one went. deeper: it goes deeper, as a
+    // mastered lesson's end says.
+    const following = await prefetchNext(course, lessonId).catch(() => null)
+    const deeper = recommendation.action === 'challenge' && following === 'challenge'
+    return { recommendation, inserted, deeper, next: lessonAfter(course, lessonId)?.lesson ?? null }
   }
 
   // Practice for one lesson. The first unit's comes with the course; a later
@@ -1221,6 +1236,20 @@ export function remedialTitle(language, names, fallback) {
   if (code.startsWith('zh')) return `巩固：${names.join('、') || fallback}`
   if (code.startsWith('vi')) return `Ôn lại: ${names.join(', ') || fallback}`
   return `Revisit: ${names.join(', ') || fallback}`
+}
+
+// How a lesson is taught: a remedial, review or challenge lesson as its kind
+// says. Any other lesson goes briskly and deeper when the learner has
+// mastered every concept of the lesson before it (see recommendNext), which
+// is what the end of that lesson tells them; otherwise it is taught the
+// usual way (undefined).
+export function directiveFor(course, progress, row) {
+  const kind = KIND_DIRECTIVES[row.lesson.kind]
+  if (kind) return kind
+  const concepts = lessonBefore(course, row.lesson.id)?.lesson.concepts ?? []
+  const states = concepts.map(concept => progress?.concepts?.[concept.id])
+  if (!states.length || !states.every(Boolean)) return undefined
+  return recommendNext(states).action === 'challenge' ? 'challenge' : undefined
 }
 
 // The unit's concepts the learner is weakest on: tried, and below 70% or with

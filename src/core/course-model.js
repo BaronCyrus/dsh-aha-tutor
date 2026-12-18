@@ -682,6 +682,12 @@ export function lessonAfter(course, lessonId) {
   return index >= 0 ? rows[index + 1] ?? null : null
 }
 
+export function lessonBefore(course, lessonId) {
+  const rows = flattenLessons(course)
+  const index = rows.findIndex(row => row.lesson.id === lessonId)
+  return index > 0 ? rows[index - 1] : null
+}
+
 // Insert a remedial lesson right after `afterLessonId` in the same lecture.
 export function insertLesson(course, afterLessonId, lesson) {
   const normalized = normalizeLesson(lesson)

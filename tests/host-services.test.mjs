@@ -221,8 +221,8 @@ test('end-to-end tutoring flow on the host', async () => {
     assert.equal(boardResult.board.steps.length, 4)
     assert.equal(boardResult.board.steps[2].check.conceptIds[0], firstLesson.concepts[0].id)
     assert.equal(jobs.get(prepared.job.id).partialCount, 4)
-    for (let attempt = 0; attempt < 200 && !(await store.exists(store.paths.board(courseId, secondLesson.id))); attempt += 1) await new Promise(resolve => setTimeout(resolve, 3))
-    assert.ok(await store.exists(store.paths.board(courseId, secondLesson.id)), 'next lesson was prefetched')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(await store.exists(store.paths.board(courseId, secondLesson.id)), false, 'the next lesson waits until this one is finished')
     assert.ok((await lessons.prepare({ courseId, lessonId: firstLesson.id })).board, 'saved board is reused')
 
     const asked = await finish(jobs, lessons.ask({ scope: { kind: 'lesson', courseId, lessonId: firstLesson.id }, stepIndex: 1, question: '为什么有负号？' }))
@@ -256,10 +256,16 @@ test('end-to-end tutoring flow on the host', async () => {
     const completed = await lessons.complete({ courseId, lessonId: firstLesson.id })
     assert.equal(completed.inserted.kind, 'remedial')
     assert.equal(completed.next.id, completed.inserted.id)
+    assert.equal(completed.deeper, false)
     assert.deepEqual(completed.inserted.concepts.map(concept => concept.id), [conceptId])
-    // …and opening a lesson that has none prepares it in the background.
+    // Finishing the lesson prepares the one after it, here the remedial
+    // lesson, taught as one…
+    for (let attempt = 0; attempt < 300 && !(await store.exists(store.paths.board(courseId, completed.inserted.id))); attempt += 1) await new Promise(resolve => setTimeout(resolve, 3))
+    assert.equal((await store.readJson(store.paths.board(courseId, completed.inserted.id), null))?.directive, 'remediate')
+    assert.match(llm.calls.findLast(call => call.user.includes('Teach this lesson')).user, /This is a REMEDIAL lesson/u)
+    // …and opening it prepares its practice in the background.
     const remedialBoard = await lessons.prepare({ courseId, lessonId: completed.inserted.id })
-    await finish(jobs, remedialBoard.job)
+    assert.ok(remedialBoard.board)
     for (let attempt = 0; attempt < 300 && !(await store.exists(store.paths.practice(courseId, completed.inserted.id))); attempt += 1) await new Promise(resolve => setTimeout(resolve, 3))
     assert.ok(await store.exists(store.paths.practice(courseId, completed.inserted.id)))
     const graded = await lessons.grade({ item: { prompt: '解释负号', answer: '方向相反' }, response: '反方向' })
@@ -305,7 +311,7 @@ test('end-to-end tutoring flow on the host', async () => {
     const short = await finish(jobs, studio.makeShort({ topic: '为什么单摆周期和质量无关' }))
     assert.equal(short.item.board.steps.length, 3)
     assert.equal((await studio.listItems({ kind: 'shorts' })).length, 1)
-    // A learner waits for every board, so lessons (prefetched ones too),
+    // A learner waits for every board, so lessons (prepared ones too),
     // re-explanations, answers and shorts all ask for the lightest reasoning.
     const boardKinds = ['Teach this lesson', 'did not get this step', 'Explain the concept', 'two-minute explainer']
     const boardCalls = llm.calls.filter(call => boardKinds.some(kind => call.user.includes(kind)))

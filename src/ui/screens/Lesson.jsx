@@ -103,7 +103,7 @@ function Completion({ courseId, lessonId, onClose }) {
       {busy ? <Spinner /> : null}
     </> : <div className="aha-col">
       {result.inserted ? <div className="aha-feedback">{t('remedialAdded', { title: result.inserted.title })}</div> : null}
-      {result.recommendation?.action === 'challenge' ? <div className="aha-feedback" data-ok="true">{t('challengeNote')}</div> : null}
+      {result.deeper ? <div className="aha-feedback" data-ok="true">{t('challengeNote')}</div> : null}
       <div className="aha-row">
         {result.next ? <button type="button" className="aha-btn" data-kind="primary" onClick={() => navigate('lesson', { courseId, lessonId: result.next.id }, { replace: true })}>{t('nextLesson')}: {result.next.title}</button> : null}
         <button type="button" className="aha-btn" onClick={() => navigate('practice', { courseId, lessonId })}>{t('doPractice')}</button>

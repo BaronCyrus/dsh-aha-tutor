@@ -78,10 +78,14 @@ export function createMistakes({ store }) {
   }
 
   // The mistakes whose question is still part of the course: its lesson,
-  // its unit for a unit quiz question, its concept for a set on one.
+  // its unit for a unit quiz question, its concept for a set on one. A mock
+  // paper's question stays while its exam does (removing the exam removes
+  // them, see dropExam).
   async function entries(course) {
     const concepts = conceptIndex(course)
-    const inCourse = entry => (entry.source?.kind === 'quiz'
+    const inCourse = entry => (entry.source?.kind === 'paper'
+      ? true
+      : entry.source?.kind === 'quiz'
       ? Boolean(course.units?.some(unit => unit.id === entry.unitId))
       : entry.source?.kind === 'drill'
         ? concepts.has(entry.source.conceptId)
@@ -94,5 +98,14 @@ export function createMistakes({ store }) {
     return listMistakes(await entries(course))
   }
 
-  return Object.freeze({ read, note, fixed, place, entries, list })
+  // An exam is removed: its papers' questions leave the book.
+  async function dropExam(courseId, paperIds) {
+    const papers = new Set(paperIds)
+    return update(courseId, current => {
+      const kept = current.filter(entry => !(entry.source?.kind === 'paper' && papers.has(entry.source.paperId)))
+      return kept.length === current.length ? null : kept
+    })
+  }
+
+  return Object.freeze({ read, note, fixed, place, entries, list, dropExam })
 }

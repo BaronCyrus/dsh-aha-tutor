@@ -21,6 +21,7 @@ import { createCard, isDue, review } from '../core/srs.js'
 import { allChunks, masteryFor, materialPassages, readMaterials, readProfile, readProgress } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
+import { createPapers } from './papers.js'
 import { createPictures } from './pictures.js'
 import { askPrompt, challengePrompt, cheatsheetPrompt, correctionPrompt, detectLanguage, drillPrompt, explainItemPrompt, flashcardsPrompt, gradePrompt, handoutPrompt, lessonPrompt, quizPrompt, reexplainPrompt, verifyItemPrompt, verifyStepPrompt } from './prompts.js'
 
@@ -48,7 +49,7 @@ const DRILL_EARLIER = 40
 // Turns an instant-help thread keeps (as studio.js does).
 const THREAD_TURNS = 20
 
-export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }) }) {
+export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), papers = createPapers({ store }) }) {
   const stamp = () => now().toISOString()
 
   async function context(courseId, lessonId) {
@@ -464,7 +465,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     })
     // A set on a concept sits in its concept's lesson; once answered, the next
     // 「练这个知识点」 writes a new one.
-    const placeLesson = key && item.source.kind === 'drill' ? index.get(item.source.conceptId)?.lessonId ?? null : undefined
+    const placeLesson = key && item.source.kind === 'drill' ? index.get(item.source.conceptId)?.lessonId ?? null : key && item.source.kind === 'paper' ? ids.map(id => index.get(id)?.lessonId).find(Boolean) ?? null : undefined
     if (key && item.source.kind === 'drill') await markDrillStarted(courseId, item.source).catch(() => undefined)
     const noted = key ? await noteMistake(courseId, { source: item.source, ...answer, conceptIds: ids, id: evidenceId, at, evidence, lessonId: placeLesson }) : false
     const states = ids.map(id => next.concepts[id]).filter(Boolean)
@@ -526,6 +527,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // form now (written anew, or gone) is found in the mistake book, and
   // fixed there (book: true).
   async function itemPlace(source, sig = null) {
+    if (source.kind === 'paper') return paperPlace(source, sig)
     if (!sig || source.kind === 'deck') return keptPlace(source)
     const kept = await keptPlace(source).catch(error => { if (error?.code === 'not-found') return null; throw error })
     if (kept && itemSig(kept.item) === sig) return kept
@@ -540,12 +542,34 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     return { item: book.item, course, lessonId: source.lessonId ?? concept?.lessonId ?? null, language: course.language, scope: part ? `${course.title} — ${part}` : course.title, save: book.save, book: true }
   }
 
+  // A question of a mock paper: where its paper keeps it, or the question
+  // as answered in a mistake book (its course's, or its exam's own when
+  // the exam has no course) when the paper keeps another in its place now.
+  // With a course, it sits with the lesson of its first concept.
+  async function paperPlace(source, sig) {
+    // The course is the one the exam belongs to, whatever the source says.
+    const exam = await papers.examEntry(source.examId)
+    const course = exam?.courseId ? await courses.readCourse(exam.courseId).catch(() => null) : null
+    const index = course ? conceptIndex(course) : new Map()
+    const lessonOf = item => (item?.conceptIds ?? []).map(id => index.get(id)?.lessonId).find(Boolean) ?? null
+    const kept = await papers.place(source).catch(error => { if (error?.code === 'not-found') return null; throw error })
+    if (kept && (!sig || itemSig(kept.item) === sig)) return { ...kept, course, lessonId: lessonOf(kept.item) }
+    const key = itemKey(source)
+    const book = course ? await mistakes.place(course.id, key, sig) : await papers.bookPlace(source.examId, key, sig)
+    if (!book) {
+      if (kept) return { ...kept, course, lessonId: lessonOf(kept.item) }
+      throw new TutorError('not-found', 'Not found')
+    }
+    return { item: book.item, course, lessonId: lessonOf(book.item), language: kept?.language ?? course?.language ?? 'zh-CN', scope: kept?.scope ?? course?.title ?? '', materialIds: kept?.materialIds ?? [], save: book.save, book: true }
+  }
+
   // Where a course or the library keeps a question: a lesson's practice, a
   // unit quiz, a quiz from the library, the check of a lesson step, or a set
-  // on one concept (a review session draws on practice, checks and sets). save(change) rewrites it
-  // there and returns it as saved.
+  // on one concept (a review session draws on practice, checks and sets);
+  // or a mock paper. save(change) rewrites it there and returns it as saved.
   async function keptPlace(source) {
     const missing = () => new TutorError('not-found', 'Not found')
+    if (source.kind === 'paper') return { ...(await papers.place(source)), course: null, lessonId: null }
     const rewrite = (path, listOf) => async change => {
       let saved = null
       await store.updateJson(path, null, value => {
@@ -665,7 +689,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       if (logged?.item && logged.item.key !== key) throw new TutorError('invalid', 'Invalid answer')
       const answer = cleanResponse(place.item, logged?.item?.response ?? response)
       const photos = logged?.item ? logged.item.pictures?.map(ref => ref.id) : pictureIds
-      const input = await answerInput(photos, answer, { purpose: 'teach', courseId: place.course?.id, key, evidenceId, signal: api.signal })
+      const input = await answerInput(photos, answer, { purpose: 'teach', courseId: place.course?.id, key, evidenceId, examId: source.examId, signal: api.signal })
       const told = place.item.kind === 'short' || place.item.kind === 'work'
         ? [`A grader gave this answer a score of ${shown.score} (${shown.correct ? 'correct' : shown.partial ? 'partial' : 'incorrect'}).`, shown.feedback ? `Feedback shown: ${shown.feedback}` : '', shown.wrongStep ? `First wrong line found: ${shown.wrongStep}` : '', shown.fix ? `Fix shown: ${shown.fix}` : ''].filter(Boolean).join('\n')
         : `The answer key marked this answer ${shown.correct ? 'correct' : shown.partial ? 'partly correct' : 'incorrect'}.`
@@ -698,6 +722,10 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         await bookFix(place.course.id, source, { before: place.item, item, fixed: Boolean(checked.item), verdict: checked.verdict, answers }, place.lessonId)
       }
       if (place.course) await logEvent(place.course.id, { type: 'item-challenge', lessonId: place.lessonId, verdict: checked.verdict, changed, earlier: earlier?.count ?? 0 })
+      // A question of a mock paper: the paper's grade of the answer follows.
+      const paper = source.kind === 'paper' && !place.book && (checked.item || changed)
+        ? await papers.checked(source, { before: place.item, item, verdict: checked.verdict, fixed: Boolean(checked.item), result: changed ? result : null, response: answer, evidenceId, at: logged?.at ?? stamp() })
+        : null
       const mastery = corrected?.mastery || earlier?.mastery ? { ...corrected?.mastery, ...earlier?.mastery } : null
       return {
         verdict: checked.verdict,
@@ -708,6 +736,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         earlier: earlier?.count ?? 0,
         mastery,
         recommendation: earlier?.recommendation ?? corrected?.recommendation ?? null,
+        ...(paper ? { paper } : {}),
       }
     })
   }
@@ -729,8 +758,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       let answer = cleanResponse(item, response)
       let photos = pictureIds
       let graded = shown
-      if (book && course) {
-        const entry = (await mistakes.read(course.id)).find(row => row.key === itemKey(source) && row.sig === (sig ?? itemSig(item)))
+      if (book && (course || source.kind === 'paper')) {
+        const entry = (course ? await mistakes.read(course.id) : await papers.bookRead(source.examId)).find(row => row.key === itemKey(source) && row.sig === (sig ?? itemSig(item)))
         const state = entry ? mistakeState(entry) : null
         if (state) {
           answer = cleanResponse(item, state.response)
@@ -745,7 +774,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       // What the question comes from: its course's lessons, or the materials
       // of the library quiz it is in.
       const lessons = course ? [...new Set([place.lessonId, ...concepts.map(concept => concept.lessonId)].filter(Boolean))].map(lessonId => findLesson(course, lessonId)?.lesson).filter(Boolean) : []
-      const materialIds = course ? course.materialIds ?? [] : source.kind === 'deck' ? (await store.readJson(store.paths.item('decks', source.deckId), null))?.materialIds ?? [] : []
+      const materialIds = place.materialIds?.length ? place.materialIds : course ? course.materialIds ?? [] : source.kind === 'deck' ? (await store.readJson(store.paths.item('decks', source.deckId), null))?.materialIds ?? [] : []
       const found = materialPassages(await readMaterials(store, materialIds), {
         query: [item.prompt, ...concepts.map(concept => concept.name), lessons.length ? lessonQuery(lessons) : ''].filter(Boolean).join('\n'),
         maxChars: 5000,
@@ -754,7 +783,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const allowed = pagesFor(readPages(found.passages), JSON.stringify(item))
       const open = item.kind === 'short' || item.kind === 'work'
       const told = open ? [graded.feedback ? `Feedback shown: ${graded.feedback}` : '', graded.wrongStep ? `First wrong line found: ${graded.wrongStep}` : '', graded.fix ? `Fix shown: ${graded.fix}` : ''].filter(Boolean).join('\n') : ''
-      const input = await answerInput(photos, answer, { purpose: 'teach', courseId: course?.id, key: itemKey(source), signal: api.signal })
+      const input = await answerInput(photos, answer, { purpose: 'teach', courseId: course?.id, key: itemKey(source), examId: source.examId, signal: api.signal })
       const written = await generateSteps(llm, {
         purpose: 'teach',
         effort: 'lowest',

@@ -10,6 +10,7 @@
 
 import { conceptIndex, findLesson, flattenLessons, text } from '../core/course-model.js'
 import { itemKey } from '../core/evidence-log.js'
+import { mockRef, mockSlots } from '../core/exam.js'
 import { newId } from '../core/ids.js'
 import { masteryPercent } from '../core/mastery.js'
 import { dueMistakes, itemSig, MISTAKE_ROUND, mistakeState } from '../core/mistakes.js'
@@ -30,7 +31,7 @@ const MAX_CHECKS = 1000
 // A plan item as stored with the agenda or a tick: only what the calendar
 // shows, every field capped.
 function agendaItem(raw) {
-  const kind = raw?.kind === 'lesson' || raw?.kind === 'review' ? raw.kind : null
+  const kind = ['lesson', 'review', 'mock'].includes(raw?.kind) ? raw.kind : null
   const refId = text(raw?.refId, 80)
   if (!kind || !refId) return null
   return {
@@ -40,11 +41,16 @@ function agendaItem(raw) {
     title: text(raw.title, 160),
     courseTitle: text(raw.courseTitle, 160),
     courseEmoji: text(raw.courseEmoji, 8),
-    minutes: Math.min(240, Math.max(0, Math.round(Number(raw.minutes) || 0))),
+    minutes: Math.min(300, Math.max(0, Math.round(Number(raw.minutes) || 0))),
+    // A mock paper: its exam and which of its papers.
+    ...(kind === 'mock' && /^exm_[a-z0-9]{6,40}$/u.test(String(raw.examId)) ? { examId: raw.examId, n: Math.min(9, Math.max(1, Math.round(Number(raw.n) || 1))) } : {}),
   }
 }
 
-export function createLearner({ store, llm, now = () => new Date(), logger, mistakes = createMistakes({ store }) }) {
+// examInfo(): the exams with a paper structure (see host/exams.js
+// planInfo), whose mock papers the plan keeps days for; examRemoved({
+// examId, courseId }): an exam was taken off the plan.
+export function createLearner({ store, llm, now = () => new Date(), logger, mistakes = createMistakes({ store }), examInfo = async () => [], examRemoved = async () => {} }) {
   let lastRefresh = 0
   let refreshing = null
 
@@ -184,6 +190,19 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       if (item.kind === 'review' && (done.reviews.get(item.refId) === day || tickedToday.has(item.refId))) spent.set(item.refId, item.minutes)
     }
     for (const check of file.checks) if (check.day === day && check.item) spent.set(check.refId, check.item.minutes)
+    // Mock papers: days kept before each exam with a structure, and the
+    // papers handed in (the first ones fill the first days kept).
+    const mocks = []
+    done.mocks = new Map()
+    const tickedMocks = new Set(file.checks.filter(check => check.kind === 'mock').map(check => check.refId))
+    for (const exam of await examInfo().catch(() => [])) {
+      const mock = n => ({ kind: 'mock', refId: mockRef(exam.id, n), examId: exam.id, courseId: exam.courseId, title: exam.title, n, minutes: exam.minutes })
+      exam.handedIn.slice(0, 2).forEach((handed, index) => done.mocks.set(mockRef(exam.id, index + 1), { day: handed, item: mock(index + 1) }))
+      for (const slot of mockSlots({ examDay: exam.day, today: day, studyDays: file.settings.studyDays, done: exam.handedIn.length })) {
+        if (!tickedMocks.has(mockRef(exam.id, slot.n))) mocks.push({ id: mockRef(exam.id, slot.n), examId: exam.id, courseId: exam.courseId, title: exam.title, n: slot.n, day: slot.day, minutes: exam.minutes })
+      }
+    }
+    for (const { day: handedDay, item } of done.mocks.values()) if (handedDay === day) spent.set(item.refId, item.minutes)
     const built = buildPlan({
       today: day,
       spentToday: [...spent.values()].reduce((sum, minutes) => sum + (Number(minutes) || 0), 0),
@@ -197,6 +216,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       })),
       reviews,
       exams: file.exams.map(exam => ({ id: exam.id, title: exam.title, day: exam.day, courseId: exam.courseId ?? null })),
+      mocks,
     })
     // Keep what is planned today, so it stays on today's list once done.
     // The file is written only when today's list or the kept days change.
@@ -255,8 +275,15 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     return plan()
   }
 
+  // The exam leaves the plan, and its exam prep goes with it (see
+  // host/exams.js removed).
   async function removeExam({ id }) {
-    await store.updateJson(store.paths.plan(), {}, current => ({ ...current, exams: (current.exams ?? []).filter(exam => exam.id !== id) }))
+    let gone = null
+    await store.updateJson(store.paths.plan(), {}, current => {
+      gone = (current.exams ?? []).find(exam => exam.id === id) ?? null
+      return { ...current, exams: (current.exams ?? []).filter(exam => exam.id !== id) }
+    })
+    if (gone) await examRemoved({ examId: id, courseId: gone.courseId ?? null })
     return plan()
   }
 

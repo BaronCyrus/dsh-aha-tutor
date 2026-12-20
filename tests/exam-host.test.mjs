@@ -1,0 +1,372 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { findPaperItem } from '../src/core/exam.js'
+import { toDay } from '../src/core/planner.js'
+import { createCourses } from '../src/host/courses.js'
+import { createExams } from '../src/host/exams.js'
+import { createJobs } from '../src/host/jobs.js'
+import { createLearner } from '../src/host/learner.js'
+import { createLessons } from '../src/host/lessons.js'
+import { createMistakes } from '../src/host/mistakes.js'
+import { createPapers } from '../src/host/papers.js'
+import { createPictures } from '../src/host/pictures.js'
+import { createResearch } from '../src/host/research.js'
+import { createRoutes } from '../src/host/rpc.js'
+import { createStore } from '../src/host/store.js'
+
+// Exam prep on the host: an exam's requirements become the structure of
+// its paper, mock papers are written to it and checked, the learner's
+// attempt is kept with its clock and what they had when time was up, and
+// the marking feeds the linked course or the exam's own mistake book.
+
+const STRUCTURE = {
+  subject: '数学',
+  grade: '八年级',
+  minutes: 60,
+  sections: [
+    { title: '选择题', kind: 'choice', count: 2, points: 3 },
+    { title: '多选题', kind: 'multi', count: 1, points: 6 },
+    { title: '阅读材料', kind: 'reading', count: 2, points: 2, passages: 1 },
+    { title: '解答题', kind: 'work', count: 1, points: 10 },
+    { title: '作文', kind: 'essay', count: 1, points: 30 },
+  ],
+  mix: { easy: 70, medium: 20, hard: 10 },
+  rules: { multi: 'proportional', calculator: false },
+  topics: [{ name: '加法', weight: 3, conceptIds: ['CONCEPT'] }, { name: '证明', weight: 2 }],
+  guessed: ['mix'],
+}
+
+const blueprint = {
+  title: '加法与证明',
+  emoji: '➕',
+  summary: '加法和简单证明。',
+  level: 'beginner',
+  units: [{ title: '加法', lectures: [{ title: '加法', lessons: [{ title: '认识加法', objectives: ['会算加法'], concepts: ['加法'], estMinutes: 10 }] }] }],
+  projects: [],
+}
+
+const section = (user, label) => user.includes(`<section>\n${label}`)
+const between = (user, tag) => new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`, 'u').exec(user)?.[1] ?? ''
+
+// A model for exam prep (and the course it may belong to): it keeps every
+// prompt, and writes sections, checks and marks the way a test can follow.
+function examLlm({ unified = false, concept = () => null } = {}) {
+  const prompts = []
+  const answer = ({ system, user }) => {
+    prompts.push(user)
+    if (user.includes('multiple-choice questions whose answers')) return JSON.stringify({ questions: [{ prompt: '基础？', options: ['零基础', '学过'] }] })
+    if (user.includes('Design the course blueprint')) return JSON.stringify(blueprint)
+    if (user.includes('For EACH lesson write')) return JSON.stringify({ lessons: {} })
+    if (user.includes('Decide whether this is a unified exam')) return JSON.stringify({ unified, queries: ['2027 北京中考 数学 试卷结构'] })
+    if (user.includes("Set out the structure of this exam's paper")) {
+      const id = concept()
+      return JSON.stringify({ ...STRUCTURE, topics: STRUCTURE.topics.map(topic => ({ ...topic, conceptIds: id ? [id] : [] })) })
+    }
+    if (user.includes('Apply the request to the structure')) return JSON.stringify({ ...STRUCTURE, minutes: 90, guessed: [] })
+    if (user.includes('Solve each question yourself, then compare with its key')) {
+      if (section(user, '选择题')) return JSON.stringify({ fixes: [{ id: 'c1', problem: '答案标错了', item: { kind: 'choice', prompt: '$1+1=$？', options: ['1', '2', '3', '4'], answer: 1, explanation: '$1+1=2$。' } }, { id: 'c9', item: {} }] })
+      return JSON.stringify({ fixes: [] })
+    }
+    if (user.includes('Return {"awarded"')) {
+      const given = between(user, 'learner_working') || between(user, 'learner_answer')
+      if (user.includes('<question>\n证明')) return JSON.stringify({ awarded: given.includes('交换律') ? [6, 4] : [0, 0], feedback: '看过了。', errorTag: given.includes('交换律') ? '' : '没有思路' })
+      return JSON.stringify({ awarded: given.includes('小明') ? [1, 1] : [0, 0], feedback: '看过了。' })
+    }
+    if (system?.includes('The learner thinks a practice question, its answer key or the grading of their answer is wrong')) {
+      return JSON.stringify({ verdict: 'wrong', summary: '题目应当问哪个是 1。', explanation: '改正了。', item: { kind: 'choice', prompt: '下列哪个等于 1？', options: ['1', '2', '3', '4'], answer: 0, explanation: '就是 1。' } })
+    }
+    if (user.includes('Return {"items":[…]}')) {
+      const ids = concept() ? [concept()] : []
+      if (section(user, '选择题')) return JSON.stringify({ items: [{ kind: 'choice', prompt: '第 2 题', options: ['1', '2', '3', '4'], answer: 1, difficulty: 2, topic: 't1', conceptIds: ids }, { kind: 'choice', prompt: '$1+1=$？', options: ['1', '2', '3', '4'], answer: 0, difficulty: 1, topic: 't1', conceptIds: ids }] })
+      if (section(user, '多选题')) return JSON.stringify({ items: [{ kind: 'multi', prompt: '选出所有偶数（可多选）', options: ['2', '4', '6', '7'], answer: [0, 1, 2], topic: 't1', conceptIds: ids }] })
+      if (section(user, '阅读材料')) return JSON.stringify({ items: [{ kind: 'group', stem: '材料：小明有 3 个苹果。', topic: 't1', parts: [{ kind: 'choice', prompt: '小明有几个苹果？', options: ['3', '4'], answer: 0 }, { kind: 'short', prompt: '概括材料。', answer: '小明有苹果。', scoring: [{ text: '说出小明', points: 1 }, { text: '说出苹果', points: 1 }] }] }] })
+      if (section(user, '解答题')) return JSON.stringify({ items: [{ kind: 'work', prompt: '证明 $a+b=b+a$。', answer: '由交换律，证毕。', scoring: [{ text: '用交换律', points: 6 }, { text: '结论', points: 4 }], topic: 't2' }] })
+    }
+    return '{}'
+  }
+  return {
+    prompts,
+    asked: marker => prompts.filter(user => user.includes(marker)),
+    supportsImages: () => false,
+    async complete(request) { return answer(request) },
+    async stream(request) {
+      const full = answer(request)
+      for (const piece of full.match(/[\s\S]{1,31}/gu) ?? []) request.onText(piece)
+      return full
+    },
+  }
+}
+
+async function finish(jobs, started) {
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    const job = jobs.get(started.id)
+    if (job.status !== 'running') {
+      if (job.status !== 'done') throw Object.assign(new Error(`job ${job.kind} ${job.status}: ${job.error?.message}`), { code: job.error?.code })
+      return job.result
+    }
+    await new Promise(resolve => setTimeout(resolve, 2))
+  }
+  throw new Error('job timed out')
+}
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82])
+
+async function withExam({ unified = false, course: withCourse = false, web, fetchImpl, examIn = 10 } = {}, run) {
+  const root = await mkdtemp(join(tmpdir(), 'aha-exam-'))
+  const jobs = createJobs()
+  try {
+    const store = createStore({ root: join(root, 'data') })
+    let conceptId = null
+    const llm = examLlm({ unified, concept: () => conceptId })
+    const mistakes = createMistakes({ store })
+    let exams = null
+    const learner = createLearner({ store, llm, mistakes, examInfo: () => exams.planInfo(), examRemoved: change => exams.removed(change) })
+    // Pictures age as the test says (see later()).
+    let shift = 0
+    const pictures = createPictures({ store, llm, jobs, now: () => new Date(Date.now() + shift) })
+    const research = createResearch({ getWeb: () => web, llm, fetchImpl })
+    const courses = createCourses({ store, llm, jobs, research, mistakes, pictures })
+    const papers = createPapers({ store })
+    const lessons = createLessons({ store, llm, jobs, courses, learner: { noteLesson: async () => undefined }, mistakes, pictures, papers })
+    exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers })
+    let course = null
+    if (withCourse) {
+      const { courseId } = await finish(jobs, courses.startCraft({ goal: '加法' }))
+      await finish(jobs, courses.submitIntake({ courseId, answers: {} }))
+      course = (await finish(jobs, courses.confirm({ courseId }))).course
+      conceptId = course.units[0].lectures[0].lessons[0].concepts[0].id
+    }
+    const today = toDay(new Date())
+    const day = toDay(new Date(Date.now() + examIn * 24 * 60 * 60_000))
+    const { exams: list } = await learner.addExam({ title: '期末考试', day, courseId: course?.id })
+    const later = ms => { shift += ms }
+    await run({ store, llm, jobs, exams, learner, lessons, pictures, mistakes, course, conceptId, examId: list[0].id, today, day, later })
+  } finally {
+    jobs.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+// The option of a question that says `text`.
+const optionOf = (item, text) => item.options.find(option => option.text === text).id
+
+async function sitPaper({ exams, jobs, examId }) {
+  const made = await finish(jobs, exams.createPaper({ examId }))
+  const { paper } = await exams.getPaper({ examId, paperId: made.paperId })
+  const q = id => findPaperItem(paper, id).item
+  return { paperId: made.paperId, paper, q }
+}
+
+test('an exam without a course: requirements, a structure, a checked paper, a timed attempt and its marks', async () => {
+  await withExam({}, async ({ store, llm, jobs, exams, learner, pictures, examId, today, day }) => {
+    const shown = await exams.saveRequirements({ examId, text: '期末考试：第 1–3 章。\r\n选择题和解答题。', pictureIds: [], materialIds: [], sampleIds: [] })
+    assert.equal(shown.requirements.text, '期末考试：第 1–3 章。\n选择题和解答题。')
+    assert.equal(shown.structure, null)
+
+    const { structure } = await finish(jobs, exams.structure({ examId }))
+    assert.equal(structure.minutes, 60)
+    assert.equal(structure.guessed.mix, true)
+    assert.equal(llm.asked('Decide whether this is a unified exam').length, 0, 'with requirements, nothing is looked up')
+    assert.match(llm.asked("Set out the structure of this exam's paper")[0], /<requirements>\n期末考试：第 1–3 章。/u)
+
+    const { paperId, paper, q } = await sitPaper({ exams, jobs, examId })
+    assert.equal(paper.n, 1)
+    assert.equal(paper.total, 26)
+    assert.equal(paper.fullTotal, 56)
+    assert.equal(paper.checked.fixed, 1, 'the checker corrected one key and ignored a fix of a question that does not exist')
+    assert.equal(q('q1').prompt, '$1+1=$？', 'easiest first')
+    assert.equal(q('q1').answer, optionOf(q('q1'), '2'), 'the corrected key')
+    assert.equal(q('q1').points, 3)
+    assert.deepEqual(paper.sections.map(entry => [entry.id, entry.unwritten === true]), [['s1', false], ['s2', false], ['s3', false], ['s4', false], ['s5', true]])
+    assert.equal(paper.sections[2].entries[0].stem, '材料：小明有 3 个苹果。')
+    assert.deepEqual(q('q6').scoring, [{ text: '用交换律', points: 6 }, { text: '结论', points: 4 }])
+
+    // Answers as the learner goes, then time runs out, then one more.
+    await exams.saveAttempt({
+      examId,
+      paperId,
+      mode: 'screen',
+      clockMs: 30_000,
+      answers: {
+        q1: { response: optionOf(q('q1'), '2') },
+        q2: { response: optionOf(q('q2'), '1'), flagged: true },
+        q3: { response: [optionOf(q('q3'), '2'), optionOf(q('q3'), '4')] },
+        q4: { response: optionOf(q('q4'), '3') },
+        q5: { response: '小明有苹果' },
+        q6: { response: '不知道' },
+        q99: { response: 'x' },
+      },
+    })
+    await exams.saveAttempt({ examId, paperId, clockMs: 3_600_000, timeUp: true })
+    const { attempt: late } = await exams.saveAttempt({ examId, paperId, clockMs: 3_000, answers: { q6: { response: '由交换律可得，证毕。' } } })
+    assert.equal(late.clock.ms, 3_600_000, 'the clock never runs back')
+    assert.equal(late.timeUp.answers.q6.response, '不知道')
+    assert.equal(late.answers.q99, undefined)
+    assert.equal(late.answers.q2.flagged, true)
+
+    const { attempt } = await finish(jobs, exams.handIn({ examId, paperId }))
+    assert.equal(attempt.score.points, 21)
+    assert.equal(attempt.score.max, 26)
+    assert.equal(attempt.withinTime.score.points, 11, 'the working written after time was up does not count within time')
+    assert.deepEqual(['q1', 'q2', 'q3', 'q4', 'q5', 'q6'].map(id => attempt.grades[id].points), [3, 0, 4, 2, 2, 10])
+    assert.equal(llm.asked('Return {"awarded"').length, 3, 'two open answers, and the one changed after time was up marked again')
+    await assert.rejects(exams.saveAttempt({ examId, paperId, answers: {} }), { code: 'handed-in' })
+
+    const view = await exams.get({ examId })
+    assert.deepEqual(view.papers.map(entry => [entry.n, entry.status, entry.score.points, entry.withinTime]), [[1, 'graded', 21, 11]])
+    assert.deepEqual(view.mistakes.map(row => row.source.itemId).sort(), ['q2', 'q3'], 'answers not fully right go to the exam\'s own book')
+
+    // The plan: the paper handed in today fills the first mock slot.
+    const plan = await learner.plan({ today })
+    const ticked = plan.calendar.find(entry => entry.day === today).items.find(item => item.kind === 'mock')
+    assert.deepEqual([ticked.n, ticked.checked, ticked.minutes], [1, 'auto', 60])
+    const next = plan.plan.days.flatMap(entry => entry.items.map(item => ({ ...item, day: entry.day }))).filter(item => item.kind === 'mock')
+    assert.deepEqual(next.map(item => [item.n, item.day]), [[2, toDay(new Date(new Date(`${day}T00:00:00`).getTime() - 2 * 24 * 60 * 60_000))]])
+
+    // The exam's own mistakes as a round, and an answer in it.
+    const round = await exams.mistakeRound({ examId })
+    assert.equal(round.items.length, 0, 'due from the day after')
+    const [row] = view.mistakes.filter(entry => entry.source.itemId === 'q2')
+    await exams.mistakeAnswer({ examId, source: row.source, response: optionOf(q('q2'), '2'), score: 1, correct: true, sig: row.sig })
+    const book = await store.readJson(store.paths.examMistakes(examId), null)
+    assert.equal(book.items.find(entry => entry.source.itemId === 'q2').attempts.length, 2)
+
+    // Taken off the plan, the exam leaves nothing behind.
+    await learner.removeExam({ id: examId })
+    assert.equal(await store.exists(store.paths.examDir(examId)), false)
+    assert.equal((await pictures.list([])).pictures.length, 0)
+  })
+})
+
+test('answer photos belong to the exam: kept while an answer uses them, removed with the exam', async () => {
+  await withExam({}, async ({ store, jobs, exams, learner, pictures, examId, later }) => {
+    await exams.saveRequirements({ examId, text: '期末', pictureIds: [], materialIds: [], sampleIds: [] })
+    await finish(jobs, exams.structure({ examId }))
+    const { paperId } = await sitPaper({ exams, jobs, examId })
+    const upload = async () => (await finish(jobs, pictures.upload({ name: 'work.png', bytes: PNG, answer: true }))).picture.id
+    const kept = await upload()
+    const dropped = await upload()
+    await assert.rejects(exams.saveAttempt({ examId, paperId, answers: { q1: { response: 'a', pictures: [kept] } } }), { code: 'invalid' }, 'a question with a key takes no photos')
+    await exams.saveAttempt({ examId, paperId, answers: { q6: { response: '由交换律，证毕。', pictures: [kept, dropped] } } })
+    assert.deepEqual((await pictures.get(kept)).owner, { examId, paperId, key: `paper:${paperId}:q6` })
+    await assert.rejects(exams.saveAttempt({ examId, paperId, answers: { q5: { response: '小明', pictures: [kept] } } }), { code: 'picture-missing' }, 'a photo put to one question is not taken for another')
+    await exams.saveAttempt({ examId, paperId, answers: { q6: { response: '由交换律，证毕。', pictures: [kept] } } })
+    later(25 * 60 * 60_000)
+    await pictures.sweep()
+    assert.ok(await pictures.get(kept), 'an answer still uses it')
+    assert.equal(await pictures.get(dropped), null, 'taken off the answer, it goes')
+    const { attempt } = await finish(jobs, exams.handIn({ examId, paperId }))
+    assert.equal(attempt.grades.q6.points, 10)
+    assert.deepEqual(attempt.grades.q6.pictures, [{ id: kept, seen: 'none' }])
+    assert.equal((await pictures.get(kept)).graded, 'none')
+    await learner.removeExam({ id: examId })
+    assert.equal(await pictures.get(kept), null)
+    assert.equal(await store.exists(store.paths.examDir(examId)), false)
+  })
+})
+
+test('an exam of a course: marks count toward mastery and the course mistake book, and a check of a question fixes the paper\'s marks', async () => {
+  await withExam({ course: true }, async ({ store, llm, jobs, exams, lessons, mistakes, course, conceptId, examId }) => {
+    await exams.saveRequirements({ examId, text: '期末考试', pictureIds: [], materialIds: [], sampleIds: [] })
+    const { structure } = await finish(jobs, exams.structure({ examId }))
+    assert.deepEqual(structure.topics[0].conceptIds, [conceptId])
+    assert.match(llm.asked("Set out the structure of this exam's paper")[0], new RegExp(`${conceptId}=加法`, 'u'))
+    const { paperId, q } = await sitPaper({ exams, jobs, examId })
+    assert.deepEqual(q('q1').conceptIds, [conceptId])
+    await exams.saveAttempt({ examId, paperId, answers: { q1: { response: optionOf(q('q1'), '2') }, q2: { response: optionOf(q('q2'), '1') } } })
+    const { attempt } = await finish(jobs, exams.handIn({ examId, paperId }))
+    assert.equal(attempt.score.points, 3)
+    assert.ok(attempt.grades.q2.evidenceId, 'each answer is logged with the course')
+
+    const progress = await store.readJson(store.paths.progress(course.id), null)
+    assert.ok(progress.concepts[conceptId], 'the course concept took the answers')
+    assert.ok(progress.evidenceLog.some(entry => entry.item?.key === `paper:${paperId}:q2`))
+    const book = await mistakes.list(await courses(store, course.id))
+    assert.deepEqual(book.filter(row => row.source?.kind === 'paper').map(row => row.source.itemId).sort(), ['q2', 'q3', 'q4', 'q5', 'q6'])
+    const view = await exams.get({ examId })
+    assert.equal(view.course.id, course.id)
+    assert.equal(view.mistakes.length, 5, 'the exam page lists its questions from the course book')
+
+    // 「这题有问题？」 on question 2: the checker fixes it so the answer given is right.
+    const source = { kind: 'paper', examId, paperId, itemId: 'q2', courseId: course.id }
+    const result = await finish(jobs, lessons.challengeItem({ source, response: optionOf(q('q2'), '1'), shown: { score: 0, correct: false }, evidenceId: attempt.grades.q2.evidenceId }))
+    assert.equal(result.verdict, 'wrong')
+    assert.equal(result.paper.grade.points, 3)
+    assert.equal(result.paper.score.points, 6)
+    const { paper: fixed, attempt: after } = await exams.getPaper({ examId, paperId })
+    assert.equal(findPaperItem(fixed, 'q2').item.prompt, '下列哪个等于 1？')
+    assert.equal(findPaperItem(fixed, 'q2').item.points, 3, 'a fix keeps the paper\'s points')
+    assert.equal(after.score.points, 6)
+
+    // 「讲这题」 on a question on a passage starts from its passage.
+    await finish(jobs, lessons.explainItem({ source: { kind: 'paper', examId, paperId, itemId: 'q5' }, response: '' })).catch(() => null)
+    const explained = llm.prompts.at(-1)
+    assert.match(explained, /材料：小明有 3 个苹果。\\n\\n概括材料。/u)
+
+    // Taken off the plan, its questions leave the course book.
+    await (await import('../src/host/learner.js')).createLearner({ store, examRemoved: change => exams.removed(change) }).removeExam({ id: examId })
+    const left = await mistakes.list(await courses(store, course.id))
+    assert.equal(left.filter(row => row.source?.kind === 'paper').length, 0)
+  })
+})
+
+const courses = async (store, id) => store.readJson(store.paths.course(id), null)
+
+test('a unified exam with no requirements is looked up on the web; a school test is not', async () => {
+  const searched = []
+  const web = { async search({ query }) { searched.push(query); return { sources: [{ url: 'https://exam.example.org/2027', title: '2027 年考试说明', snippet: '满分 120 分' }] } } }
+  const fetchImpl = async () => new Response('<html><head><title>2027 年考试说明</title></head><body><article><h1>2027 年考试说明</h1><p>全卷满分 120 分，考试时间 120 分钟。选择题 10 题，每题 3 分。</p><p>解答题共 6 题。</p></article></body></html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+  await withExam({ unified: true, web, fetchImpl }, async ({ llm, jobs, exams, examId }) => {
+    await finish(jobs, exams.structure({ examId }))
+    assert.deepEqual(searched, ['2027 北京中考 数学 试卷结构'])
+    const prompt = llm.asked("Set out the structure of this exam's paper")[0]
+    assert.match(prompt, /<web_sources>\n2027 年考试说明 \(https:\/\/exam\.example\.org\/2027\)\n[\s\S]*全卷满分 120 分/u)
+    const view = await exams.get({ examId })
+    assert.deepEqual(view.research.sources, [{ url: 'https://exam.example.org/2027', title: '2027 年考试说明' }])
+  })
+  await withExam({ unified: false, web }, async ({ jobs, exams, examId }) => {
+    searched.length = 0
+    await finish(jobs, exams.structure({ examId }))
+    assert.deepEqual(searched, [])
+    assert.deepEqual((await exams.get({ examId })).research, { skipped: 'not-unified' })
+  })
+})
+
+test('the learner edits the structure, or asks for a change and sees it first', async () => {
+  await withExam({}, async ({ jobs, exams, examId }) => {
+    await assert.rejects(finish(jobs, exams.createPaper({ examId })), { code: 'no-structure' })
+    await exams.saveRequirements({ examId, text: '期末', pictureIds: [], materialIds: [], sampleIds: [] })
+    const { structure } = await finish(jobs, exams.structure({ examId }))
+    const edited = await exams.saveStructure({ examId, structure: { ...structure, minutes: 45, level: 'harder' } })
+    assert.equal(edited.structure.minutes, 45)
+    assert.equal(edited.structure.level, 'harder')
+    await assert.rejects(exams.saveStructure({ examId, structure: { sections: [{ kind: 'essay', count: 1, points: 40 }] } }), { code: 'structure-empty' })
+    const { proposal } = await finish(jobs, exams.revise({ examId, instruction: '考试时间改成 90 分钟' }))
+    assert.equal(proposal.structure.minutes, 90)
+    assert.equal((await exams.get({ examId })).structure.minutes, 45, 'nothing changes before it is applied')
+    assert.equal((await exams.applyProposal({ examId })).structure.minutes, 90)
+    assert.equal((await exams.get({ examId })).proposal, null)
+  })
+})
+
+test('the browser\'s exam calls are checked before they reach the service', async () => {
+  const calls = []
+  const exams = new Proxy({}, { get: (_, name) => async args => { calls.push([name, args]); return {} } })
+  const lessons = { challengeItem: args => { calls.push(['challengeItem', args]); return {} } }
+  const routes = createRoutes({ exams, jobs: {}, learner: {}, lessons, courses: {}, studio: {}, folders: {}, pictures: {}, projects: {}, settings: {}, tts: {}, plugin: {}, info: () => ({}), speechInput: {} })
+  const examId = 'exm_abcdef12'
+  const paperId = 'ppr_abcdef12'
+  await routes['paper/save']({ examId, paperId, clockMs: 5, answers: { q1: { response: ['a', 'zz', 1], pictures: ['pic_abcdef12', 'nope'], flagged: 'yes' }, 'bad id!': { response: 'x' }, q2: { response: 'x'.repeat(9000) } } })
+  assert.deepEqual(calls.at(-1)[1].answers, { q1: { response: ['a'], pictures: ['pic_abcdef12'], flagged: false }, q2: { response: 'x'.repeat(8000), pictures: [], flagged: false } })
+  await assert.rejects(async () => routes['paper/get']({ examId, paperId: 'ppr_x' }), { code: 'invalid' })
+  await routes['exam/requirements']({ examId, text: 7, pictureIds: ['pic_abcdef12'], sampleIds: ['mat_abcdef12', 'mat_abcdef13', 'mat_abcdef14', 'mat_abcdef15'] })
+  assert.deepEqual(calls.at(-1)[1], { examId, text: '', pictureIds: ['pic_abcdef12'], materialIds: [], sampleIds: ['mat_abcdef12', 'mat_abcdef13', 'mat_abcdef14'] })
+  routes['item/challenge']({ source: { kind: 'paper', examId, paperId, itemId: 'q3', courseId: 'crs_abcdef12', extra: 1 }, response: 'a' })
+  assert.deepEqual(calls.at(-1)[1].source, { kind: 'paper', examId, paperId, itemId: 'q3', courseId: 'crs_abcdef12' })
+  assert.throws(() => routes['item/challenge']({ source: { kind: 'paper', examId, itemId: 'q3' } }), { code: 'invalid' })
+  await assert.rejects(async () => routes['paper/regrade']({ examId, paperId, itemId: '../x' }), { code: 'invalid' })
+})

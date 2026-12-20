@@ -4,6 +4,7 @@
 // Only messages written for users leave the host.
 
 import { LIMITS } from '../core/course-model.js'
+import { EXAM_LIMITS } from '../core/exam.js'
 import { MATERIAL_REMOVE_BATCH } from '../core/library.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { TutorError } from './generate.js'
@@ -12,7 +13,7 @@ import { MAX_IMAGE_BYTES } from './materials.js'
 import { MAX_SPEECH_BYTES } from './speech.js'
 
 const ID = prefix => new RegExp(`^${prefix}_[a-z0-9]{6,40}$`, 'u')
-const IDS = { crs: ID('crs'), les: ID('les'), unt: ID('unt'), prj: ID('prj'), mat: ID('mat'), job: ID('job'), thd: ID('thd'), sht: ID('sht'), chs: ID('chs'), dck: ID('dck'), exm: ID('exm'), nte: ID('nte'), asd: ID('asd'), evd: ID('evd'), cpt: ID('cpt'), fld: ID('fld'), pic: ID('pic') }
+const IDS = { crs: ID('crs'), les: ID('les'), unt: ID('unt'), prj: ID('prj'), mat: ID('mat'), job: ID('job'), thd: ID('thd'), sht: ID('sht'), chs: ID('chs'), dck: ID('dck'), exm: ID('exm'), nte: ID('nte'), asd: ID('asd'), evd: ID('evd'), cpt: ID('cpt'), fld: ID('fld'), pic: ID('pic'), ppr: ID('ppr') }
 
 // A picture's base64, within the bytes a picture may have.
 const PICTURE_BASE64_MAX = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 8
@@ -82,6 +83,8 @@ function itemSource(payload) {
   if (source.kind === 'quiz') return { kind: 'quiz', courseId: need(source, 'courseId', 'crs'), unitId: need(source, 'unitId', 'unt'), itemId: itemId() }
   if (source.kind === 'deck') return { kind: 'deck', deckId: need(source, 'deckId', 'dck'), itemId: itemId() }
   if (source.kind === 'drill') return { kind: 'drill', courseId: need(source, 'courseId', 'crs'), conceptId: need(source, 'conceptId', 'cpt'), itemId: itemId() }
+  // A question of a mock paper; courseId when its exam belongs to a course.
+  if (source.kind === 'paper') return { kind: 'paper', examId: need(source, 'examId', 'exm'), paperId: need(source, 'paperId', 'ppr'), itemId: itemId(), ...(source.courseId ? { courseId: need(source, 'courseId', 'crs') } : {}) }
   if (source.kind === 'check') {
     if (typeof source.stepId !== 'string' || !/^s\d{1,4}$/u.test(source.stepId)) throw new TutorError('invalid', 'Invalid step')
     return { kind: 'check', courseId: need(source, 'courseId', 'crs'), lessonId: need(source, 'lessonId', 'les'), stepId: source.stepId }
@@ -123,6 +126,29 @@ function shownGrade(value) {
   return { score: Math.min(1, Math.max(0, Number(grade.score) || 0)), correct: grade.correct === true, partial: grade.partial === true, feedback: words('feedback', 1200), wrongStep: words('wrongStep', 400), fix: words('fix', 400) }
 }
 
+// What the learner has put down on a mock paper so far: by question, the
+// answer (an option id, a list of them, or text), up to QUESTION_PICTURES
+// photos, and whether they flagged it to come back to.
+function paperAnswers(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out = {}
+  for (const [itemId, answer] of Object.entries(value).slice(0, EXAM_LIMITS.paperQuestions)) {
+    if (!/^[a-z0-9_-]{1,24}$/iu.test(itemId) || !answer || typeof answer !== 'object') continue
+    const response = answer.response
+    out[itemId] = {
+      response: typeof response === 'string' ? response.slice(0, 8000) : typeof response === 'number' && Number.isFinite(response) ? String(response) : Array.isArray(response) ? response.filter(id => typeof id === 'string' && /^[a-z]$/u.test(id)).slice(0, 12) : null,
+      pictures: Array.isArray(answer.pictures) ? answer.pictures.filter(id => typeof id === 'string' && IDS.pic.test(id)).slice(0, QUESTION_PICTURES + 1) : [],
+      flagged: answer.flagged === true,
+    }
+  }
+  return out
+}
+
+function questionId(value) {
+  if (typeof value !== 'string' || !/^[a-z0-9_-]{1,24}$/iu.test(value)) throw new TutorError('invalid', 'Invalid question')
+  return value
+}
+
 const ITEM_KINDS = { sheets: 'chs', decks: 'dck', assist: 'thd', shorts: 'sht' }
 const GRADES = ['again', 'hard', 'good', 'easy']
 const STYLES = ['analogy', 'visual', 'example', 'simpler', 'deeper']
@@ -132,7 +158,7 @@ function folderOf(payload, key = 'folderId') {
   return payload?.[key] === null || payload?.[key] === undefined ? null : need(payload, key, 'fld')
 }
 
-export function createRoutes({ courses, lessons, learner, studio, folders, pictures, projects, jobs, settings, tts, plugin, info, speechInput }) {
+export function createRoutes({ courses, lessons, learner, studio, folders, pictures, projects, jobs, settings, tts, plugin, info, speechInput, exams }) {
   return {
     'app/info': () => info(),
 
@@ -211,6 +237,30 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'plan/add-exam': payload => learner.addExam({ title: payload.title, day: payload.day, courseId: payload.courseId }),
     'plan/remove-exam': payload => learner.removeExam({ id: need(payload, 'id', 'exm') }),
     'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), mistakes: payload.mistakes === true }),
+
+    // Exam prep: an exam's requirements and paper structure, its mock
+    // papers, the learner's attempt at each and its marking.
+    'exam/get': payload => exams.get({ examId: need(payload, 'examId', 'exm') }),
+    'exam/requirements': payload => exams.saveRequirements({
+      examId: need(payload, 'examId', 'exm'),
+      text: typeof payload.text === 'string' ? payload.text : '',
+      pictureIds: idList(payload.pictureIds, 'pic', EXAM_LIMITS.pictures),
+      materialIds: idList(payload.materialIds, 'mat'),
+      sampleIds: idList(payload.sampleIds, 'mat', EXAM_LIMITS.samples),
+    }),
+    'exam/structure': payload => ({ job: exams.structure({ examId: need(payload, 'examId', 'exm') }) }),
+    'exam/save-structure': payload => exams.saveStructure({ examId: need(payload, 'examId', 'exm'), structure: payload.structure && typeof payload.structure === 'object' ? payload.structure : {} }),
+    'exam/revise': payload => ({ job: exams.revise({ examId: need(payload, 'examId', 'exm'), instruction: typeof payload.instruction === 'string' ? payload.instruction : '' }) }),
+    'exam/proposal-apply': payload => exams.applyProposal({ examId: need(payload, 'examId', 'exm') }),
+    'exam/proposal-discard': payload => exams.discardProposal({ examId: need(payload, 'examId', 'exm') }),
+    'exam/paper': payload => ({ job: exams.createPaper({ examId: need(payload, 'examId', 'exm') }) }),
+    'exam/mistake-round': payload => exams.mistakeRound({ examId: need(payload, 'examId', 'exm') }),
+    'exam/mistake-answer': payload => exams.mistakeAnswer({ examId: need(payload, 'examId', 'exm'), source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), score: payload.score, correct: payload.correct === true, ...sigOf(payload) }),
+    'exam/for-course': payload => exams.forCourse({ courseId: need(payload, 'courseId', 'crs'), today: payload.today }),
+    'paper/get': payload => exams.getPaper({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr') }),
+    'paper/save': payload => exams.saveAttempt({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), mode: payload.mode, clockMs: payload.clockMs, answers: paperAnswers(payload.answers), timeUp: payload.timeUp === true }),
+    'paper/hand-in': payload => ({ job: exams.handIn({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr') }) }),
+    'paper/regrade': payload => ({ job: exams.regrade({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), itemId: questionId(payload.itemId), ...(payload.pictureIds === undefined ? {} : { pictureIds: answerPictures(payload).pictureIds ?? [] }) }) }),
 
     'material/upload': payload => ({ job: studio.upload({ name: payload.name, base64: payload.base64, folderId: folderOf(payload) }) }),
     'material/url': payload => ({ job: studio.addUrl({ url: payload.url, folderId: folderOf(payload) }) }),

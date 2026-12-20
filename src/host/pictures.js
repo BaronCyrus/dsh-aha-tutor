@@ -113,7 +113,7 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
   // Only an unused upload can be discarded from a composer.
   async function discard(id) {
     const meta = await get(id)
-    if (meta && !meta.threadId && !meta.owner) await store.removeDir(store.paths.pictureDir(id))
+    if (meta && !meta.threadId && !meta.owner && !meta.examId) await store.removeDir(store.paths.pictureDir(id))
     return { removed: id }
   }
 
@@ -182,12 +182,18 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
 
   // A first grading takes only pending answer uploads. A later check or
   // explanation may reuse the same answer, never another question's photos.
-  async function forAnswer(ids, { purpose, courseId, key, evidenceId, signal }) {
+  // examId: the exam of a mock paper question, whose photos the exam keeps
+  // (see claimPaper); a course's mistake round answers it with its own.
+  async function forAnswer(ids, { purpose, courseId, key, evidenceId, examId, signal }) {
     if (ids.length > QUESTION_PICTURES || new Set(ids).size !== ids.length) throw new TutorError('invalid', 'Invalid answer pictures')
     const metas = await Promise.all(ids.map(get))
     for (const meta of metas) {
       if (!meta?.answer || meta.threadId) throw missing()
       const owner = meta.owner
+      if (owner?.examId) {
+        if (owner.examId !== examId || owner.key !== key) throw missing()
+        continue
+      }
       if (owner && (owner.courseId !== courseId || owner.key !== key || (evidenceId && owner.evidenceId !== evidenceId))) throw missing()
       if (!owner && evidenceId) throw missing()
     }
@@ -202,18 +208,85 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     const refs = []
     try {
       for (const id of ids) {
+        let kept = false
         const saved = await store.updateJson(store.paths.picture(id), null, meta => {
+          // A photo of a mock paper's answer stays its exam's.
+          if (meta?.owner?.examId && meta.owner.key === owner.key && meta.graded) {
+            kept = true
+            return meta
+          }
           if (!meta?.answer || !meta.graded || meta.owner || meta.threadId) throw missing()
           return { ...meta, owner, claimedAt: stamp() }
         })
-        refs.push({ id, seen: saved.graded })
+        refs.push({ id, seen: saved.graded, ...(kept ? { kept } : {}) })
       }
     } catch (error) {
       // If a later page disappeared, the other pages can still be retried.
-      for (const { id } of refs) await remember(id, { owner: null, claimedAt: null }).catch(() => undefined)
+      for (const { id, kept } of refs) if (!kept) await remember(id, { owner: null, claimedAt: null }).catch(() => undefined)
       throw error
     }
+    return refs.map(({ kept, ...ref }) => ref)
+  }
+
+  // Photos put to a question of a mock paper (owner: { examId, paperId,
+  // key }) belong to the exam from then on, so that a paper left for days
+  // keeps them; a photo already put to another question is refused.
+  async function claimPaper(ids, owner) {
+    const refs = []
+    for (const id of ids) {
+      const saved = await store.updateJson(store.paths.picture(id), null, meta => {
+        if (!meta?.answer || meta.threadId) throw missing()
+        if (meta.owner) {
+          if (meta.owner.examId !== owner.examId || meta.owner.key !== owner.key) throw missing()
+          return meta
+        }
+        return { ...meta, owner: { examId: owner.examId, ...(owner.paperId ? { paperId: owner.paperId } : {}), key: owner.key }, claimedAt: stamp() }
+      })
+      refs.push({ id, seen: saved.graded ?? null })
+    }
     return refs
+  }
+
+  // Photos of an exam's requirements (a notice, a review outline): pending
+  // ones, or ones the exam has already. Any other is refused.
+  async function forExam(ids, examId) {
+    const metas = []
+    for (const id of ids) {
+      const meta = await get(id)
+      if (!meta || meta.answer || meta.threadId || (meta.examId && meta.examId !== examId)) throw missing()
+      metas.push(meta)
+    }
+    return metas
+  }
+
+  async function claimExam(ids, examId) {
+    for (const id of ids) {
+      await store.updateJson(store.paths.picture(id), null, meta => (meta && !meta.answer && !meta.threadId && !meta.examId ? { ...meta, examId } : meta)).catch(() => undefined)
+    }
+  }
+
+  // Everything an exam kept, removed with the exam.
+  async function removeExam(examId) {
+    for await (const meta of all()) {
+      if (meta.examId === examId || meta.owner?.examId === examId) await store.removeDir(store.paths.pictureDir(meta.id))
+    }
+  }
+
+  // The photos an exam's answers still use: its papers' attempts (to the
+  // moment time was up, too) and its own mistake book.
+  async function retainedExam(examId) {
+    const ids = new Set()
+    const add = refs => {
+      for (const ref of Array.isArray(refs) ? refs : []) ids.add(typeof ref === 'string' ? ref : ref?.id)
+    }
+    for (const paperId of await store.listIds(store.paths.examAttempts(examId), 'ppr')) {
+      const attempt = await store.readJson(store.paths.examAttempt(examId, paperId), null)
+      for (const answer of Object.values(attempt?.answers ?? {})) add(answer?.pictures)
+      for (const answer of Object.values(attempt?.timeUp?.answers ?? {})) add(answer?.pictures)
+    }
+    const book = await store.readJson(store.paths.examMistakes(examId), null)
+    for (const entry of book?.items ?? []) for (const attempt of entry.attempts ?? []) add(attempt.pictures)
+    return ids
   }
 
   // A question was saved with these pictures: they belong to its thread.
@@ -266,9 +339,14 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
   async function sweep() {
     const cutoff = now().getTime() - pendingMs
     const courses = new Map()
+    const exams = new Map()
     for await (const meta of all()) {
-      if (meta.threadId || Date.parse(meta.claimedAt ?? meta.createdAt) >= cutoff) continue
-      if (meta.owner) {
+      if (meta.threadId || meta.examId || Date.parse(meta.claimedAt ?? meta.createdAt) >= cutoff) continue
+      if (meta.owner?.examId) {
+        const { examId } = meta.owner
+        if (!exams.has(examId)) exams.set(examId, await retainedExam(examId))
+        if (exams.get(examId).has(meta.id)) continue
+      } else if (meta.owner) {
         const { courseId, evidenceId } = meta.owner
         if (!courses.has(courseId)) courses.set(courseId, await retained(courseId))
         if (courses.get(courseId).has(evidenceId)) continue
@@ -289,5 +367,5 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return store.updateJson(store.paths.picture(id), null, meta => (meta ? { ...meta, ...fields } : meta))
   }
 
-  return Object.freeze({ upload, get, list, blob, discard, forQuestion, forAnswer, claimAnswer, existing, prepare, images, claim, removeThread, removeCourse, removeUnused, sweep, remember })
+  return Object.freeze({ upload, get, list, blob, discard, forQuestion, forAnswer, claimAnswer, claimPaper, forExam, claimExam, removeExam, existing, prepare, images, claim, removeThread, removeCourse, removeUnused, sweep, remember })
 }

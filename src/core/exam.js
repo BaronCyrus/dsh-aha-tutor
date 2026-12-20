@@ -271,8 +271,9 @@ const scoringRows = raw => (Array.isArray(raw?.scoring) ? raw.scoring : Array.is
   .filter(row => row.text)
 
 // An open question's scoring points (采分点), worth `points` together: the
-// model's, else the rubric's, else one for the whole answer.
-function withPoints(item, raw, points) {
+// model's (raw.scoring), else the rubric's, else one for the whole answer.
+// Any other question just gets its points.
+export function withPoints(item, raw, points) {
   if (!isOpenItem(item)) return { ...item, points }
   let rows = scoringRows(raw).slice(0, EXAM_LIMITS.scoring)
   if (!rows.length) rows = (item.rubric?.length ? item.rubric : ['']).slice(0, EXAM_LIMITS.scoring).map(entry => ({ text: entry, weight: 1 }))

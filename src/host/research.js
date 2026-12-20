@@ -6,11 +6,15 @@
 
 import { text } from '../core/course-model.js'
 import { generateJson } from './generate.js'
-import { researchQueriesPrompt } from './prompts.js'
+import { ingestUrl } from './materials.js'
+import { examQueriesPrompt, researchQueriesPrompt } from './prompts.js'
 
 const MAX_QUERIES = 3
 const RESULTS_PER_QUERY = 6
 const MAX_SOURCES = 10
+// The pages of a unified exam's description read in full, and how much of each.
+const EXAM_PAGES = 2
+const PAGE_CHARS = 6000
 
 // WebError codes from ctx.web, grouped into what the learner is told.
 const UNAVAILABLE = new Set(['WEB_PROVIDER_UNAVAILABLE', 'WEB_PROVIDER_CONFIGURED_MISSING', 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE', 'WEB_PROVIDER_AMBIGUOUS'])
@@ -62,7 +66,8 @@ export function skipReason(error) {
 }
 
 // getWeb(): DSH's web service, or nothing when this DSH has none.
-export function createResearch({ getWeb, llm, logger }) {
+// fetchImpl: how pages are fetched (the guarded fetch web import uses).
+export function createResearch({ getWeb, llm, logger, fetchImpl }) {
   // Returns { queries, sources, at } or { skipped, queries?, sources: [] }.
   async function run({ goal, language, signal, onSearching }) {
     const web = getWeb?.()
@@ -81,6 +86,10 @@ export function createResearch({ getWeb, llm, logger }) {
       queries = cleanQueries([], goal)
     }
     onSearching?.(queries)
+    return search(web, queries, signal)
+  }
+
+  async function search(web, queries, signal) {
     const settled = await Promise.allSettled(queries.map(query => web.search({ query, maxResults: RESULTS_PER_QUERY }, signal)))
     signal?.throwIfAborted?.()
     const failure = settled.find(result => result.status === 'rejected')?.reason
@@ -90,5 +99,37 @@ export function createResearch({ getWeb, llm, logger }) {
     return { queries, sources, at: new Date().toISOString() }
   }
 
-  return Object.freeze({ run })
+  // The published description of a unified exam (中考, 高考, a standardized
+  // test): searched only when the model takes the exam for one, and the
+  // first pages found read through the guarded fetch that web import uses.
+  // Returns { queries, sources, pages, at }, or { skipped } with why:
+  // 'not-unified' for a school's own test.
+  async function exam({ title, hint, language, signal, readPages = EXAM_PAGES }) {
+    const web = getWeb?.()
+    if (typeof web?.search !== 'function') return { skipped: 'unavailable', sources: [] }
+    const planned = await generateJson(llm, {
+      purpose: 'quick',
+      prompt: examQueriesPrompt({ title, hint, language }),
+      maxTokens: 400,
+      signal,
+      normalize: raw => ({ unified: raw?.unified === true, queries: cleanQueries(raw?.queries, title) }),
+    })
+    if (!planned.unified) return { skipped: 'not-unified', sources: [] }
+    const found = await search(web, planned.queries, signal)
+    if (found.skipped) return found
+    const pages = []
+    for (const source of found.sources.slice(0, readPages)) {
+      try {
+        const page = await ingestUrl(source.url, { signal, ...(fetchImpl ? { fetchImpl } : {}) })
+        const body = page.chunks.map(chunk => chunk.text).join('\n').slice(0, PAGE_CHARS)
+        if (body.trim()) pages.push({ url: source.url, title: text(page.title || source.title, 200), text: body })
+      } catch (error) {
+        if (signal?.aborted) throw error
+        logger?.debug?.('aha-tutor exam research page skipped: %s', error?.code ?? error?.message)
+      }
+    }
+    return { ...found, pages }
+  }
+
+  return Object.freeze({ run, exam })
 }

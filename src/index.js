@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 
 import { createCourses } from './host/courses.js'
+import { createExams } from './host/exams.js'
 import { createFolders } from './host/folders.js'
 import { TutorError } from './host/generate.js'
 import { fontRoute, pictureRoute, speechRoute, ttsRoute, uploadRoute } from './host/http.js'
@@ -17,6 +18,7 @@ import { createLearner } from './host/learner.js'
 import { createLessons } from './host/lessons.js'
 import { createLlmPort } from './host/llm.js'
 import { createMistakes } from './host/mistakes.js'
+import { createPapers } from './host/papers.js'
 import { createPluginManager } from './host/plugin-version.js'
 import { createProjects } from './host/projects.js'
 import { createResearch } from './host/research.js'
@@ -52,11 +54,16 @@ export function apply(ctx) {
   let uiLanguage = 'zh-CN'
   const jobs = createJobs({ logger })
   const mistakes = createMistakes({ store })
-  const learner = createLearner({ store, llm, logger, mistakes })
+  // The exam service needs lessons, which need the learner: the learner
+  // reaches it once it exists.
+  let exams = null
+  const learner = createLearner({ store, llm, logger, mistakes, examInfo: () => exams?.planInfo() ?? [], examRemoved: change => exams?.removed(change) })
   const research = createResearch({ getWeb: () => ctx.get?.('web'), llm, logger })
   const pictures = createPictures({ store, llm, jobs })
   const courses = createCourses({ store, llm, jobs, research, mistakes, pictures })
-  const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures })
+  const papers = createPapers({ store })
+  const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers })
+  exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })
   const folders = createFolders({ store })
   const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, pictures })
   const projects = createProjects({ store, llm, jobs, courses })
@@ -86,7 +93,7 @@ export function apply(ctx) {
   }
 
   const routes = {
-    ...createRoutes({ courses, lessons, learner, studio, folders, pictures, projects, jobs, settings, tts: { speak }, plugin, info, speechInput }),
+    ...createRoutes({ courses, lessons, learner, studio, folders, pictures, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams }),
     'app/info': payload => info(payload),
     'samples/list': () => samples.list(),
     'samples/import': payload => samples.importSample({ id: payload.id }),

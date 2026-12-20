@@ -100,6 +100,18 @@ export function createStore({ root }) {
     pictureBlob: id => join(paths.pictureDir(id), 'original.bin'),
     collection: kind => join(root, assertKind(kind)),
     item: (kind, id) => join(root, assertKind(kind), `${assertId(id, KIND_PREFIX[kind])}.json`),
+    // Exam prep (see host/exams.js): an exam's requirements and paper
+    // structure, its mock papers, the learner's attempt at each, and the
+    // mistake book of an exam without a course.
+    exams: () => join(root, 'exams'),
+    examDir: id => join(root, 'exams', assertId(id, 'exm')),
+    exam: id => join(paths.examDir(id), 'exam.json'),
+    examProposal: id => join(paths.examDir(id), 'proposal.json'),
+    examPapers: id => join(paths.examDir(id), 'papers'),
+    examPaper: (id, paperId) => join(paths.examDir(id), 'papers', `${assertId(paperId, 'ppr')}.json`),
+    examAttempts: id => join(paths.examDir(id), 'attempts'),
+    examAttempt: (id, paperId) => join(paths.examDir(id), 'attempts', `${assertId(paperId, 'ppr')}.json`),
+    examMistakes: id => join(paths.examDir(id), 'mistakes.json'),
     profile: () => join(root, 'profile.json'),
     plan: () => join(root, 'plan.json'),
     prefs: () => join(root, 'prefs.json'),

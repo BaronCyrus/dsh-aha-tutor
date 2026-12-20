@@ -34,9 +34,11 @@ export function logEvidence(progress, entry) {
 }
 
 // A question by where its course keeps it: a lesson's practice, a unit
-// quiz, the check of a lesson step or a set on one concept. Null for one
-// kept outside a course.
+// quiz, the check of a lesson step or a set on one concept; or a question
+// of a mock paper (whose exam may belong to a course, see host/exams.js).
+// Null for one kept outside a course.
 export function itemKey(source) {
+  if (source?.kind === 'paper') return `paper:${source.paperId}:${source.itemId}`
   if (source?.kind === 'practice') return `practice:${source.lessonId}:${source.itemId}`
   if (source?.kind === 'quiz') return `quiz:${source.unitId}:${source.itemId}`
   if (source?.kind === 'check') return `check:${source.lessonId}:${source.stepId}`

@@ -49,8 +49,10 @@ function clampNumber(value, min, max, fallback) {
 // courses: [{ id, title, deadline?, priority?, lessons: [{ id, title, minutes, done }] }]
 // reviews: [{ id, courseId?, title, courseTitle?, courseEmoji?, dueDay, minutes }]
 // exams:   [{ id, title, day, courseId? }]
+// mocks:   [{ id, examId, title, day, minutes, courseId? }] (see core/exam.js
+//          mockSlots): kept on their day before anything else
 // spentToday: minutes already studied today, which today's list leaves out.
-export function buildPlan({ today, settings, courses = [], reviews = [], exams = [], spentToday = 0 }) {
+export function buildPlan({ today, settings, courses = [], reviews = [], exams = [], mocks = [], spentToday = 0 }) {
   const start = today ?? toDay(new Date())
   const { studyDays, weeklyMinutes, dailyMinutes } = normalizeSettings(settings)
 
@@ -81,9 +83,12 @@ export function buildPlan({ today, settings, courses = [], reviews = [], exams =
     const weekday = parseDay(day).getDay()
     const examsToday = exams.filter(exam => exam.day === day)
     const items = examsToday.map(exam => ({ kind: 'exam', refId: exam.id, courseId: exam.courseId ?? null, title: exam.title, minutes: 0 }))
+    // A mock paper takes its time out of the day it is set for.
+    const mocksToday = mocks.filter(mock => mock.day === day).map(mock => ({ kind: 'mock', refId: mock.id, examId: mock.examId, courseId: mock.courseId ?? null, title: mock.title, n: mock.n, minutes: clampNumber(mock.minutes, 10, 300, 90) }))
+    items.push(...mocksToday)
 
     if (studyDays.includes(weekday)) {
-      const spent = offset === 0 ? Math.max(0, Number(spentToday) || 0) : 0
+      const spent = (offset === 0 ? Math.max(0, Number(spentToday) || 0) : 0) + mocksToday.reduce((sum, mock) => sum + mock.minutes, 0)
       let budget = dailyMinutes - spent
       const reviewBudget = Math.min(Math.max(0, budget), Math.round(dailyMinutes * REVIEW_SHARE))
       let reviewUsed = 0
@@ -117,7 +122,7 @@ export function buildPlan({ today, settings, courses = [], reviews = [], exams =
 
     if (items.length) days.push({ day, items, minutes: items.reduce((sum, item) => sum + item.minutes, 0) })
     const lessonsLeft = queues.some(queue => queue.remaining.length)
-    if (!lessonsLeft && !pendingReviews.length && !exams.some(exam => exam.day > day)) break
+    if (!lessonsLeft && !pendingReviews.length && !exams.some(exam => exam.day > day) && !mocks.some(mock => mock.day > day)) break
   }
 
   const warnings = []
@@ -181,7 +186,8 @@ export function mergeAgenda(saved = [], planned = []) {
 // The calendar the plan page shows: past days as they were planned and what
 // came of them, today's list, and the plan ahead.
 //   agenda:  { [day]: items } as planned on each day
-//   done:    { lessons: Map(refId → { day, item }), reviews: Map(refId → day) }
+//   done:    { lessons: Map(refId → { day, item }), reviews: Map(refId → day),
+//              mocks: Map(refId → { day, item }) (a mock paper handed in) }
 //   checks:  [{ refId, day, item }] ticked by hand
 // Each item gets checked: 'auto' | 'manual' | false (future days and exams
 // are never ticked). A lesson finished on a day it was not planned for still
@@ -189,6 +195,7 @@ export function mergeAgenda(saved = [], planned = []) {
 export function planCalendar({ today, agenda = {}, plan, done = {}, checks = [], ahead = 120 }) {
   const lessonsDone = done.lessons ?? new Map()
   const reviewsDone = done.reviews ?? new Map()
+  const mocksDone = done.mocks ?? new Map()
   const last = addDays(today, ahead)
   const days = new Map()
   const put = (day, item) => {
@@ -199,12 +206,14 @@ export function planCalendar({ today, agenda = {}, plan, done = {}, checks = [],
   for (const [day, items] of Object.entries(agenda)) if (day <= today) for (const item of items) put(day, item)
   for (const entry of plan?.days ?? []) if (entry.day >= today && entry.day <= last) for (const item of entry.items) put(entry.day, item)
   for (const { day, item } of lessonsDone.values()) if (day <= today) put(day, item)
+  for (const { day, item } of mocksDone.values()) if (day <= today) put(day, item)
   for (const check of checks) if (check.day <= today && check.item) put(check.day, check.item)
   const status = (item, day) => {
     if (day > today || item.kind === 'exam') return false
     if (checks.some(check => check.refId === item.refId && check.day === day)) return 'manual'
     if (item.kind === 'lesson' && lessonsDone.get(item.refId)?.day === day) return 'auto'
     if (item.kind === 'review' && reviewsDone.get(item.refId) === day) return 'auto'
+    if (item.kind === 'mock' && mocksDone.get(item.refId)?.day === day) return 'auto'
     return false
   }
   const out = [...days.entries()]

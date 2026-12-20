@@ -34,6 +34,7 @@
 | **Cheat sheets, notes, quizzes** | Printable cheat sheets organized by theme (columns, font size and highlighting adjustable), plus notes, flashcard decks and quizzes; decks and quizzes read the whole material part by part, size themselves by its length, and can keep to a focus |
 | **Explainer shorts and exports** | A two-minute whiteboard explainer from a topic or a link; any lesson exports to a video with the handwriting, captions and a watermark, or its board to a PDF (one board page per page, handwriting and formulas included) or a PNG picture per page |
 | **Hands-on projects** | Code projects get a folder with starter files and a DSH session where a coding agent helps you build; submit it back for a rubric-based review |
+| **Mock exam papers** | Add an exam to the plan and open Exam prep: paste the school's notice or review outline, add photos and past papers, and the tutor sets out the paper's structure (sections, questions, points, time, level, marking rules, topics), marking what it guessed; edit it, or ask for a change in a sentence. A unified exam given nothing is looked up on the web first. Mock papers are written to the structure and checked before you see them; sit one on screen against a pausable clock (with the score within time kept apart if you write on), or print it and enter your answers and photos afterwards. Marking follows the exam's rules and scoring points; the report shows each section, the topics that lost most and every question with an explanation at the board, and mistakes go to a mistake book. The plan keeps time for mock papers about a week and two or three days before the exam |
 | **Study plan and learner profile** | Lessons are scheduled around your weekly time, study days and deadlines, with warnings when a deadline is at risk; a month calendar ticks what you finish, takes ticks by hand and replans the days ahead; the tutor remembers your background and weak spots, which you can view, edit or clear |
 | **In conversations too** | A new conversation preset, "开窍 · AI 私人老师", lets the tutor explain on the whiteboard, run interactive quizzes, design a course or make a cheat sheet right from a DSH chat |
 
@@ -72,7 +73,7 @@ Aha uses your DSH default model. In **Aha → Settings** you can pick separate m
 
 ## Privacy and data
 
-- Courses, progress, materials, profile and plan stay on this computer under `$DSH_HOME/aha-tutor/` (default `~/.dsh/aha-tutor/`, on Windows `C:\Users\<you>\.dsh\aha-tutor\`).
+- Courses, progress, materials, profile, plan and exam prep stay on this computer under `$DSH_HOME/aha-tutor/` (default `~/.dsh/aha-tutor/`, on Windows `C:\Users\<you>\.dsh\aha-tutor\`).
 - Project folders live under `~/AhaTutor/projects/`; files you changed are never overwritten.
 - DSH’s Voice input transcribes spoken questions. Aha Tutor does not store recordings. In DSH 0.3, Automatic mode may send audio to DeepSeek for cloud transcription. To keep recognition on your computer, choose local SenseVoice in the Voice input settings.
 - Models receive only what the current task needs: your request, the course outline, relevant passages from your materials and a short learner profile.

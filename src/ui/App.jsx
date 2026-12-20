@@ -21,6 +21,8 @@ import { SettingsScreen } from './screens/Settings.jsx'
 import { ShortsScreen } from './screens/Shorts.jsx'
 import { StudioScreen } from './screens/Studio.jsx'
 import { CardsScreen, ItemScreen, PracticeScreen, SheetScreen } from './screens/Study.jsx'
+import { ExamScreen } from './screens/Exam.jsx'
+import { PaperScreen } from './screens/Paper.jsx'
 
 const NAV = [
   ['home', 'navHome', 'home'],
@@ -52,14 +54,17 @@ const SCREENS = {
   assist: AssistScreen,
   shorts: ShortsScreen,
   plan: PlanScreen,
+  exam: ExamScreen,
+  paper: PaperScreen,
   profile: ProfileScreen,
   settings: SettingsScreen,
   about: AboutScreen,
 }
 
-const ROOT_OF = { craft: 'courses', course: 'courses', lesson: 'courses', handout: 'courses', practice: 'courses', project: 'courses', cards: 'studio', sheet: 'studio', item: 'studio' }
+const ROOT_OF = { craft: 'courses', course: 'courses', lesson: 'courses', handout: 'courses', practice: 'courses', project: 'courses', cards: 'studio', sheet: 'studio', item: 'studio', exam: 'plan', paper: 'plan' }
 // Flashcards and cheat sheets of a course belong to the courses, not the library.
-const rootOf = route => (route.params?.courseId && ['cards', 'sheet'].includes(route.screen) ? 'courses' : ROOT_OF[route.screen] ?? route.screen)
+// A round of an exam's own mistakes belongs to the plan, where exams are.
+const rootOf = route => (route.params?.courseId && ['cards', 'sheet'].includes(route.screen) ? 'courses' : route.screen === 'practice' && route.params?.examId ? 'plan' : ROOT_OF[route.screen] ?? route.screen)
 
 // A screen that crashes is replaced by a notice while the navigation keeps
 // working. A crash anywhere else replaces the whole page, and only a fresh

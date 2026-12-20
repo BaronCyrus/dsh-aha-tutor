@@ -10,6 +10,8 @@ import { masteryPercent, masteryStage } from '../../core/mastery.js'
 import { RichText } from '../markdown.jsx'
 import { TurnPictures } from '../pictures.jsx'
 import { courseNextStep, dayName, lessonStage, mistakesDue, mistakeWhen, STAGE_LABELS } from '../practice.js'
+import { daysLeft } from '../exam.js'
+import { toDay } from '../../core/planner.js'
 
 // Flashcards live in the practice tab, per unit; links to the old tab land there.
 const TABS = [['outline', 'tabOutline'], ['practice', 'tabPractice'], ['sheets', 'tabSheets'], ['projects', 'tabProjects'], ['progress', 'tabProgress']]
@@ -70,6 +72,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
       </div>
     </div>
 
+    <CourseExams courseId={courseId} />
     {step ? <NextStep step={step} courseId={courseId} /> : null}
 
     <div className="aha-tabs">{TABS.map(([value, label]) => <button key={value} type="button" className="aha-tab" data-active={tab === value} onClick={() => setTab(value)}>{t(label)}</button>)}</div>
@@ -267,4 +270,27 @@ function LessonMeter({ lesson, progress }) {
   const { t } = useApp()
   const { stage, percent } = lessonStage(lesson, progress)
   return <MasteryMeter value={percent} stage={stage} label={t(STAGE_LABELS[stage])} />
+}
+
+// The exams ahead that belong to this course (see 备考), each with how far
+// off it is and a way to prepare.
+function CourseExams({ courseId }) {
+  const { api, t, navigate } = useApp()
+  const today = toDay(new Date())
+  const found = useLoad(() => api.call('exam/for-course', { courseId, today }), [courseId])
+  const exams = found.value?.exams ?? []
+  if (!exams.length) return null
+  return <div className="aha-col" style={{ gap: 6 }}>
+    {exams.map(exam => {
+      const left = daysLeft(exam.day, today)
+      return <div key={exam.id} className="aha-card aha-nextStep aha-examCard">
+        <span className="aha-col" style={{ gap: 2, flex: 1, minWidth: 'min(220px, 100%)' }}>
+          <span className="aha-hint">{t('examPrep')}</span>
+          <b>{exam.title} · {left === 0 ? t('examToday') : t('examDaysLeft', { count: left })}</b>
+          <span className="aha-hint">{exam.ready ? t('examCardPapers', { count: exam.papers }) : t('examCardStart')}</span>
+        </span>
+        <button type="button" className="aha-btn" data-kind="primary" onClick={() => navigate('exam', { examId: exam.id })}>{t('examGoPrep')}</button>
+      </div>
+    })}
+  </div>
 }

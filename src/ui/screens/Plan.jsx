@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { ErrorLine, Spinner } from '../components.jsx'
+import { Confirm, ErrorLine, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { PlanItem, togglePlanItem } from '../PlanItem.jsx'
 import { parseDay, toDay } from '../../core/planner.js'
@@ -16,6 +16,8 @@ export function PlanScreen() {
   const [days, setDays] = useState([1, 2, 3, 4, 5, 6, 0])
   const [exam, setExam] = useState({ title: '', day: '', courseId: '' })
   const [error, setError] = useState(null)
+  // The exam about to be deleted (its prep goes with it).
+  const [removing, setRemoving] = useState(null)
   const weekdayNames = t('weekdays').split(',')
   const today = toDay(new Date())
   const [selected, setSelected] = useState(today)
@@ -81,7 +83,14 @@ export function PlanScreen() {
     </section>
     <section className="aha-card">
       <b>{t('exams')}</b>
-      {(plan.value?.exams ?? []).map(item => <div key={item.id} className="aha-spread"><span>{item.title} · {item.day}{item.courseId ? ` · ${courseTitle(item.courseId)}` : ''}</span><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={async () => plan.setValue(await api.call('plan/remove-exam', { id: item.id }))}>{t('delete')}</button></div>)}
+      {(plan.value?.exams ?? []).map(item => <div key={item.id} className="aha-spread aha-examRow">
+        <span>{item.title} · {item.day}{item.courseId ? ` · ${courseTitle(item.courseId)}` : ''}</span>
+        <span className="aha-row" style={{ gap: 4 }}>
+          <button type="button" className="aha-btn" data-size="sm" data-kind={item.day >= today ? 'primary' : undefined} onClick={() => navigate('exam', { examId: item.id })}>{t('examPrep')}</button>
+          <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => setRemoving(item)}>{t('delete')}</button>
+        </span>
+      </div>)}
+      {plan.value?.exams?.length ? <p className="aha-hint">{t('examPrepHint')}</p> : null}
       <form className="aha-row" onSubmit={addExam}>
         <input className="aha-input" style={{ flex: 2, minWidth: 160 }} placeholder={t('examTitle')} value={exam.title} onChange={event => setExam({ ...exam, title: event.currentTarget.value })} />
         <input className="aha-input" style={{ flex: 1, minWidth: 140 }} type="date" value={exam.day} onChange={event => setExam({ ...exam, day: event.currentTarget.value })} />
@@ -92,6 +101,15 @@ export function PlanScreen() {
         <button type="submit" className="aha-btn">{t('addExam')}</button>
       </form>
     </section>
+    {removing ? <Confirm danger text={t('examRemoveConfirm', { title: removing.title })} detail={t('examRemoveDetail')} onCancel={() => setRemoving(null)} onConfirm={async () => {
+      const gone = removing
+      setRemoving(null)
+      try {
+        plan.setValue(await api.call('plan/remove-exam', { id: gone.id }))
+      } catch (failure) {
+        setError(failure)
+      }
+    }} /> : null}
     <ErrorLine error={error ?? plan.error} />
     {plan.loading && !plan.value ? <Spinner label={t('loading')} /> : <>
       <PlanCalendar days={calendar} today={today} selected={selected} onSelect={setSelected} weekdayNames={weekdayNames} />

@@ -295,7 +295,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
 // A figure drawn by the model, only through the SVG allow-list, or a plot
 // computed from its formulas, on paper so its ink stays readable in the dark
 // theme.
-function ItemFigure({ svg, plot }) {
+export function ItemFigure({ svg, plot }) {
   const safe = useMemo(() => sanitizeSvg(plot ? plotSvg(plot) : svg), [svg, plot])
   return safe ? <div className="aha-itemFigure" dangerouslySetInnerHTML={{ __html: safe }} /> : null
 }

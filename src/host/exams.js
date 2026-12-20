@@ -156,6 +156,12 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
       papers: list,
       mistakes: book,
       language: detail.language ?? null,
+      // Work still going on for the exam, for a page opened meanwhile.
+      jobs: {
+        structure: jobs.running(`exam/structure:${examId}`),
+        paper: jobs.running(`exam/paper:${examId}`),
+        revise: jobs.running(`exam/revise:${examId}`),
+      },
     }
   }
 
@@ -441,6 +447,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
       paper,
       attempt: shownAttempt(attempt),
       pictures: answered.length ? (await pictures.list(answered)).pictures.filter(Boolean) : [],
+      job: jobs.running(`exam/grade:${paperId}`),
     }
   }
 

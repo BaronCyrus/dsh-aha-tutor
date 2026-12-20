@@ -17,8 +17,9 @@ import { dueCards } from '../../core/srs.js'
 
 // ── practice, quizzes and reviews ──────────────────────────────────────────
 
-// mistakes: a round of the course's mistakes that are due again.
-export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, deckId, conceptId }) {
+// mistakes: a round of the course's mistakes that are due again (with
+// examId: of the mistakes an exam without a course keeps itself).
+export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, deckId, conceptId, examId }) {
   const { api, t, navigate } = useApp()
   const job = useJob()
   const [set, setSet] = useState(null)
@@ -56,6 +57,11 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       freshSet.current = false
       try {
         if (courseId && !deckId) api.call('course/get', { courseId }).then(detail => { if (live) setContext(detail) }).catch(() => undefined)
+        if (examId && mistakes) {
+          const session = await api.call('exam/mistake-round', { examId })
+          if (live) setSet({ title: `${t('mistakeRound')} · ${session.title}`, items: session.items.map(entry => ({ ...entry.item, context: { source: entry.source, sig: entry.sig, mistake: entry.mistake, examId } })), language: undefined, more: session.more ?? 0 })
+          return
+        }
         if (review || mistakes) {
           const session = await api.call('review/session', { ...(courseId ? { courseId } : {}), ...(mistakes ? { mistakes: true } : {}) })
           if (live) setSet({ title: t(mistakes ? 'mistakeRound' : 'review'), items: session.items.map(entry => ({ ...entry.item, context: entry })), language: undefined, more: session.more ?? 0 })
@@ -90,13 +96,23 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     }
     load()
     return () => { live = false }
-  }, [courseId, lessonId, unitId, review, mistakes, deckId, conceptId, attempt])
+  }, [courseId, lessonId, unitId, review, mistakes, deckId, conceptId, examId, attempt])
 
   const item = set?.items[index]
   const record = result => {
     const at = index
     setResults(current => [...current, { ...result, index: at }])
     const targetCourse = item?.context?.courseId ?? courseId
+    // An exam's own book takes the answer to one of its questions.
+    if (!targetCourse && item?.context?.examId) {
+      evidence.current.set(at, api.call('exam/mistake-answer', { examId: item.context.examId, source: item.context.source, ...givenAnswer(result), score: result.score, correct: result.correct === true, sig: item.context.sig ?? itemSig(item) })
+        .then(response => response?.evidenceId ?? null)
+        .catch(() => {
+          if (result.pictures?.length) notify(t('err_answer-save-failed'))
+          return null
+        }))
+      return
+    }
     if (!targetCourse || deckId) return
     // With the question it answered (sig: which one, for the mistake book),
     // so a later fix of the question grades it again.

@@ -5,16 +5,11 @@
 // exam without a course (the same rules as a course's, core/mistakes.js).
 
 import { itemKey } from '../core/evidence-log.js'
-import { findPaperItem, gradeOf, isOpenItem, objectivePoints, paperScore, roundHalf, sameAnswer } from '../core/exam.js'
+import { askedItem, findPaperItem, gradeOf, isOpenItem, objectivePoints, paperScore, roundHalf, sameAnswer } from '../core/exam.js'
 import { dueMistakes, fixMistakes, itemSig, listMistakes, MISTAKE_ROUND, mistakeState, noteAnswer } from '../core/mistakes.js'
 import { TutorError } from './generate.js'
 
-// A question on a passage is asked with its passage.
-export function askedItem(found) {
-  if (!found?.group) return found?.item ?? null
-  const { group, item } = found
-  return { ...item, prompt: [group.stem, item.prompt].filter(Boolean).join('\n\n'), ...(!item.svg && !item.plot && group.svg ? { svg: group.svg } : {}), ...(!item.svg && !item.plot && group.plot ? { plot: group.plot } : {}) }
-}
+export { askedItem }
 
 // The grade of every question of an attempt, and its score, after one
 // question's grade changed; the grades at the moment time was up follow
@@ -120,7 +115,8 @@ export function createPapers({ store }) {
       const answer = attempt.answers?.[source.itemId] ?? {}
       let grade
       if (isOpenItem(stored)) {
-        if (!change.result) return attempt
+        // Only a new grade of the answer handed in changes the paper's.
+        if (!change.result || (change.evidenceId ?? null) !== (old.evidenceId ?? null)) return attempt
         grade = gradeOf(stored, roundHalf((Number(change.result.score) || 0) * stored.points), { ...old, feedback: change.result.feedback ?? old.feedback ?? '', checked: change.verdict })
       } else {
         grade = gradeOf(stored, objectivePoints(stored, answer.response, paper.structure?.rules), { ...old, checked: change.verdict })

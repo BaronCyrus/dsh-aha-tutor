@@ -401,6 +401,16 @@ export function findPaperItem(paper, itemId) {
   return paperQuestions(paper).find(({ item }) => item.id === itemId) ?? null
 }
 
+// A question as it is asked on its own (to check it, explain it, keep it
+// in a mistake book): one on a passage with its passage, and its figure
+// when it has none.
+export function askedItem(found) {
+  if (!found?.group) return found?.item ?? null
+  const { group, item } = found
+  const figure = !item.svg && !item.plot ? { ...(group.svg ? { svg: group.svg } : {}), ...(group.plot ? { plot: group.plot } : {}) } : {}
+  return { ...item, prompt: [group.stem, item.prompt].filter(Boolean).join('\n\n'), ...figure }
+}
+
 // ── scoring ────────────────────────────────────────────────────────────────
 
 // Points for an answer to a question graded by its key, under the paper's

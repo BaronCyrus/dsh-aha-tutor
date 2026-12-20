@@ -451,11 +451,13 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
     }
   }
 
-  // What the learner has put down so far, and the clock. Saved as they go;
-  // the clock is stored stopped (a page left or closed resumes paused).
-  // timeUp: the clock reached the time allowed, so the answers as they are
-  // now are kept for the score within time.
-  async function saveAttempt({ examId, paperId, mode, clockMs, answers, timeUp = false }) {
+  // What the learner has put down so far, and the clock. Saved as they go.
+  // On screen the clock is stored stopped (a page left or closed resumes
+  // paused); a paper written on paper keeps running while the page is
+  // away (running: since when, so time goes on). timeUp: the clock reached
+  // the time allowed, so the answers as they are now are kept for the score
+  // within time.
+  async function saveAttempt({ examId, paperId, mode, clockMs, running = false, answers, timeUp = false }) {
     await entry(examId)
     const paper = await readPaper(examId, paperId)
     const given = answers && typeof answers === 'object' ? Object.entries(answers).slice(0, EXAM_LIMITS.paperQuestions) : []
@@ -474,7 +476,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
       const next = current ?? { paperId, startedAt: stamp(), mode: 'screen', clock: { ms: 0 }, answers: {}, timeUp: null }
       if (mode === 'screen' || mode === 'paper') next.mode = mode
       const ms = Math.round(Number(clockMs))
-      if (Number.isFinite(ms)) next.clock = { ms: Math.min(MAX_CLOCK_MS, Math.max(next.clock?.ms ?? 0, ms)) }
+      if (Number.isFinite(ms)) next.clock = { ms: Math.min(MAX_CLOCK_MS, Math.max(next.clock?.ms ?? 0, ms)), ...(running && next.mode === 'paper' ? { since: now().getTime() } : {}) }
       next.answers = { ...next.answers, ...cleaned }
       if (timeUp && !next.timeUp) next.timeUp = { ms: next.clock.ms, at: stamp(), answers: JSON.parse(JSON.stringify(next.answers)) }
       next.savedAt = stamp()

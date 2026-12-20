@@ -370,3 +370,20 @@ test('the browser\'s exam calls are checked before they reach the service', asyn
   assert.throws(() => routes['item/challenge']({ source: { kind: 'paper', examId, itemId: 'q3' } }), { code: 'invalid' })
   await assert.rejects(async () => routes['paper/regrade']({ examId, paperId, itemId: '../x' }), { code: 'invalid' })
 })
+
+test('a paper written on paper keeps its clock running while the page is away; on screen it stops', async () => {
+  await withExam({}, async ({ jobs, exams, examId }) => {
+    await exams.saveRequirements({ examId, text: '期末', pictureIds: [], materialIds: [], sampleIds: [] })
+    await finish(jobs, exams.structure({ examId }))
+    const first = await sitPaper({ exams, jobs, examId })
+    const before = Date.now()
+    const { attempt: onPaper } = await exams.saveAttempt({ examId, paperId: first.paperId, mode: 'paper', clockMs: 60_000, running: true })
+    assert.equal(onPaper.clock.ms, 60_000)
+    assert.ok(onPaper.clock.since >= before, 'running since now')
+    const { attempt: paused } = await exams.saveAttempt({ examId, paperId: first.paperId, clockMs: 90_000, running: false })
+    assert.deepEqual(paused.clock, { ms: 90_000 })
+    const second = await sitPaper({ exams, jobs, examId })
+    const { attempt: onScreen } = await exams.saveAttempt({ examId, paperId: second.paperId, mode: 'screen', clockMs: 5_000, running: true })
+    assert.deepEqual(onScreen.clock, { ms: 5_000 }, 'on screen the clock is kept stopped')
+  })
+})

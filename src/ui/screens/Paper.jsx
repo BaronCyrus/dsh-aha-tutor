@@ -53,7 +53,7 @@ export function PaperScreen({ examId, paperId, view }) {
       .catch(failure => setError(failure))
   }, [attempt?.handedInAt, attempt?.grades])
 
-  const back = <button type="button" className="aha-btn" data-kind="ghost" onClick={() => navigate('exam', { examId })}>← {t('backToExam')}</button>
+  const back = <div className="aha-row"><button type="button" className="aha-btn" data-kind="ghost" onClick={() => navigate('exam', { examId })}>← {t('backToExam')}</button></div>
   if (loaded.error && !data) return <div className="aha-page"><ErrorLine error={loaded.error} /><div>{back}</div></div>
   if (!data) return <div className="aha-page"><Spinner label={t('loading')} /></div>
   if (printing) return <PrintView data={data} kind={printing} onKind={setPrinting} onBack={() => (view === 'print' ? navigate('exam', { examId }) : setPrinting(null))} />
@@ -128,7 +128,10 @@ function Sitting({ data, back, onPrint, onHandIn, error: handError }) {
   const [confirming, setConfirming] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [error, setError] = useState(null)
-  const base = useRef(saved.clock?.ms ?? 0)
+  // On paper the clock goes on while the page is away (it was saved
+  // running); on screen it waits, paused.
+  const away = mode === 'paper' && saved.clock?.since ? Math.max(0, Date.now() - saved.clock.since) : 0
+  const base = useRef((saved.clock?.ms ?? 0) + away)
   const since = useRef(null)
   const pending = useRef(new Set())
   const saveTimer = useRef(null)
@@ -143,7 +146,7 @@ function Sitting({ data, back, onPrint, onHandIn, error: handError }) {
     const ids = [...pending.current]
     pending.current.clear()
     try {
-      await api.call('paper/save', { examId: exam.id, paperId: paper.id, clockMs: Math.round(elapsed()), answers: Object.fromEntries(ids.map(id => [id, current.current[id] ?? {}])), ...extra })
+      await api.call('paper/save', { examId: exam.id, paperId: paper.id, clockMs: Math.round(elapsed()), running: mode === 'paper' && Boolean(since.current), answers: Object.fromEntries(ids.map(id => [id, current.current[id] ?? {}])), ...extra })
       setError(null)
     } catch (failure) {
       for (const id of ids) pending.current.add(id)
@@ -166,21 +169,23 @@ function Sitting({ data, back, onPrint, onHandIn, error: handError }) {
     save()
   }
 
-  // A paper just started runs at once; one taken up again waits, paused,
-  // for the learner (the page was left or closed, which paused it).
-  useEffect(() => { if (saved.fresh) run() }, [])
+  // A paper just started runs at once; on screen one taken up again waits,
+  // paused, for the learner (leaving the page paused it); on paper it runs
+  // on if it was running.
+  useEffect(() => { if (saved.fresh || (mode === 'paper' && saved.clock?.since)) run() }, [])
   useEffect(() => {
     if (!running) return undefined
     const tick = setInterval(() => setTick(value => value + 1), 500)
     const keep = setInterval(() => save(), CLOCK_SAVE_MS)
     return () => { clearInterval(tick); clearInterval(keep) }
   }, [running])
+  // Leaving the page pauses a paper on screen. One written on paper runs on.
   useEffect(() => {
-    const hidden = () => { if (document.visibilityState === 'hidden' && since.current) pause() }
+    const hidden = () => { if (mode === 'screen' && document.visibilityState === 'hidden' && since.current) pause() }
     document.addEventListener('visibilitychange', hidden)
     return () => {
       document.removeEventListener('visibilitychange', hidden)
-      if (since.current) {
+      if (mode === 'screen' && since.current) {
         base.current = elapsed()
         since.current = null
       }
@@ -199,8 +204,10 @@ function Sitting({ data, back, onPrint, onHandIn, error: handError }) {
     save(mode === 'screen' ? { timeUp: true } : {})
   }, [clock.up])
 
+  // patch: the change, or a function of the answer as it is now (two
+  // clicks before the page redraws both count).
   function answer(id, patch) {
-    setAnswers(value => ({ ...value, [id]: { ...value[id], ...patch } }))
+    setAnswers(value => ({ ...value, [id]: { ...value[id], ...(typeof patch === 'function' ? patch(value[id]) : patch) } }))
     pending.current.add(id)
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => save(), SAVE_AFTER_MS)
@@ -229,11 +236,13 @@ function Sitting({ data, back, onPrint, onHandIn, error: handError }) {
       <span className="aha-hint aha-ellipsis">{exam.title}</span>
       <b>{t('paperN', { n: paper.n })}{mode === 'paper' ? ` · ${t('paperModePaper')}` : ''}</b>
     </div>
-    <span className="aha-clock" data-low={clock.low ? 'true' : undefined} data-up={clock.up ? 'true' : undefined} role="timer" aria-label={clock.up ? t('paperOvertime', { time: clock.text }) : t('paperTimeLeft', { time: clock.text })}>
-      {clock.up ? t('paperOvertime', { time: clock.text }) : clock.text}
+    <span className="aha-clock" data-low={clock.low ? 'true' : undefined} data-up={clock.up ? 'true' : undefined} role="timer" aria-label={clock.up ? t('paperOvertime', { time: clockText(clock.over) }) : t('paperTimeLeft', { time: clock.text })}>
+      {clock.up ? t('paperOvertime', { time: clockText(clock.over) }) : clock.text}
     </span>
     <div className="aha-row" style={{ gap: 6 }}>
-      {running ? <button type="button" className="aha-btn" data-size="sm" onClick={pause}>{t('paperPause')}</button> : <button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={run}>{spent ? t('paperResume') : t('paperBegin')}</button>}
+      {stage === 'entering'
+        ? <button type="button" className="aha-btn" data-size="sm" onClick={() => { setStage('writing'); run() }}>{t('paperBackToWriting')}</button>
+        : running ? <button type="button" className="aha-btn" data-size="sm" onClick={pause}>{t('paperPause')}</button> : <button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={run}>{spent ? t('paperResume') : t('paperBegin')}</button>}
       {mode === 'screen' ? <button type="button" className="aha-btn aha-sheetToggle" data-size="sm" onClick={() => setSheetOpen(value => !value)}>{t('answerSheet')} {counts.answered}/{sheet.length}</button> : null}
       {mode === 'screen' || stage === 'entering' ? <button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={() => setConfirming(true)}>{t('paperHandIn')}</button> : null}
     </div>
@@ -338,7 +347,11 @@ function QuestionInput({ item, compact, answer, pictures, onChange }) {
     uploads.add([...event.currentTarget.files].filter(file => isPictureFile(file)))
     event.currentTarget.value = ''
   }
-  const choose = id => onChange({ response: item.kind === 'multi' ? (response.includes(id) ? response.filter(value => value !== id) : [...response, id].sort()) : response === id ? null : id })
+  const choose = id => onChange(current => {
+    const now = current?.response ?? (item.kind === 'multi' ? [] : null)
+    if (item.kind !== 'multi') return { response: now === id ? null : id }
+    return { response: now.includes(id) ? now.filter(value => value !== id) : [...now, id].sort() }
+  })
   const [typing, setTyping] = useState(!compact || Boolean(answer?.response))
 
   return <div id={`aha-q-${item.id}`} className="aha-paperQuestion" data-compact={compact ? 'true' : undefined} {...(open ? drop.box : {})}>
@@ -598,7 +611,7 @@ function PrintedQuestion({ item }) {
   return <div className="aha-printQuestion">
     <div className="aha-row aha-questionHead" style={{ flexWrap: 'nowrap' }}><b>{item.number}.</b><span className="aha-questionPrompt"><RichText text={item.prompt} compact /></span><span className="aha-printPoints">{t('pointsParen', { points: item.points })}</span></div>
     {item.svg || item.plot ? <ItemFigure svg={item.svg} plot={item.plot} /> : null}
-    {item.options ? <div className="aha-printOptions" data-short={short ? 'true' : undefined}>{item.options.map(option => <span key={option.id}><b>{option.id.toUpperCase()}.</b> <RichText text={option.text} compact /></span>)}</div> : null}
+    {item.options ? <div className="aha-printOptions" data-short={short ? 'true' : undefined}>{item.options.map(option => <span key={option.id} className="aha-printOption"><b>{option.id.toUpperCase()}.</b><RichText text={option.text} compact /></span>)}</div> : null}
     {item.kind === 'blank' || item.kind === 'number' ? <div className="aha-printBlank">{t('printAnswerLine')}</div> : null}
     {isOpenItem(item) ? <div className="aha-printLines" style={{ height: `${answerLines(item) * 9}mm` }} aria-hidden="true" /> : null}
   </div>

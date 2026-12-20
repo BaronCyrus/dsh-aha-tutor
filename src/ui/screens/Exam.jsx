@@ -239,16 +239,16 @@ function StructureCard({ examId, view, busy, revising, onSaved, onRevise }) {
         <span role="columnheader" aria-label={t('examColActions')} />
       </div>
       {table.rows.map((row, index) => <div key={row.id} className="aha-structRow" role="row" data-unwritten={row.unwritten ? 'true' : undefined}>
-        <span role="cell"><input className="aha-input" value={row.title} placeholder={t(`sectionKind_${row.kind}`)} aria-label={t('examColTitle')} onChange={event => edit(index, { title: event.currentTarget.value })} /></span>
-        <span role="cell"><select className="aha-select" value={row.kind} aria-label={t('examColKind')} onChange={event => edit(index, { kind: event.currentTarget.value })}>
+        <span role="cell" data-label={t('examColTitle')}><input className="aha-input" value={row.title} placeholder={t(`sectionKind_${row.kind}`)} aria-label={t('examColTitle')} onChange={event => edit(index, { title: event.currentTarget.value })} /></span>
+        <span role="cell" data-label={t('examColKind')}><select className="aha-select" value={row.kind} aria-label={t('examColKind')} onChange={event => edit(index, { kind: event.currentTarget.value })}>
           {SECTION_KINDS.map(kind => <option key={kind} value={kind}>{t(`sectionKind_${kind}`)}</option>)}
         </select></span>
-        <span role="cell" className="aha-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+        <span role="cell" data-label={t('examColCount')} className="aha-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
           <input className="aha-input aha-numInput" type="number" min={1} max={40} value={row.count} aria-label={t('examColCount')} onChange={event => edit(index, { count: event.currentTarget.value })} />
           {row.passages ? <label className="aha-hint aha-row" style={{ gap: 2, flexWrap: 'nowrap' }}><input className="aha-input aha-numInput" type="number" min={1} max={6} value={row.passages} aria-label={t('examColPassages')} onChange={event => edit(index, { passages: event.currentTarget.value })} />{t('examPassagesUnit')}</label> : null}
         </span>
-        <span role="cell"><PointsInput key={`${row.id}:${pointsText(row.points)}`} points={row.points} onChange={points => edit(index, points.length > 1 ? { points, count: points.length } : { points: points[0] })} /></span>
-        <span role="cell">{row.unwritten ? <span className="aha-tag" title={t('examUnwrittenHint')}>{t('examUnwritten', { points: row.subtotal })}</span> : <b>{row.subtotal}</b>}</span>
+        <span role="cell" data-label={t('examColPoints')}><PointsInput key={`${row.id}:${pointsText(row.points)}`} points={row.points} onChange={points => edit(index, points.length > 1 ? { points, count: points.length } : { points: points[0] })} /></span>
+        <span role="cell" data-label={t('examColSubtotal')}>{row.unwritten ? <span className="aha-tag" title={t('examUnwrittenHint')}>{t('examUnwritten', { points: row.subtotal })}</span> : <b>{row.subtotal}</b>}</span>
         <span role="cell" className="aha-row" style={{ gap: 0, flexWrap: 'nowrap' }}>
           <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('moveUp')} disabled={index === 0} onClick={() => setDraft(current => moveSection(current, index, -1))}>↑</button>
           <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('moveDown')} disabled={index === table.rows.length - 1} onClick={() => setDraft(current => moveSection(current, index, 1))}>↓</button>
@@ -259,14 +259,14 @@ function StructureCard({ examId, view, busy, revising, onSaved, onRevise }) {
     <div className="aha-row"><button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setDraft(current => addSection(current, 'choice'))}>＋ {t('examAddSection')}</button><span className="aha-hint">{t('examPointsHint')}</span></div>
 
     <div className="aha-examSettings">
-      <label className="aha-label">{t('examMinutes')} <Guessed on={draft.guessed?.minutes} />
+      <label className="aha-label"><span className="aha-labelLine">{t('examMinutes')}<Guessed on={draft.guessed?.minutes} /></span>
         <span className="aha-row" style={{ gap: 6, flexWrap: 'nowrap' }}><input className="aha-input aha-numInput" type="number" min={10} max={300} value={draft.minutes} onChange={event => setDraft(current => settled(current, 'minutes', { minutes: Math.min(300, Math.max(10, Math.round(Number(event.currentTarget.value)) || 10)) }))} />{t('minutesShort')}</span>
       </label>
-      <label className="aha-label">{t('examLevel')} <Guessed on={draft.guessed?.mix} />
+      <label className="aha-label"><span className="aha-labelLine">{t('examLevel')}<Guessed on={draft.guessed?.mix} /></span>
         <select className="aha-select" value={draft.level} onChange={event => setDraft(current => ({ ...current, level: event.currentTarget.value }))}>{LEVELS.map(level => <option key={level} value={level}>{t(`examLevel_${level}`)}</option>)}</select>
         <span className="aha-hint">{t('examMix', mix)}</span>
       </label>
-      <label className="aha-label">{t('examMultiRule')} <Guessed on={draft.guessed?.rules} />
+      <label className="aha-label"><span className="aha-labelLine">{t('examMultiRule')}<Guessed on={draft.guessed?.rules} /></span>
         <select className="aha-select" value={draft.rules.multi} onChange={event => setDraft(current => settled(current, 'rules', { rules: { ...current.rules, multi: event.currentTarget.value } }))}>{MULTI_RULES.map(rule => <option key={rule} value={rule}>{t(`examMulti_${rule}`)}</option>)}</select>
       </label>
       <label className="aha-label">{t('examCalculator')}
@@ -405,12 +405,13 @@ function ExamMistakes({ examId, view }) {
       <b>{t('examMistakes', { count: open.length })}</b>
       {view.course
         ? <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('course', { courseId: view.course.id, tab: 'practice' })}>{t('examMistakesInCourse', { course: view.course.title })}</button>
-        : <button type="button" className="aha-btn" data-size="sm" data-kind="primary" disabled={!due} onClick={() => navigate('practice', { examId, mistakes: true })}>{due ? t('practiceMistakesDue', { count: due }) : t('noMistakesDue')}</button>}
+        : due ? <button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={() => navigate('practice', { examId, mistakes: true })}>{t('practiceMistakesDue', { count: due })}</button> : null}
     </div>
-    {!view.course ? <div className="aha-col" style={{ gap: 4 }}>
-      {open.slice(0, 6).map(row => <div key={`${row.key}~${row.sig}`} className="aha-spread aha-mistakeRow">
-        <span className="aha-mistakePrompt"><RichText text={row.prompt.split('\n').at(-1).slice(0, 120)} compact /></span>
-        <span className="aha-hint">{t('mistakeDueOn', { day: dayName(t, row.dueAt) })}</span>
+    {!view.course && open.length && !due ? <p className="aha-hint">{t('noMistakesDue')}</p> : null}
+    {!view.course ? <div className="aha-col" style={{ gap: 0 }}>
+      {open.slice(0, 6).map(row => <div key={`${row.key}~${row.sig}`} className="aha-examMistake">
+        <span className="aha-mistakePrompt"><RichText text={row.prompt} compact /></span>
+        <span className="aha-hint">{Date.parse(row.dueAt) <= Date.now() ? t('mistakeDueNow') : t('mistakeDueOn', { day: dayName(t, row.dueAt) })}</span>
       </div>)}
       {open.length > 6 ? <span className="aha-hint">{t('andMore', { count: open.length - 6 })}</span> : null}
     </div> : null}

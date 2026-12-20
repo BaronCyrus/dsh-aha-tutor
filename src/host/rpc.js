@@ -258,7 +258,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'exam/mistake-answer': payload => exams.mistakeAnswer({ examId: need(payload, 'examId', 'exm'), source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), score: payload.score, correct: payload.correct === true, ...sigOf(payload) }),
     'exam/for-course': payload => exams.forCourse({ courseId: need(payload, 'courseId', 'crs'), today: payload.today }),
     'paper/get': payload => exams.getPaper({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr') }),
-    'paper/save': payload => exams.saveAttempt({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), mode: payload.mode, clockMs: payload.clockMs, answers: paperAnswers(payload.answers), timeUp: payload.timeUp === true }),
+    'paper/save': payload => exams.saveAttempt({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), mode: payload.mode, clockMs: payload.clockMs, running: payload.running === true, answers: paperAnswers(payload.answers), timeUp: payload.timeUp === true }),
     'paper/hand-in': payload => ({ job: exams.handIn({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr') }) }),
     'paper/regrade': payload => ({ job: exams.regrade({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), itemId: questionId(payload.itemId), ...(payload.pictureIds === undefined ? {} : { pictureIds: answerPictures(payload).pictureIds ?? [] }) }) }),
 

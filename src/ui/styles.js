@@ -357,7 +357,7 @@ a.aha-btn{text-decoration:none}
 .aha-buildLog li[data-state=current] .aha-buildMark{border-color:var(--aha-brand)}
 .aha-buildMark .aha-spinner{width:12px;height:12px}
 .aha-itemPrompt{font-size:${px(16)}}
-.aha-itemFigure{align-self:flex-start;width:min(100%,420px);box-sizing:border-box;padding:8px;border-radius:10px;background:#fffdf8;border:1px solid var(--aha-border)}
+.aha-itemFigure{align-self:flex-start;width:min(100%,420px);box-sizing:border-box;padding:8px;border-radius:10px;background:#fffdf8;color:#2b2b2b;border:1px solid var(--aha-border)}
 .aha-itemFigure svg{display:block;width:100%;height:auto;max-height:320px}
 .aha-confidence[data-nudge=true]{animation:aha-nudge .5s ease 2;border-radius:10px;outline:2px solid var(--aha-brand);outline-offset:3px}
 @keyframes aha-nudge{50%{transform:translateX(3px)}}
@@ -581,7 +581,8 @@ a.aha-btn{text-decoration:none}
 .aha-numInput{width:${px(64)};flex:0 0 auto}
 .aha-structRow .aha-numInput{width:${px(58)}}
 .aha-pointsInput{font-variant-numeric:tabular-nums}
-@container structure (max-width:620px){.aha-structRow{grid-template-columns:1fr 1fr;padding:8px 0;border-bottom:1px solid var(--aha-border)}.aha-structHead{display:none}}
+@container structure (max-width:620px){.aha-structRow{grid-template-columns:1fr 1fr;padding:8px 0;border-bottom:1px solid var(--aha-border)}.aha-structHead{display:none}.aha-structRow>[data-label]::before{content:attr(data-label);display:block;flex-basis:100%;margin-bottom:2px;font-size:${px(12)};color:var(--aha-muted)}.aha-structRow>.aha-row[data-label]{flex-wrap:wrap!important}}
+.aha-labelLine{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .aha-examSettings{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
 .aha-topic{gap:2px;padding-left:2px}
 .aha-topic .aha-btn{padding:0 4px;min-height:0}
@@ -589,6 +590,8 @@ a.aha-btn{text-decoration:none}
 .aha-diffList{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:2px}
 .aha-paperRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--aha-border)}
 .aha-paperRow:last-of-type{border-bottom:0}
+.aha-examMistake{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--aha-border)}
+.aha-examMistake .aha-mistakePrompt{flex:1;min-width:0;-webkit-line-clamp:2}
 .aha-ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .aha-modeChoice{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
 .aha-modeChoice .aha-option{text-align:left;gap:4px}
@@ -639,10 +642,11 @@ a.aha-btn{text-decoration:none}
 .aha-pointsTag[data-state=wrong]{background:color-mix(in srgb,var(--aha-bad) 16%,transparent);color:var(--aha-text)}
 .aha-pointsTag[data-state=partial]{background:color-mix(in srgb,#d98a00 18%,transparent);color:var(--aha-text)}
 .aha-reviewAnswer{display:flex;flex-direction:column;gap:2px}
-.aha-scoring{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:4px}
-.aha-scoring li>*{vertical-align:baseline}
-.aha-scoring li{display:list-item}
-.aha-scoring li .aha-hint,.aha-scoring li>span:last-child{margin-left:8px;white-space:nowrap}
+.aha-scoring{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;counter-reset:scoring}
+.aha-scoring li{display:flex;align-items:baseline;gap:8px;counter-increment:scoring}
+.aha-scoring li::before{content:counter(scoring) '.';color:var(--aha-muted);font-variant-numeric:tabular-nums}
+.aha-scoring li>.aha-markdown{flex:1;min-width:0}
+.aha-scoring li>span:last-child{white-space:nowrap}
 .aha-card[data-warn=true]{border-color:color-mix(in srgb,#d98a00 50%,var(--aha-border))}
 .aha-regrade{padding:8px 0;border-bottom:1px solid var(--aha-border)}
 .aha-printPaper{display:flex;flex-direction:column;gap:14px}
@@ -654,6 +658,8 @@ a.aha-btn{text-decoration:none}
 .aha-printQuestion{display:flex;flex-direction:column;gap:8px;break-inside:avoid;page-break-inside:avoid}
 .aha-printPoints{flex:0 0 auto;color:var(--aha-muted);font-size:${px(13)}}
 .aha-printOptions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;padding-left:22px}
+.aha-printOption{display:flex;align-items:baseline;gap:4px;min-width:0}
+.aha-printQuestion .aha-itemFigure{width:min(100%,300px)}
 .aha-printOptions[data-short=true]{grid-template-columns:repeat(4,minmax(0,1fr))}
 .aha-printBlank{padding-left:22px;border-bottom:1px solid currentColor;width:60%;min-height:1.6em}
 .aha-printLines{margin-left:22px;background-image:repeating-linear-gradient(to bottom,transparent 0,transparent calc(9mm - 1px),color-mix(in srgb,currentColor 35%,transparent) calc(9mm - 1px),color-mix(in srgb,currentColor 35%,transparent) 9mm)}

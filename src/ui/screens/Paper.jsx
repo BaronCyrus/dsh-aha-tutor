@@ -315,6 +315,7 @@ function PaperSections({ paper, render, compact = false, printed = false }) {
             <span className="aha-hint">{t('passageRead', { range: groupRange(entry) })}</span>
             <div className="aha-passageText"><RichText text={entry.stem} /></div>
             {entry.svg ? <ItemFigure svg={entry.svg} /> : entry.plot ? <ItemFigure plot={entry.plot} /> : null}
+            {entry.bank ? <OptionBank options={entry.parts[0].options} /> : null}
           </>}
           {entry.parts.map(part => render(part, entry))}
         </div>
@@ -323,12 +324,19 @@ function PaperSections({ paper, render, compact = false, printed = false }) {
   })
 }
 
+// The options the gaps of a passage share, shown once under it.
+function OptionBank({ options }) {
+  return <ol className="aha-optionBank">{options.map(option => <li key={option.id}><b>{option.id.toUpperCase()}.</b><RichText text={option.text} compact /></li>)}</ol>
+}
+
 // One question to answer: its options, a box, or a written answer with up
 // to QUESTION_PICTURES photos; a flag to come back to it. compact: the
-// answer sheet of a paper written on paper (numbers and answers only).
-function QuestionInput({ item, compact, answer, pictures, onChange }) {
+// answer sheet of a paper written on paper (numbers and answers only). A
+// gap whose passage shows the options it shares takes letters only.
+function QuestionInput({ item, group, compact, answer, pictures, onChange }) {
   const { t } = useApp()
   const open = isOpenItem(item)
+  const letters = compact || group?.bank === true
   const response = answer?.response ?? (item.kind === 'multi' ? [] : '')
   const uploads = usePictureUploads(open ? (answer?.pictures ?? []).map(id => pictures.get(id) ?? { id, name: '' }) : [], { answer: true })
   const ready = uploads.ready.map(picture => picture.id).join(',')
@@ -363,11 +371,11 @@ function QuestionInput({ item, compact, answer, pictures, onChange }) {
     </div>
     {!compact && (item.svg || item.plot) ? <ItemFigure svg={item.svg} plot={item.plot} /> : null}
     {item.kind === 'multi' && !compact ? <span className="aha-hint">{t('pickSeveral')}</span> : null}
-    {item.kind === 'choice' || item.kind === 'multi' ? <div className={compact ? 'aha-row aha-letterRow' : 'aha-col aha-options'} style={compact ? { gap: 6 } : { gap: 6 }} data-grid={!compact && item.options.every(option => option.text.length <= 22)}>
+    {item.kind === 'choice' || item.kind === 'multi' ? <div className={letters ? 'aha-row aha-letterRow' : 'aha-col aha-options'} style={{ gap: 6 }} data-grid={!letters && item.options.every(option => option.text.length <= 22)}>
       {item.options.map(option => {
         const picked = item.kind === 'multi' ? response.includes(option.id) : response === option.id
-        return <button key={option.id} type="button" className={compact ? 'aha-letter' : 'aha-option'} data-active={picked} aria-pressed={picked} onClick={() => choose(option.id)}>
-          {compact ? option.id.toUpperCase() : <span className="aha-row" style={{ gap: 8, flexWrap: 'nowrap' }}><b>{option.id.toUpperCase()}.</b><RichText text={option.text} compact /></span>}
+        return <button key={option.id} type="button" className={letters ? 'aha-letter' : 'aha-option'} data-active={picked} aria-pressed={picked} title={letters && !compact ? option.text : undefined} onClick={() => choose(option.id)}>
+          {letters ? option.id.toUpperCase() : <span className="aha-row" style={{ gap: 8, flexWrap: 'nowrap' }}><b>{option.id.toUpperCase()}.</b><RichText text={option.text} compact /></span>}
         </button>
       })}
     </div> : null}
@@ -600,13 +608,14 @@ function PrintView({ data, kind, onKind, onBack }) {
           <div className="aha-printBoxes"><span>{t('printName')}</span><span>{t('printScore')}</span></div>
         </> : null}
       </header>
-      <PaperSections paper={paper} printed compact={kind === 'key'} render={(item, group) => (kind === 'paper' ? <PrintedQuestion key={item.id} item={item} /> : <KeyLine key={item.id} item={item} group={group} />)} />
+      <PaperSections paper={paper} printed compact={kind === 'key'} render={(item, group) => (kind === 'paper' ? <PrintedQuestion key={item.id} item={item} group={group} /> : <KeyLine key={item.id} item={item} group={group} />)} />
     </article>
   </div>
 }
 
-function PrintedQuestion({ item }) {
+function PrintedQuestion({ item, group }) {
   const { t } = useApp()
+  if (group?.bank) return <div className="aha-printQuestion aha-printGap"><b>{item.number}.</b><span className="aha-printBlank" /><span className="aha-printPoints">{t('pointsParen', { points: item.points })}</span></div>
   const short = item.options?.every(option => option.text.length <= 14)
   return <div className="aha-printQuestion">
     <div className="aha-row aha-questionHead" style={{ flexWrap: 'nowrap' }}><b>{item.number}.</b><span className="aha-questionPrompt"><RichText text={item.prompt} compact /></span><span className="aha-printPoints">{t('pointsParen', { points: item.points })}</span></div>

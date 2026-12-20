@@ -305,3 +305,47 @@ test('the plan keeps a mock paper its time and ticks it once it is handed in', (
   const todayItems = calendar.days.find(entry => entry.day === today).items
   assert.deepEqual(todayItems.filter(item => item.kind === 'mock').map(item => item.checked), ['auto'], 'a paper handed in shows on its day, ticked')
 })
+
+test('section titles lose their numbering and notes their counts; a structure keeps the exam\'s own language', async () => {
+  const { sectionTitle, sectionNote } = await import('../src/core/exam.js')
+  assert.equal(sectionTitle('一、选择题'), '选择题')
+  assert.equal(sectionTitle('第二部分 阅读（第一节）'), '阅读（第一节）')
+  assert.equal(sectionTitle('Part II Reading'), 'Reading')
+  assert.equal(sectionTitle('一次函数应用题'), '一次函数应用题')
+  assert.equal(sectionNote('共 10 小题，每小题 3 分，共 30 分；每小题只有一个正确选项'), '每小题只有一个正确选项')
+  assert.equal(sectionNote('阅读下列短文（共 15 小题；每小题 2.5 分），从每题所给的 A、B、C、D 四个选项中选出最佳选项。'), '阅读下列短文，从每题所给的 A、B、C、D 四个选项中选出最佳选项')
+  assert.equal(sectionNote('(15 questions, 2 points each) Read the passages.'), 'Read the passages.')
+  assert.equal(normalizeStructure({ language: 'en', sections: [{ kind: 'choice', count: 1, points: 1 }] }).language, 'en')
+  assert.equal(normalizeStructure({ language: 'zh', sections: [{ kind: 'choice', count: 1, points: 1 }] }).language, 'zh-CN')
+  assert.equal(normalizeStructure({ language: 'English please', sections: [{ kind: 'choice', count: 1, points: 1 }] }).language, '')
+  assert.equal(normalizeStructure({ sections: [{ title: '一、选择题', kind: 'choice', count: 1, points: 1 }] }).sections[0].title, '选择题')
+})
+
+test('gaps that share seven options keep them all, in order, shown once; gap marks take the paper\'s numbers', async () => {
+  const { askedItem, renumberGaps, sharesBank } = await import('../src/core/exam.js')
+  const structure = normalizeStructure({ sections: [{ title: '选择题', kind: 'choice', count: 1, points: 1 }, { title: '七选五', kind: 'reading', count: 3, points: 2.5, passages: 1 }] })
+  const bank = ['A sentence.', 'B sentence.', 'C sentence.', 'D sentence.', 'E sentence.', 'F sentence.', 'G sentence.']
+  const gaps = writtenSection({ items: [{ kind: 'group', stem: 'Start. ___1___ Middle (2)____ end ____(3).', parts: [0, 6, 3].map((answer, at) => ({ kind: 'choice', prompt: String(at + 1), options: bank, answer })) }] }, structure.sections[1])
+  assert.equal(gaps[0].bank, true)
+  assert.deepEqual(gaps[0].parts.map(part => [part.prompt, part.options.length, part.answer]), [['', 7, 'a'], ['', 7, 'g'], ['', 7, 'd']])
+  const paper = assemblePaper(structure, new Map([['s1', writtenSection({ items: [choice('一')] }, structure.sections[0])], ['s2', gaps]]))
+  assert.equal(paper.sections[1].entries[0].stem, 'Start. (2)\\_\\_\\_\\_\\_\\_ Middle (3)\\_\\_\\_\\_\\_\\_ end (4)\\_\\_\\_\\_\\_\\_.')
+  assert.match(askedItem({ item: paper.sections[1].entries[0].parts[1], group: paper.sections[1].entries[0] }).prompt, /\n\n\(3\)$/u, 'a gap is asked by its number')
+  assert.equal(sharesBank([{ kind: 'choice', options: [{ text: 'x' }, { text: 'y' }] }, { kind: 'choice', options: [{ text: 'y' }, { text: 'x' }] }]), false, 'the same options in another order are no bank')
+  assert.equal(renumberGaps('（1）____ and (5)____', ['9']), '(9)\\_\\_\\_\\_\\_\\_ and (5)____', 'a gap without a question keeps its mark')
+  assert.equal(renumberGaps('Read ___1___ here.'), 'Read (1)\\_\\_\\_\\_\\_\\_ here.', 'a passage whose questions name its gaps keeps their numbers')
+  const reading = normalizeStructure({ sections: [{ title: '阅读', kind: 'reading', count: 2, points: 2 }] })
+  const passage = writtenSection({ items: [{ kind: 'group', stem: 'A letter. (1)____ Bye.', parts: [choice('Who wrote it?'), choice('Which sentence fits blank (1)?')] }] }, reading.sections[0])
+  assert.equal(assemblePaper(reading, new Map([['s1', passage]])).sections[0].entries[0].stem, 'A letter. (1)\\_\\_\\_\\_\\_\\_ Bye.')
+})
+
+test('a question that repeats one before it in the paper is found, a different one is not', async () => {
+  const { likeness, repeatedQuestions } = await import('../src/core/exam.js')
+  const sections = [{ id: 's1' }, { id: 's2' }]
+  const written = new Map([
+    ['s1', [{ prompt: '若二次根式 $\\sqrt{x-3}$ 在实数范围内有意义，则 $x$ 的取值范围是（　　）' }, { prompt: '计算 $\\sqrt{3}\\times\\sqrt{12}$' }]],
+    ['s2', [{ prompt: '若 $\\sqrt{x-3}$ 在实数范围内有意义，则 $x$ 的取值范围是____。' }, { prompt: '平行四边形 $ABCD$ 中，$\\angle A=65^\\circ$，求 $\\angle B$。' }, { kind: 'group', parts: [] }]],
+  ])
+  assert.deepEqual([...repeatedQuestions(sections, written)], [['s2', [0]]])
+  assert.ok(likeness('abc', 'xyz') === 0)
+})

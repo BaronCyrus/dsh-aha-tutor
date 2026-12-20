@@ -28,6 +28,7 @@ import {
   paperQuestions,
   paperScore,
   PASSAGE_KINDS,
+  repeatedQuestions,
   sameAnswer,
   UNWRITTEN_KINDS,
   withPoints,
@@ -314,12 +315,14 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   async function checkSection(section, entries, { exam, language, signal }) {
     const byId = new Map()
     const lines = []
+    const banked = new Set()
     for (const entry of entries) {
       const parts = entry.kind === 'group' ? entry.parts : [entry]
       if (entry.kind === 'group') lines.push(`Passage:\n${entry.stem}`)
       for (const part of parts) {
         const id = `c${byId.size + 1}`
         byId.set(id, part)
+        if (entry.bank) banked.add(part)
         lines.push(`${id}: ${itemForCheck(part)}`)
       }
     }
@@ -342,7 +345,11 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
       const old = byId.get(String(fix?.id ?? ''))
       const next = old ? correctedItem(old, fix?.item) : null
       if (!next) continue
-      const scored = withPoints(orderOptions(next), Array.isArray(fix.item?.scoring) ? fix.item : { scoring: old.scoring }, old.points)
+      // A gap sharing its passage's options keeps them as they are: only
+      // its key and explanation can change.
+      const shared = banked.has(old)
+      if (shared && JSON.stringify(next.options.map(option => option.text)) !== JSON.stringify(old.options.map(option => option.text))) continue
+      const scored = withPoints(shared ? next : orderOptions(next), Array.isArray(fix.item?.scoring) ? fix.item : { scoring: old.scoring }, old.points)
       replaced.set(old, { ...scored, ...(old.topic ? { topic: old.topic } : {}) })
     }
     const swap = item => replaced.get(item) ?? item
@@ -357,7 +364,10 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   }
 
   // A new mock paper to the exam's structure: its sections written a few
-  // at a time, each checked, then numbered through.
+  // at a time; a question that repeats one before it in the paper written
+  // again; then every section checked; then numbered through. The
+  // questions are in the exam's own language (an English exam in English),
+  // their explanations in the learner's.
   function createPaper({ examId }) {
     return jobs.start('exam/paper', async api => {
       const exam = await entry(examId)
@@ -369,6 +379,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
       const course = await linkedCourse(exam)
       const concepts = conceptsOf(course)
       const language = detail.language ?? detectLanguage(exam.title, uiLanguage())
+      const paperLanguage = structure.language || language
       const req = detail.requirements
       const materials = await readMaterials(store, [...new Set([...req.materialIds, ...(course?.materialIds ?? [])])].slice(0, LIMITS.materials))
       const samples = await readMaterials(store, req.sampleIds)
@@ -380,14 +391,16 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
       let done = 0
       let fixed = 0
       api.progress(0, total, 'writing')
-      const written = new Map()
-      await pool(sections, WORKERS, async section => {
+
+      // One section's questions (also a few to replace repeats: section then
+      // holds how many and their points), with what the paper asks already.
+      const write = (section, asked) => {
         const query = [section.title, ...topics.map(topic => topic.name)].join('\n')
         const found = materialPassages(materials, { query, maxChars: 6000 })
         const sample = samples.length ? materialPassages(samples, { query: section.title || section.kind, maxChars: 2500 }) : { text: '' }
         const allowed = readPages(found.passages)
         const tidy = item => orderOptions(scrubItem(item, allowed))
-        const entries = await generateJson(llm, {
+        return generateJson(llm, {
           purpose: 'teach',
           prompt: paperSectionPrompt({
             exam: exam.title,
@@ -398,15 +411,43 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
             concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '),
             passages: found.text,
             samples: sample.text,
-            earlier: earlierText,
+            earlier: asked,
             language,
+            paperLanguage,
           }),
           maxTokens: Math.min(16_000, 2000 + section.count * 700 + (PASSAGE_KINDS.includes(section.kind) ? (section.passages ?? 1) * 1800 : 0)),
           signal: api.signal,
-          normalize: raw => writtenSection(raw, section, { concepts, topics }).map(entry => (entry.kind === 'group' ? { ...entry, parts: entry.parts.map(tidy) } : tidy(entry))),
+          // The gaps of a passage that share one list of options keep its order.
+          normalize: raw => writtenSection(raw, section, { concepts, topics }).map(entry => (entry.kind === 'group' ? { ...entry, parts: entry.parts.map(part => (entry.bank ? scrubItem(part, allowed) : tidy(part))) } : tidy(entry))),
         })
+      }
+
+      const written = new Map()
+      await pool(sections, WORKERS, async section => {
+        written.set(section.id, await write(section, earlierText))
         api.progress(++done, total, 'writing')
-        const checked = await checkSection(section, entries, { exam: exam.title, language, signal: api.signal })
+      })
+
+      // Sections written side by side can ask the same thing: a question
+      // that repeats one before it is written again, knowing the whole paper.
+      for (const [sectionId, indexes] of repeatedQuestions(sections, written)) {
+        const section = sections.find(entry => entry.id === sectionId)
+        const entries = written.get(sectionId)
+        const keep = new Set(indexes)
+        const asked = [
+          earlierText,
+          ...[...written.entries()].flatMap(([id, list]) => list.filter((entry, index) => !(id === sectionId && keep.has(index))).flatMap(entry => (entry.kind === 'group' ? entry.parts : [entry])).map(item => `- ${text(item.prompt.replace(/\s+/gu, ' '), 140)}`)),
+        ].filter(Boolean).join('\n')
+        try {
+          const fresh = await write({ ...section, count: indexes.length, points: indexes.map(index => entries[index].points) }, asked)
+          written.set(sectionId, entries.map((entry, index) => (keep.has(index) ? fresh[indexes.indexOf(index)] ?? entry : entry)))
+        } catch (error) {
+          if (api.signal.aborted) throw error
+        }
+      }
+
+      await pool(sections, WORKERS, async section => {
+        const checked = await checkSection(section, written.get(section.id), { exam: exam.title, language, signal: api.signal })
         fixed += checked.fixed
         written.set(section.id, checked.entries)
         api.progress(++done, total, 'checking')
@@ -416,6 +457,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
         examId,
         n: Math.max(0, ...earlier.map(entry => entry.n ?? 0)) + 1,
         language,
+        ...(paperLanguage !== language ? { paperLanguage } : {}),
         createdAt: stamp(),
         structure,
         ...assemblePaper(structure, written),

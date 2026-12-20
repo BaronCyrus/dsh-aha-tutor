@@ -115,13 +115,13 @@ async function finish(jobs, started) {
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82])
 
-async function withExam({ unified = false, course: withCourse = false, web, fetchImpl, examIn = 10 } = {}, run) {
+async function withExam({ unified = false, course: withCourse = false, web, fetchImpl, examIn = 10, model } = {}, run) {
   const root = await mkdtemp(join(tmpdir(), 'aha-exam-'))
   const jobs = createJobs()
   try {
     const store = createStore({ root: join(root, 'data') })
     let conceptId = null
-    const llm = examLlm({ unified, concept: () => conceptId })
+    const llm = model ?? examLlm({ unified, concept: () => conceptId })
     const mistakes = createMistakes({ store })
     let exams = null
     const learner = createLearner({ store, llm, mistakes, examInfo: () => exams.planInfo(), examRemoved: change => exams.removed(change) })
@@ -387,3 +387,45 @@ test('a paper written on paper keeps its clock running while the page is away; o
     assert.deepEqual(onScreen.clock, { ms: 5_000 }, 'on screen the clock is kept stopped')
   })
 })
+
+// A model whose sections repeat each other once, for an English exam.
+function repeatingLlm() {
+  const prompts = []
+  const answer = ({ system, user }) => {
+    prompts.push({ system, user })
+    if (user.includes("Set out the structure of this exam's paper")) return JSON.stringify({ subject: '英语', language: 'en', minutes: 30, sections: [{ title: '一、单项选择', kind: 'choice', count: 1, points: 2 }, { title: '二、填空', kind: 'blank', count: 1, points: 2 }], topics: [{ name: 'Tenses' }] })
+    if (user.includes('Solve each question yourself, then compare with its key')) return JSON.stringify({ fixes: [] })
+    if (user.includes('Return {"items":[…]}')) {
+      if (user.includes('<section>\n单项选择')) return JSON.stringify({ items: [{ kind: 'choice', prompt: 'Which word completes: She ___ to school every day?', options: ['go', 'goes', 'going', 'gone'], answer: 1 }] })
+      if (user.includes('Which word completes: She ___ to school every day?')) return JSON.stringify({ items: [{ kind: 'blank', prompt: 'Fill in: They ___ (play) football now.', answer: ['are playing'] }] })
+      return JSON.stringify({ items: [{ kind: 'blank', prompt: 'Which word completes: She ___ to school every day', answer: ['goes'] }] })
+    }
+    return '{}'
+  }
+  return {
+    prompts,
+    supportsImages: () => false,
+    async complete(request) { return answer(request) },
+    async stream(request) { const full = answer(request); request.onText?.(full); return full },
+  }
+}
+
+test('a question repeating one before it is written again knowing the paper; an English exam is written in English', async () => {
+  const llm = repeatingLlm()
+  await withExam({ model: llm }, async ({ jobs, exams, examId }) => {
+    await exams.saveRequirements({ examId, text: '英语小测：单项选择 1 题，填空 1 题。', pictureIds: [], materialIds: [], sampleIds: [] })
+    const { structure } = await finish(jobs, exams.structure({ examId }))
+    assert.equal(structure.language, 'en')
+    assert.equal(structure.sections[0].title, '单项选择')
+    const made = await finish(jobs, exams.createPaper({ examId }))
+    const { paper } = await exams.getPaper({ examId, paperId: made.paperId })
+    assert.equal(findPaperItem(paper, 'q2').item.prompt, 'Fill in: They ___ (play) football now.')
+    assert.equal(paper.paperLanguage, 'en')
+    assert.equal(paper.language, 'zh-CN')
+    const sectionCalls = llm.prompts.filter(({ user }) => user.includes('Return {"items":[…]}'))
+    assert.equal(sectionCalls.length, 3, 'two sections and one question written again')
+    assert.match(sectionCalls.at(-1).user, /<earlier_questions>\n- Which word completes: She ___ to school every day\?/u)
+    assert.match(sectionCalls[0].system, /Write the passages, questions and options in English, as this exam does\. Write explanations, hints and scoring points in (Simplified )?Chinese/u)
+  })
+})
+

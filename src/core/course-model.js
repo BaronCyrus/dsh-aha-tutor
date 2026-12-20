@@ -291,7 +291,9 @@ function conceptsNamed(value, known = []) {
 }
 
 // conceptIds: the concepts an item may name, as ids or as concepts with names.
-export function normalizeItem(raw, index = 0, conceptIds = []) {
+// maxOptions: how many options it may keep (a mock paper's gap passage
+// shares seven).
+export function normalizeItem(raw, index = 0, conceptIds = [], { maxOptions = LIMITS.options4 } = {}) {
   const named = String(raw?.kind ?? raw?.type ?? '').trim().toLowerCase()
   const kind = ITEM_KINDS.includes(named) ? named : raw?.options ? (MULTI_KIND.test(named) ? 'multi' : 'choice') : 'short'
   const prompt = text(raw?.prompt ?? raw?.question, 2000)
@@ -314,7 +316,7 @@ export function normalizeItem(raw, index = 0, conceptIds = []) {
     if (plot) item.plot = plot
   }
   if (kind === 'choice' || kind === 'multi' || kind === 'order') {
-    item.options = list(raw?.options, LIMITS.options4, (option, optionIndex) => {
+    item.options = list(raw?.options, maxOptions, (option, optionIndex) => {
       const label = text(typeof option === 'string' ? option : option?.text ?? option?.label, 400)
       return label ? { id: String.fromCharCode(97 + optionIndex), text: label } : null
     })

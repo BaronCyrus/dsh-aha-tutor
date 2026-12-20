@@ -150,8 +150,29 @@ function normalizeMix(raw) {
   return { easy, medium, hard }
 }
 
+// A section's name without the paper's own numbering ("一、选择题", "第二
+//部分", "Part II", "III."), since the mock paper numbers its sections.
+export function sectionTitle(value) {
+  return text(value, 80)
+    .replace(/^(?:第\s*[一二三四五六七八九十\d]+\s*(?:部分|大题|节)\s*[、.．:：]?\s*|[（(][一二三四五六七八九十\d]+[)）]\s*[、.．:：]?\s*|[一二三四五六七八九十]+\s*[、.．:：]\s*|(?:part|section)\s+(?:[ivx]+|\d+)\b\s*[.．:：\-–—]?\s*|[ivx]+\s*[.．、]\s*|\d+\s*[.．、]\s*)/iu, '')
+    .trim()
+    .slice(0, 40)
+}
+
+// A section's own instructions (how to answer it), without what its heading
+// says already: how many questions, and their points.
+export function sectionNote(value) {
+  return text(value, 240)
+    .replace(/[（(][^（()）]*\d[^（()）]*[）)]/gu, ' ')
+    .split(/[；;。]|\.\s+/u)
+    .map(part => part.replace(/\s+(?=[，、：])/gu, '').trim())
+    .filter(part => part && !/\d+(?:\.\d+)?\s*(?:小题|道题|题|分)|\d+(?:\.\d+)?\s*(?:questions?|points?|marks?)\b/iu.test(part))
+    .join('；')
+    .slice(0, 160)
+}
+
 function normalizeSection(raw, index) {
-  const title = text(raw?.title ?? raw?.name, 40)
+  const title = sectionTitle(raw?.title ?? raw?.name)
   const named = String(raw?.kind ?? raw?.type ?? '').trim().toLowerCase()
   const kind = SECTION_KINDS.includes(named) ? named : guessKind(named, title)
   const listed = Array.isArray(raw?.points) ? raw.points.map(Number).filter(value => value > 0) : []
@@ -165,7 +186,7 @@ function normalizeSection(raw, index) {
   else points = Array(count).fill(defaultPoints(kind))
   const section = { id: `s${index + 1}`, title, kind, count, points }
   if (PASSAGE_KINDS.includes(kind)) section.passages = clampInt(raw?.passages, 1, Math.min(EXAM_LIMITS.passages, count), Math.min(count, Math.max(1, Math.round(count / 4))))
-  const note = text(raw?.note ?? raw?.instructions, 160)
+  const note = sectionNote(raw?.note ?? raw?.instructions)
   if (note) section.note = note
   if (raw?.guessed === true) section.guessed = true
   return section
@@ -212,8 +233,19 @@ export function normalizeStructure(raw, { concepts = [] } = {}) {
     sections,
     topics,
     style: text(raw?.style, 800),
+    // The language the exam's questions are written in, when the model said:
+    // an English exam is in English whatever the school's notice is in.
+    language: paperLanguage(raw?.language),
     guessed: Object.fromEntries(GUESSABLE.map(key => [key, guessed.has(key)])),
   }
+}
+
+function paperLanguage(value) {
+  const code = String(value ?? '').trim()
+  if (!/^[a-z]{2,3}(?:-[a-z]{2,4})?$/iu.test(code)) return ''
+  const [base, region] = code.split('-')
+  if (base.toLowerCase() === 'zh') return region?.toUpperCase() === 'TW' || region?.toUpperCase() === 'HK' ? `zh-${region.toUpperCase()}` : 'zh-CN'
+  return region ? `${base.toLowerCase()}-${region.toUpperCase()}` : base.toLowerCase()
 }
 
 // Points and questions of a structure: in all, in the sections a mock
@@ -312,6 +344,71 @@ function mergedParts(entry) {
 
 const byDifficulty = (a, b) => (a.item.difficulty ?? 2) - (b.item.difficulty ?? 2) || a.index - b.index
 
+// A gap passage's questions may share up to eight options (seven sentences
+// for five gaps).
+const BANK_OPTIONS = 8
+// A question on a gap that says nothing but the gap's number.
+const GAP_ONLY = /^\s*[（(]?\s*\d{1,2}\s*[)）]?\s*[.．、:：]?\s*$/u
+
+// Whether a passage's questions are gaps that share one list of options:
+// two or more single-choice questions whose options are the same, in the
+// same order. Their options are shown once, with the passage.
+export function sharesBank(items) {
+  if (items.length < 2 || !items.every(item => item.kind === 'choice')) return false
+  const first = JSON.stringify(items[0].options.map(option => option.text))
+  return items.every(item => JSON.stringify(item.options.map(option => option.text)) === first)
+}
+
+// Gap marks in a passage, numbered from 1 by the model ("(3)____",
+// "（3）____", "___3___", "____(3)"), written so that Markdown keeps their
+// line; numbers: the paper's numbers of its gaps' questions, for a passage
+// whose questions are its gaps (others keep the model's numbers, which
+// their questions name).
+const GAP_MARK = /[（(]\s*(\d{1,2})\s*[)）]\s*_{2,}|_{2,}\s*[（(]?\s*(\d{1,2})\s*[)）]?\s*_{2,}|_{2,}\s*[（(]\s*(\d{1,2})\s*[)）]/gu
+export function renumberGaps(stem, numbers = null) {
+  return String(stem ?? '').replace(GAP_MARK, (whole, a, b, c) => {
+    const own = Number(a ?? b ?? c)
+    const number = numbers ? numbers[own - 1] : own
+    return number ? `(${number})\\_\\_\\_\\_\\_\\_` : whole
+  })
+}
+
+// How alike two questions read, 0 to 1: the share of character pairs they
+// have in common, formulas and punctuation aside.
+function questionText(prompt) {
+  return String(prompt ?? '').toLowerCase().replace(/\\[a-z]+/gu, ' ').replace(/[^\p{L}\p{N}]+/gu, '')
+}
+function pairs(value) {
+  const out = new Set()
+  for (let at = 0; at < value.length - 1; at += 1) out.add(value.slice(at, at + 2))
+  return out
+}
+export function likeness(a, b) {
+  const one = pairs(questionText(a))
+  const two = pairs(questionText(b))
+  if (!one.size || !two.size) return 0
+  let shared = 0
+  for (const pair of one) if (two.has(pair)) shared += 1
+  return shared / (one.size + two.size - shared)
+}
+
+// The questions of a paper being written that repeat an earlier one: by
+// section (sectionId → indexes of its entries), each against every question
+// before it in the paper. A question on a passage is never counted.
+export function repeatedQuestions(sections, written, { threshold = 0.6 } = {}) {
+  const seen = []
+  const repeats = new Map()
+  for (const section of sections) {
+    const entries = (written instanceof Map ? written.get(section.id) : written?.[section.id]) ?? []
+    entries.forEach((entry, index) => {
+      if (entry.kind === 'group') return
+      if (seen.some(prompt => likeness(prompt, entry.prompt) >= threshold)) repeats.set(section.id, [...(repeats.get(section.id) ?? []), index])
+      else seen.push(entry.prompt)
+    })
+  }
+  return repeats
+}
+
 // One section of a mock paper as the model wrote it ({ items: [...] }),
 // fitted to the structure: as many questions as the section has, of the
 // kinds it holds, each with its points (an open question with its scoring
@@ -334,9 +431,14 @@ export function writtenSection(raw, section, { concepts = [], topics = [] } = {}
   const points = section.points
 
   if (PASSAGE_KINDS.includes(section.kind)) {
+    const asPart = (value, index) => {
+      const item = normalizeItem(value, index, concepts, { maxOptions: BANK_OPTIONS })
+      if (!item || !allowed.includes(item.kind)) return null
+      return { item: { ...item, ...topicOf(value), ...(GAP_ONLY.test(item.prompt) ? { prompt: '' } : {}) }, raw: value, index }
+    }
     const groups = entries
-      .map(entry => ({ entry, parts: (partsOf(entry) ?? []).slice(0, EXAM_LIMITS.sectionQuestions).map(asItem).filter(Boolean) }))
-      .map(({ entry, parts }) => ({ kind: 'group', stem: longText(entry?.stem ?? entry?.passage ?? entry?.material ?? entry?.prompt, EXAM_LIMITS.stem), ...figureOf(entry), ...topicOf(entry), parts }))
+      .map(entry => ({ entry, parts: (partsOf(entry) ?? []).slice(0, EXAM_LIMITS.sectionQuestions).map(asPart).filter(Boolean) }))
+      .map(({ entry, parts }) => ({ kind: 'group', stem: longText(entry?.stem ?? entry?.passage ?? entry?.material ?? entry?.prompt, EXAM_LIMITS.stem), ...figureOf(entry), ...topicOf(entry), parts, ...(sharesBank(parts.map(part => part.item)) ? { bank: true } : {}) }))
       .filter(group => group.stem && group.parts.length)
     const found = sum(groups.map(group => group.parts.length))
     if (found < section.count) throw new Error(`Write ${section.count} questions on the passages of "${name}" in all, on ${section.passages ?? 1} passage(s), each {"kind":"group","stem":"…","parts":[…]}; ${found} usable came back.`)
@@ -375,7 +477,11 @@ export function assemblePaper(structure, written) {
     const entries = of(section.id).map(entry => {
       if (entry.kind !== 'group') return numbered(entry)
       groups += 1
-      return { ...entry, id: `g${groups}`, parts: entry.parts.map(numbered) }
+      const parts = entry.parts.map(numbered)
+      // A passage whose questions are its gaps (a cloze, shared options,
+      // questions that say only their gap) numbers its gaps as the paper.
+      const gaps = section.kind === 'cloze' || entry.bank || parts.every(part => !part.prompt)
+      return { ...entry, id: `g${groups}`, stem: renumberGaps(entry.stem, gaps ? parts.map(part => part.number) : null), parts }
     })
     return { ...base, points: roundHalf(sum(entries.flatMap(entry => (entry.kind === 'group' ? entry.parts : [entry])).map(item => item.points))), entries }
   })
@@ -408,7 +514,9 @@ export function askedItem(found) {
   if (!found?.group) return found?.item ?? null
   const { group, item } = found
   const figure = !item.svg && !item.plot ? { ...(group.svg ? { svg: group.svg } : {}), ...(group.plot ? { plot: group.plot } : {}) } : {}
-  return { ...item, prompt: [group.stem, item.prompt].filter(Boolean).join('\n\n'), ...figure }
+  // A gap's question says only which gap it is.
+  const own = item.prompt || (item.number ? `(${item.number})` : '')
+  return { ...item, prompt: [group.stem, own].filter(Boolean).join('\n\n'), ...figure }
 }
 
 // ── scoring ────────────────────────────────────────────────────────────────

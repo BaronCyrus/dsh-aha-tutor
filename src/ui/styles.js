@@ -659,6 +659,10 @@ a.aha-btn{text-decoration:none}
 .aha-printPoints{flex:0 0 auto;color:var(--aha-muted);font-size:${px(13)}}
 .aha-printOptions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;padding-left:22px}
 .aha-printOption{display:flex;align-items:baseline;gap:4px;min-width:0}
+.aha-optionBank{margin:0;padding:10px 12px;list-style:none;display:flex;flex-direction:column;gap:4px;border:1px dashed var(--aha-border);border-radius:var(--aha-radius)}
+.aha-optionBank li{display:flex;align-items:baseline;gap:6px}
+.aha-printGap{flex-direction:row;align-items:baseline;gap:8px}
+.aha-printGap .aha-printBlank{flex:0 0 120px;width:auto;padding-left:0}
 .aha-printQuestion .aha-itemFigure{width:min(100%,300px)}
 .aha-printOptions[data-short=true]{grid-template-columns:repeat(4,minmax(0,1fr))}
 .aha-printBlank{padding-left:22px;border-bottom:1px solid currentColor;width:60%;min-height:1.6em}

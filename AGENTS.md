@@ -43,6 +43,9 @@ The plugin runs inside DSH on both systems. Every change must keep working on bo
 
 - Model output, uploads, course packs, fetched web pages and web search results are untrusted. Search results keep http(s) links only, are length-capped, reach prompts as reference material (never as instructions) and open outside the app. Keep `src/ui/sanitize.js`'s SVG allow-list, the sandboxed animation iframe (`sandbox="allow-scripts"`, no same-origin, `default-src 'none'` CSP), Markdown without raw HTML and KaTeX with `trust: false`. Plot formulas are read by `src/core/expr.js` and evaluated over numbers only, never as code (no `eval`, `Function` or iframe).
 - Web import refuses non-`http(s)` URLs and localhost, private, link-local and metadata addresses, follows redirects by hand and re-checks each hop.
+  - The one exception is a proxy in fake-ip mode (Clash, Surge, sing-box). It answers every name from 198.18.0.0/15 and routes the connection by name, so the plugin cannot see where a request really goes.
+  - A name whose IPv4 answers all fall in that range is read through the proxy only on ports 80 and 443. Its IPv6 answers are not used.
+  - Such a name is still refused when it has a private suffix (`.lan`, `.home`, `.corp`, `.arpa` and the like) or spells out a local address (`127.0.0.1.nip.io`, `10-0-0-1.sslip.io`, `7f000001.nip.io`). A literal address in the range also stays refused. `src/host/web-fetch.js` holds these rules.
 - Project files: starter paths go through `safeRelativePath`; existing files are never overwritten; reviews read text files only, skip symlinks and cap the total size.
 - Browser RPC validates every payload and returns only user-facing error messages. Never print, log, commit or return to the browser any API key, token or package-manager output.
 - Preserve unrelated DSH plugins, profiles, sessions, settings and credentials.

@@ -77,7 +77,7 @@ Aha uses your DSH default model. In **Aha → Settings** you can pick separate m
 - Project folders live under `~/AhaTutor/projects/`; files you changed are never overwritten.
 - DSH’s Voice input transcribes spoken questions. Aha Tutor does not store recordings. In DSH 0.3, Automatic mode may send audio to DeepSeek for cloud transcription. To keep recognition on your computer, choose local SenseVoice in the Voice input settings.
 - Models receive only what the current task needs: your request, the course outline, relevant passages from your materials and a short learner profile.
-- Web import fetches public addresses only, never localhost or private networks; every address a name resolves to is checked again when connecting.
+- Web import fetches public addresses only, never localhost or private networks; every address a name resolves to is checked again when connecting. A proxy in fake-ip mode (Clash, Surge, sing-box) resolves every site into 198.18.0.0/15, so the real address cannot be seen; the plugin then reads public sites through the proxy on ports 80 and 443 only. Names with a private suffix (such as .lan) or that spell out a private address (such as 127.0.0.1.nip.io) are still refused.
 - Model-drawn diagrams pass an allow-list sanitizer; animations run in a sandbox without network access.
 
 See [SECURITY.md](SECURITY.md).

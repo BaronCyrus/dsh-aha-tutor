@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Fixed
+
+- **Web pages are read behind a fake-ip proxy.** Clash, Surge and sing-box in fake-ip mode resolve every site into 198.18.0.0/15, an address range the plugin refused as local. With such a proxy on, importing a web page or making a 讲解短片 from one failed with 「不支持本机、局域网」, and the research for 备考 and 系统课 read none of the pages it found. A public site at such an address is now read through the proxy on ports 80 and 443. The proxy picks the real destination by name, so a name that is or spells out a local address (`nas.lan`, `router.home.arpa`, `127.0.0.1.nip.io`) is still refused, and every redirect is checked the same way. A site on another port is refused too, with a message that says the proxy is the reason.
+
 ## 1.22.0 - 2026-12-21
 
 ### Added

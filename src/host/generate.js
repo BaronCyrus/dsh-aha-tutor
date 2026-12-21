@@ -26,21 +26,37 @@ export class TutorError extends Error {
 
 const REPAIR = 'Your previous reply could not be parsed as JSON. Reply again with the complete answer as valid JSON only — no code fences, no commentary.'
 
-// onText(delta), when given, streams the first answer (used for progress).
+// onText(delta), when given, streams the first answer (used for progress);
+// its reset(), if it has one, is called before the answer is streamed again.
 // effort: as for boards; left out, the model reasons at its default.
-export async function generateJson(llm, { purpose = 'teach', effort, prompt, maxTokens = 8000, images, requireImages = false, signal, normalize = value => value, onText }) {
-  const request = { purpose, ...(effort ? { effort } : {}), system: prompt.system, user: prompt.user, images, requireImages, maxTokens, signal }
-  const first = onText ? await llm.stream({ ...request, onText }) : await llm.complete(request)
+// whole: the answer is no use cut short (see llm.js): a streamed answer that
+// stops at the limit is written once more with twice the room, and one that
+// stops again fails with llm-cut-off rather than being patched up.
+// A TutorError thrown by normalize is the learner's to see: it is passed on,
+// not sent back to the model.
+export async function generateJson(llm, { purpose = 'teach', effort, prompt, maxTokens = 8000, images, requireImages = false, signal, normalize = value => value, onText, whole = false }) {
+  const request = { purpose, ...(effort ? { effort } : {}), system: prompt.system, user: prompt.user, images, requireImages, maxTokens, signal, ...(whole ? { whole } : {}) }
+  let first
+  try {
+    first = onText ? await llm.stream({ ...request, onText }) : await llm.complete(request)
+  } catch (error) {
+    if (!onText || error?.code !== 'llm-cut-off' || signal?.aborted) throw error
+    onText.reset?.()
+    request.maxTokens = maxTokens * 2
+    first = await llm.stream({ ...request, onText })
+  }
   try {
     return normalize(extractJson(first))
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error
+    if (error instanceof TutorError) throw error
     // One repair round: the model sees its own answer and the problem.
     const retryUser = `${prompt.user}\n\n<previous_reply>\n${String(first).slice(0, 12000)}\n</previous_reply>\n\n${REPAIR}${error instanceof JsonExtractError ? '' : `\nProblem: ${error.message}`}`
     const second = await llm.complete({ ...request, user: retryUser })
     try {
       return normalize(extractJson(second))
-    } catch {
+    } catch (failure) {
+      if (failure instanceof TutorError) throw failure
       throw new TutorError('bad-output', 'The model did not return a usable answer. Try again or pick a stronger model in settings.')
     }
   }
@@ -224,11 +240,12 @@ export async function generateSteps(llm, { purpose = 'teach', effort, prompt, ma
 }
 
 // Counts a marker in streamed text, even when a delta splits it, and reports
-// the running total (e.g. lessons written so far in a blueprint).
+// the running total (e.g. lessons written so far in a blueprint). reset()
+// starts again from nothing, for an answer written anew.
 export function streamCounter(marker, onCount) {
   let tail = ''
   let count = 0
-  return delta => {
+  const counter = delta => {
     const textValue = tail + String(delta ?? '')
     let found = 0
     for (let at = textValue.indexOf(marker); at !== -1; at = textValue.indexOf(marker, at + marker.length)) found += 1
@@ -238,6 +255,12 @@ export function streamCounter(marker, onCount) {
       onCount(count)
     }
   }
+  counter.reset = () => {
+    tail = ''
+    count = 0
+    onCount(0)
+  }
+  return counter
 }
 
 export async function generateText(llm, { purpose = 'teach', prompt, maxTokens = 6000, signal, onText }) {

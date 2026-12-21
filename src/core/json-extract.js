@@ -40,6 +40,40 @@ function stripTrailingCommas(text) {
   return out
 }
 
+// A key whose opening quote the model left out, as in
+// {"text":"…",at":0} (DeepSeek-V4.1-Flash did that to every op of a board,
+// 2026-12-21), quoted again: outside strings, right after { or , a name
+// followed by ": gets its quote back. Text inside strings is left alone.
+export function quoteBareKeys(text) {
+  let out = ''
+  let inString = false
+  let escaped = false
+  let keyNext = false
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (inString) {
+      out += char
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (keyNext) {
+      const name = /^[A-Za-z_][A-Za-z0-9_]*(?=":)/u.exec(text.slice(index, index + 64))?.[0]
+      if (name) {
+        out += `"${name}"`
+        index += name.length
+        keyNext = false
+        continue
+      }
+    }
+    if (char === '"') inString = true
+    if (!/\s/u.test(char)) keyNext = char === '{' || char === ','
+    out += char
+  }
+  return out
+}
+
 // Find the first balanced {...} or [...] starting at or after `from`.
 function balancedSlice(text, from = 0) {
   const start = text.slice(from).search(/[{[]/u)
@@ -114,6 +148,9 @@ export function extractJson(raw, { allowTruncated = true } = {}) {
   const candidates = []
   for (const match of text.matchAll(FENCE)) candidates.push(match[1].trim())
   candidates.push(text)
+  // Keys that lost their opening quote are mended first, before a broken
+  // string could make the rest look cut off. Valid JSON never changes.
+  for (const [index, candidate] of candidates.entries()) candidates[index] = quoteBareKeys(candidate)
 
   let lastError
   for (const candidate of candidates) {
@@ -156,7 +193,11 @@ export function parseJsonLines(raw, { final = true } = {}) {
     try {
       items.push(JSON.parse(stripTrailingCommas(trimmed)))
     } catch (error) {
-      errors.push({ line: trimmed.slice(0, 120), message: error.message })
+      try {
+        items.push(JSON.parse(stripTrailingCommas(quoteBareKeys(trimmed))))
+      } catch {
+        errors.push({ line: trimmed.slice(0, 120), message: error.message })
+      }
     }
   }
   return { items, errors, rest }

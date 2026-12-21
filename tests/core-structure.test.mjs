@@ -23,7 +23,7 @@ import {
   safeRelativePath,
 } from '../src/core/course-model.js'
 import { assertId, isId, newId } from '../src/core/ids.js'
-import { extractJson, parseJsonLines, repairTruncated } from '../src/core/json-extract.js'
+import { extractJson, parseJsonLines, quoteBareKeys, repairTruncated } from '../src/core/json-extract.js'
 import { addDays, buildPlan, daysBetween, mergeAgenda, planCalendar, toDay } from '../src/core/planner.js'
 
 const rawBlueprint = {
@@ -62,6 +62,20 @@ test('extractJson recovers fenced, prose-wrapped, trailing-comma and truncated J
   const lines = parseJsonLines('{"say":"a"}\nnot json\n{"say":"b"}\n{"say":', { final: false })
   assert.equal(lines.items.length, 2)
   assert.equal(lines.rest, '{"say":')
+})
+
+test('a key that lost its opening quote is mended, and text inside strings is not', () => {
+  // As DeepSeek-V4.1-Flash wrote every op of one board (2026-12-21).
+  const broken = '{"say":"先看需求。","ops":[{"t":"title","text":"组合电路的设计方法","at":0},{"t":"p","text":"上一课：电路图 → 逻辑式",at":0},{"t":"p","text":"例：三人表决",at":1}]}'
+  assert.deepEqual(parseJsonLines(broken).items[0].ops.map(op => op.at), [0, 0, 1])
+  assert.equal(parseJsonLines(broken).errors.length, 0)
+  assert.deepEqual(extractJson(`{"units":[{"title":"A",lessons":[{"title":"x"}]}]}`), { units: [{ title: 'A', lessons: [{ title: 'x' }] }] })
+  // Valid JSON never changes, whatever its strings hold.
+  for (const valid of ['{"say":"a,at\\":0 和 {x\\":1}","n":[1,true,null]}', '[{"a":1},{"b":"c"}]', '{"t":"p","text":"x","at":0}']) {
+    assert.equal(quoteBareKeys(valid), valid)
+    assert.doesNotThrow(() => JSON.parse(valid))
+  }
+  assert.equal(parseJsonLines('{"say":"a"} trailing words').items.length, 0, 'what is not JSON stays unparsed')
 })
 
 test('questionnaire normalization keeps 2+ options and renumbers', () => {

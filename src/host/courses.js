@@ -17,6 +17,8 @@ import {
   normalizeProject,
   normalizeQuestionnaire,
   outlineForPrompt,
+  outlineOverflow,
+  overflowProblem,
   text,
 } from '../core/course-model.js'
 import { assertId, newId } from '../core/ids.js'
@@ -52,10 +54,28 @@ function outlineStream(api) {
       // not parseable yet; the next lesson will be
     }
   })
-  return delta => {
+  const onText = delta => {
     soFar += String(delta ?? '')
     counter(delta)
   }
+  // An outline cut off at the limit is written again from the start.
+  onText.reset = () => {
+    soFar = ''
+    counter.reset()
+    api.preview(blueprintOutline({}))
+  }
+  return onText
+}
+
+// The outline of a blueprint the model wrote, checked against what a course
+// holds before it is normalized (which would drop whatever is over). A new
+// design goes back to the model to fit; a change to a course the learner has
+// is theirs to rethink, so it is refused (outline-too-big).
+function checkedOutline(raw, { revising }) {
+  const overflow = outlineOverflow(raw?.units)
+  if (!overflow) return raw
+  if (revising && overflow.total) throw new TutorError('outline-too-big', 'The change would make the course bigger than a course can be')
+  throw new Error(overflowProblem(overflow))
 }
 
 // research: optional web research (research.js) run before the questions.
@@ -268,9 +288,10 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         }),
         images: llm.supportsImages?.('teach') ? await materialImages(store, materials) : undefined,
         maxTokens: 16000,
+        whole: true,
         signal: api.signal,
         onText: outlineStream(api),
-        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(raw, index), { language: course.language })), listed),
+        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: false }), index), { language: course.language })), listed),
       })
       // The sources the design leaned on stay with the course, for the course page.
       const sources = intake.research?.sources ?? []
@@ -297,9 +318,10 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         purpose: 'teach',
         prompt: revisePrompt({ blueprint: current, instruction: request, language: course.language, materials: summaryText, sourcing: plan }),
         maxTokens: 16000,
+        whole: true,
         signal: api.signal,
         onText: streamCounter('"estMinutes"', count => api.progress(count, 0, 'blueprint')),
-        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(raw, index), { language: course.language })), listed),
+        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: true }), index), { language: course.language })), listed),
       }))
       // A revision is only proposed: the learner sees what changes first.
       const proposal = { instruction: request, at: stamp(), blueprint: revised }
@@ -345,9 +367,10 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         prompt: materialsRevisePrompt({ blueprint: current, materials: summaryText, passages, instruction: request, language: course.language, sourcing: plan }),
         images: llm.supportsImages?.('teach') ? await materialImages(store, added) : undefined,
         maxTokens: 16000,
+        whole: true,
         signal: api.signal,
         onText: streamCounter('"estMinutes"', count => api.progress(count, 0, 'blueprint')),
-        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(raw, index), { language: course.language })), listed),
+        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: true }), index), { language: course.language })), listed),
       }))
       const proposal = { instruction: request, materials: added.map(item => ({ id: item.meta.id, title: item.meta.title })), at: stamp(), blueprint: revised }
       await store.writeJson(store.paths.proposal(courseId), proposal)
@@ -408,6 +431,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
   // Manual edits from the blueprint editor.
   async function saveBlueprint({ courseId, blueprint }) {
     const course = await readCourse(courseId)
+    // An outline edited past what a course holds is refused, not cut short.
+    if (outlineOverflow(blueprint?.units)) throw new TutorError('outline-too-big', 'The outline is bigger than a course can be')
     const normalized = normalizeBlueprint({ ...blueprint, projects: blueprint?.projects ?? course.projects }, { language: course.language })
     normalized.projects = normalized.projects.map(project => ({ ...project, unitId: normalized.units.some(unit => unit.id === project.unitId) ? project.unitId : normalized.units[normalized.units.length - 1].id }))
     const next = { ...course, ...normalized, language: course.language }

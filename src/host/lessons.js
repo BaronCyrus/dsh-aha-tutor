@@ -9,7 +9,7 @@ import { applyFixes, boardForCheck, describeFixes, normalizeVerdict, sanitizeSte
 import { boardToPlainText } from '../core/board-script.js'
 import { orderOptions } from '../core/choice-order.js'
 import { checkSheet, mentionedPages, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownAside, shownBoard, shownSheet } from '../core/citations.js'
-import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, lessonAfter, lessonBefore, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
+import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, intakeSummary, lessonAfter, lessonBefore, lessonContext, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
 import { answersTo, correctEvidence, itemKey, logEvidence, stateBefore, takeEvidence } from '../core/evidence-log.js'
 import { OBJECTIVE_KINDS } from '../core/grading.js'
 import { assertId, isId, newId } from '../core/ids.js'
@@ -109,6 +109,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     // The board names only pages it was given.
     const read = materialPassages(materials, { query, maxChars: 8000, around: courseSpan(course, [row.lesson.id]), sources: row.lesson.sources })
     const allowed = readPages(read.passages)
+    // What the learner said they know when the course was designed, so the
+    // board neither repeats it nor assumes more.
+    const intake = await store.readJson(store.paths.intake(course.id), null)
     const prompt = lessonPrompt({
       course,
       unit: row.unit,
@@ -118,6 +121,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       learner: { profile, mastery: masteryFor(course, progress, row.lesson.id) },
       passages: read.text,
       previous: previous ? `${previous.title}: ${previous.summary}` : '',
+      context: lessonContext(course, row.lesson.id),
+      answers: text(intakeSummary(intake?.questionnaire, intake?.answers), 1500),
       directive: taught ?? undefined,
       style,
     })

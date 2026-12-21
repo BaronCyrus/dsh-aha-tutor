@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { blueprintDiff, diffIsEmpty, LESSON_DEPTHS, LIMITS } from '../../core/course-model.js'
+import { blueprintDiff, diffIsEmpty, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
 import { Confirm, courseName, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, MoreMenu, SourceList, Spinner } from '../components.jsx'
 import { useApp, useJob, useLoad } from '../hooks.js'
@@ -316,6 +316,10 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   }
 
   const lessonCount = useMemo(() => units.reduce((sum, unit) => sum + unit.lectures.reduce((inner, lecture) => inner + lecture.lessons.length, 0), 0), [units])
+  // What a course holds (LIMITS): adding stops there, and an outline past it
+  // (a split can do that) says so and cannot be saved (the host refuses it too).
+  const over = useMemo(() => outlineOverflow(units), [units])
+  const lessonsFull = lessonCount >= LIMITS.lessons
   const minutes = useMemo(() => units.reduce((sum, unit) => sum + unit.lectures.reduce((inner, lecture) => inner + lecture.lessons.reduce((acc, lesson) => acc + (lesson.estMinutes || 15), 0), 0), 0), [units])
   const diff = useMemo(() => (proposal?.blueprint?.units ? blueprintDiff(course, proposal.blueprint) : null), [course, proposal])
   // A lesson that has been started (or already has a board) has something to lose.
@@ -447,12 +451,13 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
         </div>
         {course.subtitle ? <p className="aha-subtitle">{course.subtitle}</p> : null}
         <p className="aha-hint">{t('lessonsCount', { done: 0, total: lessonCount })} · {t('minutesLeft', { minutes })}</p>
+        {over ? <p className="aha-error" role="alert">{t('outlineOver')}</p> : null}
       </div>
       <div className="aha-row">
-        {dirty ? <button type="button" className="aha-btn" disabled={saving || locked} onClick={save}>{t('saveEdits')}</button> : null}
+        {dirty ? <button type="button" className="aha-btn" disabled={saving || locked || Boolean(over)} onClick={save}>{t('saveEdits')}</button> : null}
         {ready
-          ? <button type="button" className="aha-btn" data-kind="primary" disabled={saving || locked} onClick={backToCourse}>{dirty ? t('saveAndBack') : t('backToCourse')}</button>
-          : <button type="button" className="aha-btn" data-kind="primary" disabled={locked} onClick={confirm}>{t('confirmCourse')}</button>}
+          ? <button type="button" className="aha-btn" data-kind="primary" disabled={saving || locked || (dirty && Boolean(over))} onClick={backToCourse}>{dirty ? t('saveAndBack') : t('backToCourse')}</button>
+          : <button type="button" className="aha-btn" data-kind="primary" disabled={locked || Boolean(over)} onClick={confirm}>{t('confirmCourse')}</button>}
         <DraftMenu course={course} />
       </div>
     </div>
@@ -531,11 +536,11 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
               <RowTools onUp={() => edit(next => { const list = next[unitIndex].lectures[lectureIndex].lessons; list.splice(0, list.length, ...moveIn(list, lessonIndex, -1)) })} onDown={() => edit(next => { const list = next[unitIndex].lectures[lectureIndex].lessons; list.splice(0, list.length, ...moveIn(list, lessonIndex, 1)) })} onRemove={() => (started(lesson) ? askRemove(t('confirmRemoveStarted', { title: lesson.title }), remove) : remove())} />
             </div>
           })}
-          <div><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => edit(next => { next[unitIndex].lectures[lectureIndex].lessons.push({ title: t('untitled'), objectives: [], concepts: [], estMinutes: 15 }) })}>+ {t('addLesson')}</button></div>
+          <div><AddButton full={lessonsFull || lecture.lessons.length >= LIMITS.lessonsPerLecture} onClick={() => edit(next => { next[unitIndex].lectures[lectureIndex].lessons.push({ title: t('untitled'), objectives: [], concepts: [], estMinutes: 15 }) })}>+ {t('addLesson')}</AddButton></div>
         </div>)}
-        <div><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => edit(next => { next[unitIndex].lectures.push({ title: t('untitled'), lessons: [{ title: t('untitled'), objectives: [], concepts: [], estMinutes: 15 }] }) })}>+ {t('addLecture')}</button></div>
+        <div><AddButton full={lessonsFull || unit.lectures.length >= LIMITS.lecturesPerUnit} onClick={() => edit(next => { next[unitIndex].lectures.push({ title: t('untitled'), lessons: [{ title: t('untitled'), objectives: [], concepts: [], estMinutes: 15 }] }) })}>+ {t('addLecture')}</AddButton></div>
       </div>)}
-      <div><button type="button" className="aha-btn" data-kind="ghost" onClick={() => edit(next => { next.push({ title: t('untitled'), objectives: [], lectures: [{ title: t('untitled'), lessons: [{ title: t('untitled'), objectives: [], concepts: [], estMinutes: 15 }] }] }) })}>+ {t('addUnit')}</button></div>
+      <div><AddButton size={null} full={lessonsFull || units.length >= LIMITS.units} onClick={() => edit(next => { next.push({ title: t('untitled'), objectives: [], lectures: [{ title: t('untitled'), lessons: [{ title: t('untitled'), objectives: [], concepts: [], estMinutes: 15 }] }] }) })}>+ {t('addUnit')}</AddButton></div>
     </fieldset>}
 
     {course.projects?.length ? <section className="aha-col">
@@ -544,6 +549,12 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     </section> : null}
     {removing ? <Confirm danger text={removing.text} onConfirm={() => { removing.run(); setRemoving(null) }} onCancel={() => setRemoving(null)} /> : null}
   </div>
+}
+
+// An editor button that adds to the outline, off once the course is full.
+function AddButton({ full, size = 'sm', onClick, children }) {
+  const { t } = useApp()
+  return <button type="button" className="aha-btn" data-kind="ghost" data-size={size ?? undefined} disabled={full} title={full ? t('outlineFull') : undefined} onClick={onClick}>{children}</button>
 }
 
 function RowTools({ onUp, onDown, onRemove }) {

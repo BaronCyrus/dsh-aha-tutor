@@ -117,7 +117,10 @@ export function createLlmPort({ getLlm, getDefault, getAttachments, prefs, logge
     return blocks
   }
 
-  async function attempt({ purpose, effort, system, user, images, requireImages = false, maxTokens, signal, onText, onReasoning }) {
+  // whole: the answer is no use cut short (a course outline): one that stops
+  // at the output limit fails with llm-cut-off instead of coming back
+  // incomplete, and a call nobody watched is tried again with more room.
+  async function attempt({ purpose, effort, system, user, images, requireImages = false, maxTokens, signal, onText, onReasoning, whole = false }) {
     const llm = getLlm()
     if (!llm) throw new TutorError('llm-missing', 'DSH has no model service in this profile.')
     const target = route(purpose)
@@ -159,6 +162,9 @@ export function createLlmPort({ getLlm, getDefault, getAttachments, prefs, logge
     }
     // Reasoning that used up the whole limit leaves no answer: try again with more room.
     if (!textValue.trim()) throw Object.assign(toTutorError('EMPTY_RESPONSE'), { retryable: true, streamed: false, grow: STOPPED_AT_LIMIT.has(finish?.kind) })
+    if (whole && STOPPED_AT_LIMIT.has(finish?.kind)) {
+      throw Object.assign(new TutorError('llm-cut-off', 'The answer was too long and stopped before the end.'), { retryable: true, grow: true, streamed: Boolean(onText) })
+    }
     return textValue
   }
 

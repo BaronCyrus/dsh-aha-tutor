@@ -351,20 +351,37 @@ const DEPTH_GUIDANCE = Object.freeze({
   extension: 'This lesson goes further: edge cases, generalizations and connections to other topics.',
 })
 
-export function lessonPrompt({ course, unit, lecture, lesson, language, learner, passages, previous, directive, style }) {
+// What a board may take for granted, given where its lesson sits in the
+// course (see lessonContext) and what the learner said when the course was
+// designed. Without it a board would assume whatever it likes.
+function groundRule(context, answers) {
+  if (!context?.before && !context?.after && !answers) return ''
+  const rules = []
+  if (context?.before) rules.push('Earlier lessons of this course taught what taught_before lists: build on it, and say so when you do.')
+  rules.push(`Take nothing else for granted except what anyone at this course's level knows${answers ? ' and what the learner said they know (learner_answers)' : ''}: when this lesson needs another idea, explain it briefly before you use it instead of assuming it.`)
+  if (context?.after) rules.push('Leave what coming_next lists to those lessons: at most say that it comes later.')
+  return `\n- ${rules.join(' ')}`
+}
+
+// context: { before, after } from lessonContext. answers: the learner's
+// answers to the questions asked when the course was designed.
+export function lessonPrompt({ course, unit, lecture, lesson, language, learner, passages, previous, directive, style, context, answers }) {
   const steps = Math.min(18, Math.max(7, Math.round((lesson.estMinutes || 15) * 0.7)))
   return {
     system: join(PERSONA, BOARD_SPEC, STEP_SPEC, languageRule(language), JSONL_ONLY),
     user: join(
       block('course', `${course.title} (${course.level || 'mixed level'}) — ${course.summary ?? ''}`),
       block('position', `Unit: ${unit.title}\nLecture: ${lecture.title}\nLesson: ${lesson.title}\nObjectives: ${lesson.objectives.join('; ')}\nConcepts (id=name): ${lesson.concepts.map(concept => `${concept.id}=${concept.name}`).join(', ')}`),
+      block('taught_before', context?.before),
       block('previous_lesson', previous),
+      block('coming_next', context?.after),
+      block('learner_answers', answers),
       learnerBlock(learner),
       block('source_passages', passages),
       style ? block('style_request', style) : '',
       DIRECTIVES[directive] ?? '',
       DEPTH_GUIDANCE[lesson.depth] ?? '',
-      `Teach this lesson in about ${steps} steps (~${lesson.estMinutes || 15} minutes).
+      `Teach this lesson in about ${steps} steps (~${lesson.estMinutes || 15} minutes).${groundRule(context, answers)}
 - Open with a hook: a question, a surprising fact, or a concrete situation the idea explains. Connect to the previous lesson when there is one.${learner?.profile?.name ? ' Call the learner by name once, in the opening step.' : ''}
 - Build intuition before formalism; then make it precise; then work at least one example fully on the board.
 - Draw a diagram, chart or plot whenever a picture makes the idea click; a plot with a slider is often the clearest way to show how a formula behaves.

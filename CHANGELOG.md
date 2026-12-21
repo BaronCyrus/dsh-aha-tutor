@@ -2,6 +2,14 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Fixed
+
+- **A lesson knows the course around it.** Its board is now written knowing what the lessons before it taught, unit by unit, which lessons come next, and what you said you already know when the course was designed. It builds on what came before and says so, explains in a few words an idea the course has not taught instead of taking it for granted, and leaves what the next lessons cover to them. Before, a lesson knew only the lesson just before it, so it could assume what was never taught, and its last step could name the wrong lesson as the next one.
+- **A board is not lost to keys that lost a quote.** DeepSeek-V4.1-Flash sometimes leaves out the opening quote of a key in every op of a board (`…",at":0`), and the whole lesson failed with 「模型这次没给出可用的结果」. Such keys are mended now, in boards and in every other answer the model writes as JSON.
+- **A course outline is never cut short without a word.** An outline holding more than a course can (12 units, 8 chapters a unit, 8 lessons a chapter, 120 lessons) used to lose whatever was over. A new design that is too big now goes back to the teacher to fit; a change that would make a course too big is refused and says so; the outline editor stops adding at the limit and does not save an outline past it. An outline the model stops writing at its length limit is written again with more room, and if it stops again nothing is saved and you are told why, instead of the course quietly losing its last units.
+
 ## 1.21.1 - 2026-12-21
 
 ### Fixed

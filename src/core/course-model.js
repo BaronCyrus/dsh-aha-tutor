@@ -180,6 +180,45 @@ export function normalizeUnits(rawUnits) {
   })
 }
 
+// What an outline holds beyond what a course can (LIMITS), or null when it
+// fits. normalizeUnits drops whatever is over without a word, so outlines a
+// model writes or a learner edits are checked first. Counts what the
+// normalizers keep: entries with a title, lectures with lessons, units with
+// lectures. `total` says the course as a whole is too big; `crowded` lists
+// units with too many lectures and lectures with too many lessons.
+export function outlineOverflow(rawUnits) {
+  const titled = value => (Array.isArray(value) ? value : []).filter(entry => text(entry?.title, 120))
+  let units = 0
+  let lessons = 0
+  const crowded = []
+  for (const unit of titled(rawUnits)) {
+    const lectures = titled(unit.lectures).map(lecture => ({ title: text(lecture.title, 120), count: titled(lecture.lessons).length })).filter(lecture => lecture.count)
+    if (!lectures.length) continue
+    units += 1
+    if (lectures.length > LIMITS.lecturesPerUnit) crowded.push({ kind: 'lectures', title: text(unit.title, 120), count: lectures.length })
+    for (const lecture of lectures) {
+      lessons += lecture.count
+      if (lecture.count > LIMITS.lessonsPerLecture) crowded.push({ kind: 'lessons', title: lecture.title, count: lecture.count })
+    }
+  }
+  const total = units > LIMITS.units || lessons > LIMITS.lessons
+  return total || crowded.length ? { units, lessons, total, crowded } : null
+}
+
+// The problem with an outline that does not fit, said to the model that
+// wrote it, so that it can rewrite it to fit instead of losing the end.
+export function overflowProblem(overflow) {
+  const parts = []
+  if (overflow.units > LIMITS.units) parts.push(`it has ${overflow.units} units and a course holds at most ${LIMITS.units}`)
+  if (overflow.lessons > LIMITS.lessons) parts.push(`it has ${overflow.lessons} lessons and a course holds at most ${LIMITS.lessons}`)
+  for (const entry of overflow.crowded ?? []) {
+    parts.push(entry.kind === 'lectures'
+      ? `unit "${entry.title}" has ${entry.count} lectures and a unit holds at most ${LIMITS.lecturesPerUnit}`
+      : `lecture "${entry.title}" has ${entry.count} lessons and a lecture holds at most ${LIMITS.lessonsPerLecture}`)
+  }
+  return `The outline does not fit: ${parts.join('; ')}. Split a crowded unit or lecture in two, and where the whole course is too big, merge closely related lessons, so that nothing has to be cut.`
+}
+
 export function normalizeProject(raw) {
   const title = text(raw?.title, 120)
   if (!title) return null
@@ -720,4 +759,44 @@ export function outlineForPrompt(course, { withIds = false, maxChars = 6000 } = 
   })
   const outline = lines.join('\n')
   return outline.length > maxChars ? `${outline.slice(0, maxChars)}\n…` : outline
+}
+
+// What the board of a lesson may build on, and what it should leave for
+// later, for the prompt that writes it: `before`, the concepts the course
+// taught ahead of it (earlier units a line each, the lessons before it in its
+// own unit one by one), and `after`, the next few lessons. When `before` runs
+// past maxChars, the oldest units keep only their titles, and then the
+// oldest lines go.
+export function lessonContext(course, lessonId, { maxChars = 3600, ahead = 3 } = {}) {
+  const rows = flattenLessons(course)
+  const at = rows.findIndex(row => row.lesson.id === lessonId)
+  if (at < 0) return { before: '', after: '' }
+  const here = rows[at]
+  const units = course.units ?? []
+  const names = lessons => [...new Set(lessons.flatMap(lesson => (lesson.concepts ?? []).map(concept => text(concept?.name, 80)).filter(Boolean)))].join(', ')
+  const unitLabel = unit => `Unit ${units.indexOf(unit) + 1}: ${unit.title}`
+  const withConcepts = (label, concepts) => (concepts ? `${label} — ${concepts}` : label)
+
+  const earlier = units.slice(0, units.indexOf(here.unit)).map(unit => ({ full: withConcepts(unitLabel(unit), names(unit.lectures.flatMap(lecture => lecture.lessons))), short: unitLabel(unit) }))
+  const inUnit = rows.slice(0, at).filter(row => row.unit === here.unit).map(row => withConcepts(`- ${row.lesson.title}`, names([row.lesson])))
+  const own = inUnit.length ? [`${unitLabel(here.unit)}, before this lesson:`, ...inUnit] : []
+  const lines = () => [...earlier.map(unit => unit.line ?? unit.full), ...own]
+  const length = () => lines().join('\n').length
+  for (const unit of earlier) {
+    if (length() <= maxChars) break
+    unit.line = unit.short
+  }
+  let kept = lines()
+  let dropped = 0
+  const joined = () => [...(dropped ? [`(${dropped} earlier lines left out)`] : []), ...kept].join('\n')
+  while (kept.length > 1 && joined().length > maxChars) {
+    kept = kept.slice(1)
+    dropped += 1
+  }
+  const before = joined()
+
+  const after = rows.slice(at + 1, at + 1 + ahead)
+    .map(row => withConcepts(`- ${row.lesson.title}${row.unit === here.unit ? '' : ` (${unitLabel(row.unit)})`}`, names([row.lesson])))
+    .join('\n')
+  return { before, after }
 }

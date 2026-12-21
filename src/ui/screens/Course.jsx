@@ -79,7 +79,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
 
     {tab === 'outline' ? <div className="aha-tree">
       {course.units.map((unit, unitIndex) => <div key={unit.id} className="aha-unit">
-        <div className="aha-spread"><b>{t('unitN', { n: unitIndex + 1 })} · {unit.title}</b><span className="aha-row" style={{ gap: 4 }}>
+        <div className="aha-spread"><b>{t('unitN', { n: unitIndex + 1 })} · {unit.title}{unit.prerequisite ? <> <span className="aha-tag" data-tone="brand">{t('prerequisiteTag')}</span></> : null}</b><span className="aha-row" style={{ gap: 4 }}>
           <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => navigate('sheet', { courseId, unitId: unit.id })}>{t('unitSheet')}</button>
           <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => navigate('practice', { courseId, unitId: unit.id })}>{t('unitQuiz')}</button>
           <UnitCardsButton courseId={courseId} unitId={unit.id} status={cards?.units?.[unit.id]} ghost />

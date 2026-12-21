@@ -15,6 +15,10 @@ const MAX_SOURCES = 10
 // The pages of a unified exam's description read in full, and how much of each.
 const EXAM_PAGES = 2
 const PAGE_CHARS = 6000
+// The pages read in full for a 系统课, and what marks a syllabus or a
+// textbook's contents among the results.
+const SYSTEM_PAGES = 3
+const SYLLABUS = /大纲|目录|教学计划|课程标准|课程简介|syllabus|curriculum|table of contents|contents|course outline|chapters?\b|giáo trình|đề cương/iu
 
 // WebError codes from ctx.web, grouped into what the learner is told.
 const UNAVAILABLE = new Set(['WEB_PROVIDER_UNAVAILABLE', 'WEB_PROVIDER_CONFIGURED_MISSING', 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE', 'WEB_PROVIDER_AMBIGUOUS'])
@@ -131,5 +135,26 @@ export function createResearch({ getWeb, llm, logger, fetchImpl }) {
     return { ...found, pages }
   }
 
-  return Object.freeze({ run, exam })
+  // A few of the pages a course's research found, read in full for a 系统课
+  // (see core/syllabus.js): syllabi and textbook contents first, as their
+  // titles and snippets suggest, then the best of the rest. Same guarded
+  // fetch and caps as an exam's pages. Returns [{ url, title, text }].
+  async function pages({ sources = [], signal, count = SYSTEM_PAGES }) {
+    const syllabus = source => SYLLABUS.test(`${source.title} ${source.snippet ?? ''}`)
+    const picked = [...sources.filter(syllabus), ...sources.filter(source => !syllabus(source))].slice(0, count)
+    const read = []
+    for (const source of picked) {
+      try {
+        const page = await ingestUrl(source.url, { signal, ...(fetchImpl ? { fetchImpl } : {}) })
+        const body = page.chunks.map(chunk => chunk.text).join('\n').slice(0, PAGE_CHARS)
+        if (body.trim()) read.push({ url: source.url, title: text(page.title || source.title, 200), text: body })
+      } catch (error) {
+        if (signal?.aborted) throw error
+        logger?.debug?.('aha-tutor course research page skipped: %s', error?.code ?? error?.message)
+      }
+    }
+    return read
+  }
+
+  return Object.freeze({ run, exam, pages })
 }

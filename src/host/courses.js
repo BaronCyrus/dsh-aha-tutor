@@ -1,5 +1,7 @@
 // Course crafting and the course library: intake questionnaire → blueprint →
-// revisions → confirmation (practice sets and project briefs) → ready.
+// revisions → confirmation (practice sets and project briefs) → ready. A 系统课
+// (core/syllabus.js) goes intake → skeleton → units written out one by one →
+// blueprint, and a large course is changed unit by unit.
 
 import { orderOptions } from '../core/choice-order.js'
 import { exportCoursePack, importCoursePack } from '../core/coursepack.js'
@@ -8,8 +10,11 @@ import {
   COURSE_SCHEMA_VERSION,
   courseProgress,
   courseSpan,
+  findLesson,
   flattenLessons,
   intakeSummary,
+  LIMITS,
+  lessonContext,
   nextLesson,
   normalizeBlueprint,
   normalizeLesson,
@@ -24,7 +29,9 @@ import {
 import { assertId, newId } from '../core/ids.js'
 import { extractJson } from '../core/json-extract.js'
 import { bindBlueprint, keepSources, lessonQuery, sourceIndex, sourcesOf, stripSources } from '../core/lesson-sources.js'
+import { daysBetween, toDay } from '../core/planner.js'
 import { deckStatus } from '../core/srs.js'
+import { courseSkeleton, isSystemCourse, keepTicks, normalizeSkeleton, pendingUnits, skeletonFields, skeletonOf, skeletonOverflow, unitLessonCap, withPrerequisites, writtenBefore } from '../core/syllabus.js'
 import { formatPassages, spreadPassages } from '../core/retrieval.js'
 import { mentionedPages, readPages, scrubBlueprint, scrubDeep, scrubItem } from '../core/citations.js'
 import { COURSE_MATERIALS, emptyProgress, materialImages, materialPassages, materialsSummary, readLearner, readMaterials, readProgress, sourcing } from './context.js'
@@ -32,10 +39,15 @@ import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
 import { createMistakes } from './mistakes.js'
 import { createPictures } from './pictures.js'
-import { blueprintPrompt, detectLanguage, materialsRevisePrompt, practicePrompt, projectsPrompt, questionnairePrompt, revisePrompt, reworkPrompt } from './prompts.js'
+import { blueprintPrompt, bridgeLessonPrompt, detectLanguage, materialsRevisePrompt, practicePrompt, projectsPrompt, questionnairePrompt, revisePrompt, reviseRoutePrompt, reworkPrompt, skeletonPrompt, skeletonRevisePrompt, unitPrompt } from './prompts.js'
 
 const TIMELINES = ['intensive', 'balanced', 'relaxed']
-const SIZES = ['auto', 'short', 'standard', 'full']
+const SIZES = ['auto', 'short', 'standard', 'full', 'system']
+// Units of a 系统课 written out at the same time.
+const UNIT_WORKERS = 3
+// A course with more lessons than this is changed unit by unit, like a 系统课:
+// rewriting all of it in one answer would be slow and could stop at the limit.
+const LARGE_COURSE = 60
 // How long removing a course waits for its cancelled jobs to stop writing.
 const REMOVE_WAIT_MS = 5000
 // A start no process here knows of is given up after this long: writing the
@@ -265,6 +277,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         weeklyMinutes: clampMinutes(weeklyMinutes),
         deadline: /^\d{4}-\d{2}-\d{2}$/u.test(String(deadline ?? '')) ? deadline : null,
       }
+      // A 系统课 is set out as a skeleton of units first.
+      if (settings.size === 'system') return designSkeleton(api, { course, intake, answers: cleanAnswers, materials, profile, settings })
       api.progress(0, 0, 'blueprint')
       // Lessons name the contents entries of the materials they teach from.
       const plan = sourcing(materials, course.language)
@@ -283,6 +297,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
           timeline: settings.timeline,
           size: settings.size,
           weeklyMinutes: settings.weeklyMinutes,
+          hours: hoursUntil(settings, now()),
           sources: intake.research?.sources,
           sourcing: plan,
         }),
@@ -301,12 +316,295 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     }, { key: `blueprint:${courseId}`, meta: { courseId } })
   }
 
+  // ── 系统课 ──────────────────────────────────────────────────────────────
+
+  // Step 2 of a 系统课: answers → a skeleton of units, read against the
+  // syllabi and textbook contents the research found (read in full here).
+  async function designSkeleton(api, { course, intake, answers, materials, profile, settings }) {
+    const sources = intake.research?.sources ?? []
+    let pages = []
+    if (sources.length && research?.pages) {
+      api.progress(0, 0, 'reading')
+      pages = await research.pages({ sources, signal: api.signal })
+    }
+    api.progress(0, 0, 'skeleton')
+    const plan = sourcing(materials, course.language)
+    const skeleton = await generateJson(llm, {
+      purpose: 'teach',
+      prompt: skeletonPrompt({
+        goal: course.goal,
+        language: course.language,
+        intake: intakeSummary(intake.questionnaire, answers),
+        materialsSummary: materialsSummary(materials, { refs: plan.refs }),
+        profile,
+        sources,
+        pages,
+        weeklyMinutes: settings.weeklyMinutes,
+        deadline: settings.deadline,
+      }),
+      images: llm.supportsImages?.('teach') ? await materialImages(store, materials) : undefined,
+      maxTokens: 12000,
+      whole: true,
+      signal: api.signal,
+      onText: streamCounter('"lessons"', count => api.progress(count, 0, 'skeleton')),
+      normalize: raw => {
+        const value = normalizeSkeleton(raw, { language: course.language })
+        const over = skeletonOverflow(value)
+        if (over) throw new Error(`The skeleton plans ${over.lessons} lessons in ${over.units} units, and a course holds at most ${LIMITS.lessons} lessons in ${LIMITS.units} units (a prerequisite unit included). Plan within that.`)
+        return value
+      },
+    })
+    const next = {
+      ...course,
+      ...skeletonFields(skeleton),
+      language: course.language,
+      scope: 'system',
+      units: [],
+      status: 'skeleton',
+      settings,
+      ...(sources.length ? { sources } : {}),
+      ...(pages.length ? { pages: pages.map(page => ({ url: page.url, title: page.title })) } : {}),
+    }
+    await saveCourse(next)
+    return { course: next }
+  }
+
+  // A skeleton is the learner's to change until its units are written out.
+  async function skeletonCourse(courseId) {
+    const course = await readCourse(courseId)
+    if (course.status !== 'skeleton' || !course.skeleton) throw new TutorError('no-skeleton', 'This course has no skeleton to change')
+    if (course.units?.length) throw new TutorError('skeleton-locked', 'Its units are being written out, so the skeleton is fixed now')
+    return course
+  }
+
+  // Edits on the skeleton page: titles, units and their lesson counts, and
+  // what the learner ticked as known.
+  async function saveSkeleton({ courseId, skeleton }) {
+    const course = await skeletonCourse(courseId)
+    let normalized
+    try {
+      normalized = normalizeSkeleton({ ...skeleton, projects: skeleton?.projects ?? course.projects }, { language: course.language })
+    } catch {
+      throw new TutorError('invalid', 'A skeleton needs at least one unit')
+    }
+    if (skeletonOverflow(normalized)) throw new TutorError('outline-too-big', 'The skeleton plans more than a course can hold')
+    const next = { ...course, ...skeletonFields(normalized), language: course.language }
+    await saveCourse(next)
+    return { course: next }
+  }
+
+  // A change to the skeleton in words, proposed for the learner to apply.
+  function reviseSkeleton({ courseId, instruction }) {
+    const request = text(instruction, 1500)
+    if (!request) throw new TutorError('empty-change', 'Describe the change you want')
+    return jobs.start('craft/revise', async api => {
+      const course = await skeletonCourse(courseId)
+      api.progress(0, 0, 'skeleton')
+      const current = courseSkeleton(course)
+      const revised = await generateJson(llm, {
+        purpose: 'teach',
+        prompt: skeletonRevisePrompt({ skeleton: current, instruction: request, language: course.language }),
+        maxTokens: 8000,
+        whole: true,
+        signal: api.signal,
+        normalize: raw => {
+          const value = keepTicks(current, normalizeSkeleton({ ...raw, projects: raw?.projects ?? current.projects }, { language: course.language }))
+          if (skeletonOverflow(value)) throw new TutorError('outline-too-big', 'The change would plan more than a course can hold')
+          return value
+        },
+      })
+      const proposal = { instruction: request, at: stamp(), skeleton: revised }
+      await store.writeJson(store.paths.proposal(courseId), proposal)
+      return { course, proposal }
+    }, { key: `blueprint:${courseId}`, meta: { courseId } })
+  }
+
+  // Step 3 of a 系统课: each unit of the skeleton written out on its own, a
+  // few at a time, each saved as soon as it is written. A stop (cancelled, or
+  // a unit that failed) keeps what is written; starting again writes the
+  // rest. The skeleton is fixed from the first unit on, with the 先修 unit
+  // first when the learner unticked something.
+  function expand({ courseId }) {
+    assertId(courseId, 'crs')
+    return jobs.start('craft/expand', async api => {
+      let course = await readCourse(courseId)
+      if (course.status !== 'skeleton' || !course.skeleton) throw new TutorError('no-skeleton', 'This course has no skeleton to write out')
+      if (!course.units?.length) {
+        if (skeletonOverflow(courseSkeleton(course))) throw new TutorError('outline-too-big', 'The skeleton plans more than a course can hold')
+        course = { ...course, skeleton: { units: withPrerequisites(courseSkeleton(course)).units }, units: [] }
+        await saveCourse(course)
+      }
+      const materials = await readMaterials(store, course.materialIds ?? [])
+      const unitSources = { plan: sourcing(materials, course.language), index: sourceIndex(materials) }
+      unitSources.summary = unitSources.plan.refs ? materialsSummary(materials, { refs: unitSources.plan.refs }) : ''
+      unitSources.listed = new Set(mentionedPages(unitSources.summary))
+      const total = course.skeleton.units.length
+      const queue = pendingUnits(course)
+      let done = total - queue.length
+      const show = current => {
+        api.progress(done, total, 'expand')
+        api.preview(blueprintOutline({ title: current.title, units: current.units }))
+      }
+      show(course)
+      let saving = Promise.resolve()
+      let failure = null
+      const worker = async () => {
+        while (queue.length && !failure) {
+          api.signal.throwIfAborted()
+          const unit = queue.shift()
+          try {
+            const written = await writeUnit({ course: await readCourse(courseId), unit, sources: unitSources, signal: api.signal })
+            saving = saving.then(async () => {
+              const current = await readCourse(courseId)
+              const order = current.skeleton.units.map(entry => entry.id)
+              current.units = [...(current.units ?? []).filter(entry => entry.id !== written.id), written].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+              await saveCourse(current)
+              done += 1
+              show(current)
+            })
+            await saving
+          } catch (error) {
+            if (api.signal.aborted) throw error
+            failure ??= error
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(UNIT_WORKERS, queue.length)) }, worker))
+      await saving
+      if (failure) throw failure
+      // Every unit is written: the course is an outline to edit and confirm.
+      const next = { ...(await readCourse(courseId)), status: 'blueprint' }
+      await saveCourse(next)
+      return { course: next }
+    }, { key: `blueprint:${courseId}`, meta: { courseId } })
+  }
+
+  // One unit of `course` (its skeleton has the unit) written out, or written
+  // again: `current` holds its lessons as they are and `change` what to
+  // change, for a revision. cap: the most lessons it may have. Returns the
+  // normalized unit, with the skeleton unit's id.
+  async function writeUnit({ course, unit, sources, signal, current, change, cap }) {
+    const skeleton = { units: course.skeleton?.units?.length ? course.skeleton.units : skeletonOf(course).units }
+    const unitIndex = skeleton.units.findIndex(entry => entry.id === unit.id)
+    const most = cap ?? unitLessonCap(course, unit.id)
+    const known = (course.assumed ?? []).filter(item => item.known !== false).map(item => item.name)
+    return generateJson(llm, {
+      purpose: 'teach',
+      prompt: unitPrompt({ course, skeleton, unitIndex, known, written: writtenBefore(course, unit.id), cap: most, current, change, sourcing: sources.plan, materials: sources.summary, language: course.language }),
+      maxTokens: 12000,
+      whole: true,
+      signal,
+      normalize: raw => {
+        const shaped = [{ id: unit.id, title: unit.title, summary: unit.summary, objectives: unit.objectives, prerequisite: unit.prerequisite === true, lectures: Array.isArray(raw?.lectures) ? raw.lectures : [] }]
+        const overflow = outlineOverflow(shaped)
+        if (overflow?.crowded?.length) throw new Error(overflowProblem(overflow))
+        const lessons = shaped[0].lectures.reduce((sum, lecture) => sum + (Array.isArray(lecture?.lessons) ? lecture.lessons.length : 0), 0)
+        if (!lessons) throw new Error('No lessons came back: write the unit\'s lectures and lessons.')
+        if (lessons > most) throw new Error(`The unit has ${lessons} lessons; write it in at most ${most}.`)
+        const written = scrubBlueprint(normalizeBlueprint(bindBlueprint({ units: shaped }, sources.index), { language: course.language }), sources.listed)
+        return written.units[0]
+      },
+    })
+  }
+
+  // A change in words to a 系统课 or a large course: the teacher first says
+  // which units it touches, then only those are written again (or added),
+  // and the rest is kept as it is. The result is a proposal, as for any
+  // revision.
+  async function reviseByUnits(api, course, request) {
+    api.progress(0, 0, 'blueprint')
+    const outline = course.units.map((unit, index) => `${index}: ${unit.title}${unit.prerequisite ? ' (prerequisites)' : ''} — ${unit.lectures.flatMap(lecture => lecture.lessons).map(lesson => lesson.title).join('; ')}`).join('\n')
+    const route = await generateJson(llm, {
+      purpose: 'teach',
+      prompt: reviseRoutePrompt({ outline, instruction: request, language: course.language }),
+      maxTokens: 3000,
+      signal: api.signal,
+      normalize: raw => routeOf(raw, course.units.length),
+    })
+    const derived = skeletonOf(course)
+    const removed = new Set(route.remove)
+    // The skeleton after the change: units kept, with the new ones in place.
+    const planned = []
+    derived.units.forEach((unit, index) => {
+      if (index === 0) planned.push(...route.add.filter(entry => entry.after < 0).map(entry => entry.unit))
+      if (!removed.has(index)) planned.push(unit)
+      planned.push(...route.add.filter(entry => entry.after === index).map(entry => entry.unit))
+    })
+    const rewrite = new Map(route.units.filter(entry => !removed.has(entry.index)).map(entry => [course.units[entry.index].id, entry.change]))
+    const added = new Set(route.add.map(entry => entry.unit.id))
+    const working = { ...course, skeleton: { units: planned }, units: course.units.filter((unit, index) => !removed.has(index)) }
+    const materials = await readMaterials(store, course.materialIds ?? [])
+    const plan = sourcing(materials, course.language)
+    const sources = { plan, index: sourceIndex(materials) }
+    sources.summary = plan.refs ? materialsSummary(materials, { refs: plan.refs }) : ''
+    sources.listed = new Set([...mentionedPages(sources.summary), ...mentionedPages(JSON.stringify(stripSources(course.units)))])
+    const targets = planned.filter(unit => rewrite.has(unit.id) || added.has(unit.id))
+    let done = 0
+    api.progress(done, targets.length, 'blueprint')
+    const rewritten = new Map()
+    const queue = [...targets]
+    const room = LIMITS.lecturesPerUnit * LIMITS.lessonsPerLecture
+    const worker = async () => {
+      while (queue.length) {
+        api.signal.throwIfAborted()
+        const unit = queue.shift()
+        const existing = working.units.find(entry => entry.id === unit.id)
+        const others = working.units.filter(entry => entry.id !== unit.id).reduce((sum, entry) => sum + entry.lectures.reduce((count, lecture) => count + lecture.lessons.length, 0), 0) + planned.filter(entry => added.has(entry.id) && entry.id !== unit.id).reduce((sum, entry) => sum + entry.lessons, 0)
+        const cap = existing ? Math.max(1, Math.min(room, LIMITS.lessons - others)) : undefined
+        const current = existing ? JSON.stringify(stripSources([existing])[0].lectures.map(lecture => ({ title: lecture.title, lessons: lecture.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, concepts: lesson.concepts.map(concept => concept.name), requires: lesson.requires ?? [], estMinutes: lesson.estMinutes, depth: lesson.depth })) }))) : undefined
+        rewritten.set(unit.id, await writeUnit({ course: working, unit, sources, signal: api.signal, current, change: rewrite.get(unit.id), cap }))
+        done += 1
+        api.progress(done, targets.length, 'blueprint')
+      }
+    }
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(UNIT_WORKERS, queue.length)) }, worker))
+    const units = planned.map(unit => rewritten.get(unit.id) ?? working.units.find(entry => entry.id === unit.id)).filter(Boolean)
+    const blueprint = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units, projects: course.projects, ...(isSystemCourse(course) ? { scope: 'system', assumed: course.assumed ?? [] } : {}) }
+    const overflow = outlineOverflow(units)
+    if (overflow?.total) throw new TutorError('outline-too-big', 'The change would make the course bigger than a course can be')
+    const revised = keepSources(course, normalizeBlueprint(blueprint, { language: course.language }))
+    revised.projects = revised.projects.map(project => ({ ...project, unitId: revised.units.some(unit => unit.id === project.unitId) ? project.unitId : revised.units[revised.units.length - 1].id }))
+    const proposal = { instruction: request, at: stamp(), blueprint: revised }
+    await store.writeJson(store.paths.proposal(course.id), proposal)
+    return { course, proposal }
+  }
+
+  // 补一讲: a lesson that teaches an idea a lesson builds on and nothing
+  // before it taught (see prerequisiteGaps), to go right before it. Nothing
+  // is saved: the editor shows it as an unsaved edit, like a split.
+  function bridgeLesson({ courseId, lessonId, idea }) {
+    assertId(courseId, 'crs')
+    assertId(lessonId, 'les')
+    const name = text(idea, 80)
+    if (!name) throw new TutorError('invalid', 'Name the idea to teach')
+    return jobs.start('craft/bridge', async api => {
+      const course = await readCourse(courseId)
+      const row = findLesson(course, lessonId)
+      if (!row) throw new TutorError('not-found', 'Lesson not found')
+      const lesson = await generateJson(llm, {
+        purpose: 'teach',
+        prompt: bridgeLessonPrompt({ course, unit: row.unit, lecture: row.lecture, lesson: row.lesson, idea: name, before: lessonContext(course, lessonId).before, language: course.language }),
+        maxTokens: 2000,
+        signal: api.signal,
+        normalize: raw => {
+          const written = normalizeLesson({ ...raw, id: undefined, sources: row.lesson.sources, terms: row.lesson.terms })
+          if (!written) throw new Error('Return one lesson with a title.')
+          // It teaches the idea by that name, so the lesson after it no longer lacks it.
+          if (!written.concepts.some(concept => concept.name === name)) written.concepts = [{ id: newId('cpt'), name }, ...written.concepts].slice(0, LIMITS.concepts)
+          return written
+        },
+      })
+      return { lesson }
+    }, { key: `bridge:${courseId}:${lessonId}`, meta: { courseId } })
+  }
+
   function revise({ courseId, instruction }) {
     const request = text(instruction, 1500)
     if (!request) throw new TutorError('empty-change', 'Describe the change you want')
     return jobs.start('craft/revise', async api => {
       const course = await readCourse(courseId)
-      if (!course.units) throw new TutorError('no-blueprint', 'There is no blueprint to revise yet')
+      if (!course.units?.length || course.status === 'skeleton') throw new TutorError('no-blueprint', 'There is no blueprint to revise yet')
+      if (isSystemCourse(course) || flattenLessons(course).length > LARGE_COURSE) return reviseByUnits(api, course, request)
       const current = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units: stripSources(course.units), projects: course.projects }
       const materials = await readMaterials(store, course.materialIds ?? [])
       const plan = sourcing(materials, course.language)
@@ -381,6 +679,13 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
   async function applyProposal({ courseId }) {
     const course = await readCourse(courseId)
     const proposal = await store.readJson(store.paths.proposal(courseId), null)
+    if (proposal?.skeleton?.units && course.status === 'skeleton') {
+      await skeletonCourse(courseId)
+      const next = { ...course, ...skeletonFields(proposal.skeleton), language: course.language }
+      await saveCourse(next)
+      await store.removeDir(store.paths.proposal(courseId))
+      return { course: next }
+    }
     if (!proposal?.blueprint?.units) throw new TutorError('no-proposal', 'There is no proposed change')
     // Lessons the revision kept have the same ids, so their progress stays;
     // materials it was made from join the course.
@@ -609,7 +914,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     return summary(course.id)
   }
 
-  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, writeLecturePractice, confirm, update, remove, exportPack, importPack })
+  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, writeLecturePractice, confirm, update, remove, exportPack, importPack })
 }
 
 function sanitizeAnswers(questionnaire, answers) {
@@ -623,6 +928,46 @@ function sanitizeAnswers(questionnaire, answers) {
     if (choice.length || other) clean[question.id] = { choice, other }
   }
   return clean
+}
+
+// Which units a change in words touches (see reviseByUnits): indexes checked
+// against the course's `count` units, new units shaped like a skeleton's.
+function routeOf(raw, count) {
+  const index = value => {
+    const number = Math.round(Number(value))
+    return Number.isInteger(number) && number >= 0 && number < count ? number : null
+  }
+  const seen = new Set()
+  const units = []
+  for (const entry of Array.isArray(raw?.units) ? raw.units : []) {
+    const at = index(entry?.index)
+    const change = text(entry?.change, 600)
+    if (at === null || !change || seen.has(at)) continue
+    seen.add(at)
+    units.push({ index: at, change })
+  }
+  const add = (Array.isArray(raw?.add) ? raw.add : []).slice(0, 6).map(entry => {
+    let unit
+    try {
+      unit = normalizeSkeleton({ units: [{ ...entry, id: undefined }] }).units[0]
+    } catch {
+      return null
+    }
+    const after = Math.round(Number(entry?.after))
+    return { after: Number.isInteger(after) ? Math.min(count - 1, Math.max(-1, after)) : count - 1, unit }
+  }).filter(Boolean)
+  const remove = [...new Set((Array.isArray(raw?.remove) ? raw.remove : []).map(index).filter(value => value !== null))]
+  if (remove.length >= count && !add.length) throw new Error('Keep at least one unit.')
+  return { units, add, remove }
+}
+
+// The hours of study left before a course's deadline at its weekly pace, or
+// null without one: they bound how big a broad course is designed.
+function hoursUntil(settings, today) {
+  if (!settings.deadline) return null
+  const days = daysBetween(toDay(today), settings.deadline) + 1
+  if (days <= 0) return null
+  return Math.max(1, Math.round(((days / 7) * (settings.weeklyMinutes ?? 180)) / 60))
 }
 
 function clampMinutes(value) {

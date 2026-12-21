@@ -2,6 +2,23 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **系统课: a whole subject as a university course or a textbook covers it.** A new course size plans 60–200 lessons, as many as the subject needs, without merging ideas to save lessons. With web research on, the teacher also reads a few syllabi and textbook contents pages it found.
+- **The skeleton comes first.** The teacher lays out every unit with what it covers, its key points and about how many lessons it needs, for you to rename, reorder, remove, add, give more or fewer lessons, or change in a sentence (shown as a proposal first). It shows how many hours the course takes and how many weeks at your weekly time, and warns when that runs past your deadline.
+- **默认你已掌握.** The skeleton lists what the course takes for granted, such as high-school physics or C pointers. What you untick is taught first, in a 先修 unit at the start.
+- **Units written out one by one.** The teacher writes each unit lesson by lesson, a few at a time, while the outline grows as a mind map. A stop keeps the units already written, and 继续展开 writes the rest without rewriting them.
+- **Gaps you can see.** Every lesson of a 系统课 records the ideas it builds on. A lesson that builds on something no earlier lesson taught, and that you did not say you know, is flagged in the outline editor, and 补一讲 writes a lesson for it, to go right before.
+- **Lessons taught as thoroughly as a textbook.** A 系统课 lesson takes 20–30 minutes on a longer board: precise definitions and notation, a reason for each derivation step, at least two worked examples from routine to harder, common mistakes, and circuits, timing diagrams or code where the subject has them. Its board is thought through before it is written, so a lesson opened cold starts after a minute or two; one prepared after the lesson before it is usually ready.
+
+### Changed
+
+- **Large courses change unit by unit.** Changing a 系统课 or a course of more than 60 lessons in a sentence first works out which units the change touches, then rewrites only those; the rest, and your progress in kept lessons, stay as they are.
+- **A course can hold 24 units and 240 lessons** (it was 12 and 120).
+- **Pace and time.** The pace choices no longer promise a length (约 6 周, 约 3 个月). Every blueprint shows how many hours its lessons take and the weeks that is at your weekly time, and a course sized by the teacher takes the study time before your deadline into account.
+
 ## 1.21.2 - 2026-12-21
 
 ### Fixed

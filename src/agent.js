@@ -112,7 +112,7 @@ export function apply(ctx) {
     description: 'Design a personal, structured course in Aha Tutor (units, lessons, practice, projects) for a learning goal. Starts the blueprint and returns at once; the learner reviews and confirms it in Aha.',
     parameters: {
       goal: { type: 'string', required: true, description: 'The learning goal with the learner\'s context: why, current level, constraints' },
-      timeline: { type: 'string', enum: TIMELINES, description: 'intensive (~6 weeks), balanced (~3 months, default) or relaxed (no deadline)' },
+      timeline: { type: 'string', enum: TIMELINES, description: 'intensive (essentials first), balanced (default) or relaxed (no deadline)' },
       weeklyMinutes: { type: 'integer', description: 'Study time per week in minutes' },
     },
     output: {

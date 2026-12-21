@@ -24,7 +24,7 @@ export function CourseCard({ emoji, title, subtitle, menu, onOpen, children }) {
 // next one; a course still being made says what it waits for.
 export function CourseStatus({ course }) {
   const { t } = useApp()
-  if (course.status !== 'ready') return <span className="aha-tag">{course.status === 'intake' ? t('statusIntake') : t('statusBlueprint')}</span>
+  if (course.status !== 'ready') return <span className="aha-tag">{course.status === 'intake' ? t('statusIntake') : course.status === 'skeleton' ? t('statusSkeleton') : t('statusBlueprint')}</span>
   const done = t('lessonsCount', course.progress)
   const line = course.next ? `${done} · ${t('nextUp', { title: course.next.title })}` : done
   return <>

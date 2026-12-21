@@ -29,6 +29,8 @@ export function exportCoursePack({ course, progress, boards = {}, practice = {},
       goal: course.goal,
       units: course.units,
       projects: course.projects,
+      // A 系统课 stays one, with what it takes for granted (see syllabus.js).
+      ...(course.scope === 'system' ? { scope: 'system', assumed: course.assumed ?? [] } : {}),
     },
     boards,
     practice,

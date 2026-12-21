@@ -166,6 +166,14 @@ a.aha-btn{text-decoration:none}
 .aha-lesson:hover{background:var(--aha-soft)}
 .aha-lesson input{flex:1;border:1px solid transparent;background:transparent;color:inherit;font:inherit;padding:2px 6px;border-radius:6px}
 .aha-lesson input:focus{border-color:var(--aha-border);outline:none;background:var(--aha-surface)}
+.aha-tag[data-tone=brand]{background:color-mix(in srgb,var(--aha-brand) 14%,transparent);color:var(--aha-brand)}
+.aha-tag[data-tone=ok]{background:color-mix(in srgb,var(--aha-ok) 14%,transparent);color:var(--aha-ok)}
+.aha-unit[data-prerequisite=true]{border-style:dashed}
+.aha-stepper{display:inline-flex;align-items:center;gap:2px;flex:none;color:var(--aha-muted);font-size:${px(13.5)};white-space:nowrap}
+.aha-assumed{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:6px 14px}
+.aha-assumedItem{display:flex;align-items:flex-start;gap:8px;padding:4px 2px;cursor:pointer}
+.aha-assumedItem input{margin-top:3px;flex:none}
+.aha-gap{flex-basis:100%;display:flex;flex-direction:column;gap:4px;padding:2px 0 2px 17px;color:#b7791f;font-size:${px(13.5)}}
 .aha-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;background:var(--aha-border)}
 .aha-dot[data-state=learning]{background:#e0a21e}.aha-dot[data-state=done]{background:var(--aha-ok)}
 .aha-meter{display:inline-flex;gap:2px}.aha-meter i{width:6px;height:10px;border-radius:2px;background:var(--aha-border)}.aha-meter i[data-on=true]{background:var(--aha-ok)}

@@ -10,10 +10,14 @@ export const COURSE_SCHEMA_VERSION = 1
 export const LIMITS = Object.freeze({
   questions: 6,
   options: 5,
-  units: 12,
+  units: 24,
   lecturesPerUnit: 8,
   lessonsPerLecture: 8,
-  lessons: 120,
+  lessons: 240,
+  // Ideas a lesson builds on (see prerequisiteGaps in syllabus.js).
+  requires: 6,
+  // What a 系统课 takes for granted that the learner knows (see syllabus.js).
+  assumed: 16,
   objectives: 5,
   concepts: 6,
   projects: 3,
@@ -125,6 +129,9 @@ function keepId(value, prefix) {
   return typeof value === 'string' && new RegExp(`^${prefix}_[a-z0-9]{6,40}$`, 'u').test(value) ? value : newId(prefix)
 }
 
+// For syllabus.js, which shapes a 系统课's skeleton the same way.
+export { emoji as courseEmoji, keepId, strings as stringList }
+
 // How a lesson treats its idea: a feel for it first, then a precise
 // statement, a derivation, its use on problems, or going beyond the basics.
 // It shapes the board and shows beside the lesson.
@@ -138,6 +145,8 @@ export function normalizeLesson(raw) {
   if (!title) return null
   const sources = normalizeSources(raw?.sources)
   const terms = normalizeTerms(raw?.terms)
+  // The ideas it builds on, by name, from earlier lessons or what the learner knows.
+  const requires = [...new Set(strings(raw?.requires ?? raw?.prerequisites, LIMITS.requires, 80))]
   return {
     id: keepId(raw?.id, 'les'),
     title,
@@ -147,6 +156,7 @@ export function normalizeLesson(raw) {
     estMinutes: minutes(raw?.estMinutes ?? raw?.minutes),
     kind: ['lesson', 'remedial', 'review', 'challenge'].includes(raw?.kind) ? raw.kind : 'lesson',
     ...(LESSON_DEPTHS.includes(raw?.depth) ? { depth: raw.depth } : {}),
+    ...(requires.length ? { requires } : {}),
     ...(sources.length ? { sources } : {}),
     ...(terms.length ? { terms } : {}),
   }
@@ -176,6 +186,8 @@ export function normalizeUnits(rawUnits) {
       summary: text(unit?.summary, 400),
       objectives: strings(unit?.objectives, LIMITS.objectives),
       lectures,
+      // A 系统课's unit for what the learner said they do not know yet.
+      ...(unit?.prerequisite === true ? { prerequisite: true } : {}),
     }
   })
 }
@@ -277,7 +289,22 @@ export function normalizeBlueprint(raw, { language } = {}) {
     language: text(raw?.language ?? language, 20) || 'zh-CN',
     units,
     projects: list(raw?.projects, LIMITS.projects, normalizeProject),
+    // A 系统课 (see syllabus.js) and what it takes for granted.
+    ...(raw?.scope === 'system' ? { scope: 'system' } : {}),
+    ...(raw?.scope === 'system' && Array.isArray(raw?.assumed) ? { assumed: normalizeAssumed(raw.assumed) } : {}),
   }
+}
+
+// What a 系统课 takes for granted, each item ticked (known) or not; an
+// unticked one is taught in the course's 先修 unit.
+export function normalizeAssumed(raw) {
+  const seen = new Set()
+  return list(raw, LIMITS.assumed, item => {
+    const name = text(typeof item === 'string' ? item : item?.name ?? item?.title, 80)
+    if (!name || seen.has(name)) return null
+    seen.add(name)
+    return { id: typeof item?.id === 'string' && /^asm_[a-z0-9]{6,40}$/u.test(item.id) ? item.id : newId('asm'), name, detail: text(item?.detail ?? item?.description, 160), known: item?.known !== false }
+  })
 }
 
 // The main title of "主标题：副标题" / "Title: subtitle", for compact labels.

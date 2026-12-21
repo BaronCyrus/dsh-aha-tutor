@@ -586,3 +586,35 @@ export function MasteryMeter({ value, stage, label }) {
 export function copyText(textValue) {
   return navigator.clipboard?.writeText(textValue).catch(() => undefined)
 }
+
+// A course still being made (questions, skeleton or blueprint) is deleted from its
+// pages through ⋯; the host stops whatever it is writing first.
+export function DraftMenu({ course }) {
+  const { api, t, navigate, toast } = useApp()
+  const [asking, setAsking] = useState(false)
+  if (course.status === 'ready') return null
+  async function remove() {
+    setAsking(false)
+    try {
+      await api.call('course/remove', { courseId: course.id })
+      toast(t('courseDeleted', { title: courseName(course) }))
+      navigate('courses', {}, { replace: true })
+    } catch (failure) {
+      toast(errorText(t, failure))
+    }
+  }
+  return <>
+    <MoreMenu items={[{ label: t('deleteCourse'), danger: true, onSelect: () => setAsking(true) }]} />
+    {asking ? <Confirm danger text={t('deleteConfirm', { title: courseName(course) })} onCancel={() => setAsking(false)} onConfirm={remove} /> : null}
+  </>
+}
+
+// ↑ ↓ ✕ for a row of an outline being edited.
+export function RowTools({ onUp, onDown, onRemove }) {
+  const { t } = useApp()
+  return <span className="aha-row" style={{ gap: 2, flexWrap: 'nowrap' }}>
+    <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onUp} title={t('moveUp')} aria-label={t('moveUp')}>↑</button>
+    <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onDown} title={t('moveDown')} aria-label={t('moveDown')}>↓</button>
+    <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onRemove} title={t('remove')} aria-label={t('remove')}>✕</button>
+  </span>
+}

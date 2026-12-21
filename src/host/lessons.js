@@ -18,6 +18,7 @@ import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
 import { createConceptState, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
 import { createCard, isDue, review } from '../core/srs.js'
+import { isSystemCourse } from '../core/syllabus.js'
 import { allChunks, masteryFor, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
@@ -112,6 +113,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     // What the learner said they know when the course was designed, so the
     // board neither repeats it nor assumes more.
     const intake = await store.readJson(store.paths.intake(course.id), null)
+    const system = isSystemCourse(course)
     const prompt = lessonPrompt({
       course,
       unit: row.unit,
@@ -125,12 +127,18 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       answers: text(intakeSummary(intake?.questionnaire, intake?.answers), 1500),
       directive: taught ?? undefined,
       style,
+      system,
+      known: system ? (course.assumed ?? []).filter(item => item.known !== false).map(item => item.name) : undefined,
     })
     const board = await generateSteps(llm, {
       purpose: 'teach',
-      effort: 'lowest',
+      // A 系统课's longer, more rigorous board is thought through first, at
+      // the lightest effort that still thinks; other boards do not think.
+      effort: system ? 'low' : 'lowest',
       prompt,
-      maxTokens: 14000,
+      // A 系统课 lesson of 30 minutes runs to 20-odd steps after thinking
+      // that alone took 60k characters (DeepSeek-V4.1-Flash, 2026-12-21).
+      maxTokens: system ? 32000 : 14000,
       signal,
       conceptIds: row.lesson.concepts.map(concept => concept.id),
       onStep,

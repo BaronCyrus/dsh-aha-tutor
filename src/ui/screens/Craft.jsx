@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { blueprintDiff, diffIsEmpty, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
-import { Confirm, courseName, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, MoreMenu, SourceList, Spinner } from '../components.jsx'
+import { Confirm, DraftMenu, ErrorLine, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner } from '../components.jsx'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
+import { isSystemCourse, prerequisiteGaps } from '../../core/syllabus.js'
+import { EstimateLine, Skeleton } from './Skeleton.jsx'
 
 const PACES = [['intensive', 'paceIntensive', 'paceIntensiveHint'], ['balanced', 'paceBalanced', 'paceBalancedHint'], ['relaxed', 'paceRelaxed', 'paceRelaxedHint']]
-const SIZES = [['auto', 'sizeAuto', 'sizeAutoHint'], ['short', 'sizeShort', 'sizeShortHint'], ['standard', 'sizeStandard', 'sizeStandardHint'], ['full', 'sizeFull', 'sizeFullHint']]
+const SIZES = [['auto', 'sizeAuto', 'sizeAutoHint'], ['short', 'sizeShort', 'sizeShortHint'], ['standard', 'sizeStandard', 'sizeStandardHint'], ['full', 'sizeFull', 'sizeFullHint'], ['system', 'sizeSystem', 'sizeSystemHint']]
 const WEEKLY = [60, 120, 180, 300, 420, 600]
 
 // Course crafting: intake questions → blueprint (edit / revise) → confirm.
@@ -84,29 +86,8 @@ function CraftCourse({ courseId, edit, add }) {
   if (course.status === 'intake') {
     return <Intake course={course} intake={detail.value.intake} job={job} starting={Boolean(detail.value.jobs?.questions)} onDone={() => detail.reload()} />
   }
+  if (course.status === 'skeleton') return <Skeleton course={course} proposal={detail.value.proposal} job={job} onChange={() => detail.reload()} />
   return <Blueprint course={course} proposal={detail.value.proposal} progress={detail.value.progress} boards={detail.value.ready?.boards ?? []} job={job} onChange={() => detail.reload()} adding={add} />
-}
-
-// A course still being made (questions or blueprint) is deleted from its
-// pages through ⋯; the host stops whatever it is writing first.
-function DraftMenu({ course }) {
-  const { api, t, navigate, toast } = useApp()
-  const [asking, setAsking] = useState(false)
-  if (course.status === 'ready') return null
-  async function remove() {
-    setAsking(false)
-    try {
-      await api.call('course/remove', { courseId: course.id })
-      toast(t('courseDeleted', { title: courseName(course) }))
-      navigate('courses', {}, { replace: true })
-    } catch (failure) {
-      toast(errorText(t, failure))
-    }
-  }
-  return <>
-    <MoreMenu items={[{ label: t('deleteCourse'), danger: true, onSelect: () => setAsking(true) }]} />
-    {asking ? <Confirm danger text={t('deleteConfirm', { title: courseName(course) })} onCancel={() => setAsking(false)} onConfirm={remove} /> : null}
-  </>
 }
 
 // starting: the questions are still being written (the draft's start job);
@@ -139,7 +120,7 @@ function Intake({ course, intake, job, starting, onDone }) {
 
   if (job.running) {
     if (starting) return <div className="aha-page"><h2 className="aha-title">{course.goal}</h2><JobProgress progress={job.progress} label={job.progress?.label === 'research' ? t('researching') : t('thinkingQuestions')} onCancel={job.cancel} /></div>
-    return <BuildLog course={course} job={job} research={intake?.research} />
+    return <BuildLog course={course} job={job} research={intake?.research} system={size === 'system'} />
   }
 
   return <div className="aha-page">
@@ -202,19 +183,24 @@ function ResearchNote({ research }) {
 }
 
 // While the blueprint is written: what the teacher is doing, and the outline
-// growing as a mind map that follows what is written last.
-function BuildLog({ course, job, research }) {
+// growing as a mind map that follows what is written last. A 系统课 (system)
+// reads syllabi first and plans its units only: the skeleton page follows.
+function BuildLog({ course, job, research, system: chosen = false }) {
   const { t } = useApp()
   const units = job.preview?.units ?? []
   const tree = useMemo(() => outlineTree(job.preview, course.goal), [job.preview, course.goal])
   const lessons = units.reduce((sum, unit) => sum + unit.lectures.reduce((count, lecture) => count + lecture.lessons.length, 0), 0)
-  const phase = job.progress?.label === 'materials' ? 'materials' : units.length ? 'lessons' : 'units'
+  const label = job.progress?.label
+  // A page opened while the skeleton is planned knows it by the job's progress.
+  const system = chosen || label === 'reading' || label === 'skeleton'
+  const phase = label === 'materials' ? 'materials' : system ? (label === 'skeleton' ? 'skeleton' : label === 'reading' ? 'reading' : 'answers') : units.length ? 'lessons' : 'units'
   const steps = [
     ...(research?.sources?.length ? [['research', t('buildResearch', { count: research.sources.length })]] : []),
     ['answers', t('buildAnswers')],
     ...(course.materialIds?.length ? [['materials', t('buildMaterials')]] : []),
-    ['units', t('buildUnits')],
-    ['lessons', lessons ? t('buildLessonsSoFar', { count: lessons }) : t('buildLessons')],
+    ...(system
+      ? [...(research?.sources?.length ? [['reading', t('buildReading')]] : []), ['skeleton', job.progress?.done ? t('buildSkeletonSoFar', { count: job.progress.done }) : t('buildSkeleton')]]
+      : [['units', t('buildUnits')], ['lessons', lessons ? t('buildLessonsSoFar', { count: lessons }) : t('buildLessons')]]),
   ]
   const at = steps.findIndex(([key]) => key === phase)
   return <div className="aha-page">
@@ -300,6 +286,9 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   const [flash, setFlash] = useState(null)
   const tree = useRef(null)
   const rework = useJob()
+  // 补一讲: a lesson for an idea a lesson builds on that nothing before taught.
+  const bridge = useJob()
+  const [bridging, setBridging] = useState(null)
   useEffect(() => {
     setUnits(cloneUnits(course.units))
     setTitle(course.title)
@@ -320,6 +309,8 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   // (a split can do that) says so and cannot be saved (the host refuses it too).
   const over = useMemo(() => outlineOverflow(units), [units])
   const lessonsFull = lessonCount >= LIMITS.lessons
+  // In a 系统课, lessons that build on what nothing before them taught.
+  const gaps = useMemo(() => (isSystemCourse(course) ? prerequisiteGaps({ ...course, units }) : {}), [course, units])
   const minutes = useMemo(() => units.reduce((sum, unit) => sum + unit.lectures.reduce((inner, lecture) => inner + lecture.lessons.reduce((acc, lesson) => acc + (lesson.estMinutes || 15), 0), 0), 0), [units])
   const diff = useMemo(() => (proposal?.blueprint?.units ? blueprintDiff(course, proposal.blueprint) : null), [course, proposal])
   // A lesson that has been started (or already has a board) has something to lose.
@@ -413,6 +404,26 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     }
   }
 
+  async function bridgeFor(lessonId, idea) {
+    setBridging(`${lessonId}:${idea}`)
+    try {
+      const result = await bridge.run('course/bridge-lesson', { courseId: course.id, lessonId, idea })
+      edit(next => {
+        for (const unit of next) {
+          for (const lecture of unit.lectures) {
+            const at = lecture.lessons.findIndex(entry => entry.id === lessonId)
+            if (at >= 0) return void lecture.lessons.splice(at, 0, result.lesson)
+          }
+        }
+      })
+      toast(t('bridgeDone'))
+    } catch {
+      // shown below
+    } finally {
+      setBridging(null)
+    }
+  }
+
   async function confirm() {
     if (dirty && !(await save())) return
     try {
@@ -451,6 +462,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
         </div>
         {course.subtitle ? <p className="aha-subtitle">{course.subtitle}</p> : null}
         <p className="aha-hint">{t('lessonsCount', { done: 0, total: lessonCount })} · {t('minutesLeft', { minutes })}</p>
+        <EstimateLine course={{ ...course, units }} />
         {over ? <p className="aha-error" role="alert">{t('outlineOver')}</p> : null}
       </div>
       <div className="aha-row">
@@ -492,7 +504,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       </form>
       {adding ? <AddMaterials course={course} job={job} onClose={() => setAdding(false)} onDone={() => { setAdding(false); onChange() }} /> : null}
     </>}
-    <ErrorLine error={error ?? job.error ?? rework.error} />
+    <ErrorLine error={error ?? job.error ?? rework.error ?? bridge.error} />
 
     <div className="aha-viewToggle" role="group" aria-label={t('outlineView')}>
       <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>{t('viewList')}</button>
@@ -502,6 +514,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       {units.map((unit, unitIndex) => <div key={unit.id ?? unitIndex} className="aha-unit">
         <div className="aha-lesson" style={{ fontWeight: 650 }}>
           <span className="aha-tag">{t('unitN', { n: unitIndex + 1 })}</span>
+          {unit.prerequisite ? <span className="aha-tag" data-tone="brand">{t('prerequisiteTag')}</span> : null}
           <input value={unit.title} onChange={event => { const value = event.currentTarget.value; edit(next => { next[unitIndex].title = value }) }} />
           <RowTools onUp={() => edit(next => { next.splice(0, next.length, ...moveIn(next, unitIndex, -1)) })} onDown={() => edit(next => { next.splice(0, next.length, ...moveIn(next, unitIndex, 1)) })} onRemove={() => askRemove(t('confirmRemoveUnit', { title: unit.title }), () => edit(next => { next.splice(unitIndex, 1) }))} />
         </div>
@@ -534,6 +547,12 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
                 </div> : null}
               </span> : null}
               <RowTools onUp={() => edit(next => { const list = next[unitIndex].lectures[lectureIndex].lessons; list.splice(0, list.length, ...moveIn(list, lessonIndex, -1)) })} onDown={() => edit(next => { const list = next[unitIndex].lectures[lectureIndex].lessons; list.splice(0, list.length, ...moveIn(list, lessonIndex, 1)) })} onRemove={() => (started(lesson) ? askRemove(t('confirmRemoveStarted', { title: lesson.title }), remove) : remove())} />
+              {lesson.id && gaps[lesson.id]?.length ? <span className="aha-gap">
+                {gaps[lesson.id].map(idea => <span key={idea} className="aha-row" style={{ gap: 6 }}>
+                  <span>⚠ {t('prereqGap', { idea })}</span>
+                  {bridging === `${lesson.id}:${idea}` ? <Spinner /> : <button type="button" className="aha-btn" data-size="sm" disabled={Boolean(bridging) || locked} onClick={() => bridgeFor(lesson.id, idea)}>{t('bridgeLesson')}</button>}
+                </span>)}
+              </span> : null}
             </div>
           })}
           <div><AddButton full={lessonsFull || lecture.lessons.length >= LIMITS.lessonsPerLecture} onClick={() => edit(next => { next[unitIndex].lectures[lectureIndex].lessons.push({ title: t('untitled'), objectives: [], concepts: [], estMinutes: 15 }) })}>+ {t('addLesson')}</AddButton></div>
@@ -555,13 +574,4 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
 function AddButton({ full, size = 'sm', onClick, children }) {
   const { t } = useApp()
   return <button type="button" className="aha-btn" data-kind="ghost" data-size={size ?? undefined} disabled={full} title={full ? t('outlineFull') : undefined} onClick={onClick}>{children}</button>
-}
-
-function RowTools({ onUp, onDown, onRemove }) {
-  const { t } = useApp()
-  return <span className="aha-row" style={{ gap: 2, flexWrap: 'nowrap' }}>
-    <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onUp} title={t('moveUp')} aria-label={t('moveUp')}>↑</button>
-    <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onDown} title={t('moveDown')} aria-label={t('moveDown')}>↓</button>
-    <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onRemove} title={t('remove')} aria-label={t('remove')}>✕</button>
-  </span>
 }

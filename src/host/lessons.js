@@ -18,7 +18,7 @@ import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
 import { createConceptState, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
 import { createCard, isDue, review } from '../core/srs.js'
-import { allChunks, masteryFor, materialPassages, readMaterials, readProfile, readProgress } from './context.js'
+import { allChunks, masteryFor, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
 import { createPapers } from './papers.js'
@@ -98,7 +98,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // out here, and null teaches it the usual way.
   async function buildBoard({ course, row, signal, onStep, onProgress, directive, style }) {
     const progress = await readProgress(store, course.id)
-    const profile = await readProfile(store)
+    const profile = await readLearner(store, course.id)
     const materials = await readMaterials(store, course.materialIds ?? [])
     const query = lessonQuery([row.lesson])
     const rows = conceptIndex(course)
@@ -258,7 +258,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     if (!request) throw new TutorError('empty-question', 'Type your question')
     return jobs.start('lesson/ask', async api => {
       const { course, lesson, board, language, materialIds } = await scopeBoard(scope)
-      const profile = await readProfile(store)
+      const profile = await readLearner(store, course?.id)
       const boardSoFar = board ? boardToPlainText(board, { uptoStep: Number(stepIndex) || 0, maxChars: 6000 }) : ''
       const passages = await askPassages({ course, lesson, materialIds, question: request })
       const allowed = pagesFor(passages.read, boardSoFar)
@@ -799,7 +799,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           misconceptions,
           passages: found.text,
           language: place.language,
-          learner: { profile: await readProfile(store) },
+          learner: { profile: await readLearner(store, course?.id) },
         }),
         maxTokens: 10000,
         signal: api.signal,

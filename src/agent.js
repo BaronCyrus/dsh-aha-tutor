@@ -173,8 +173,17 @@ export function apply(ctx) {
       if (profile.strengths.length) lines.push(`Strengths: ${profile.strengths.join('; ')}`)
       if (profile.weaknesses.length) lines.push(`Weak spots: ${profile.weaknesses.join('; ')}`)
       if (profile.preferences?.style) lines.push(`Prefers: ${profile.preferences.style}`)
-      for (const note of profile.notes.slice(-5)) lines.push(`Note: ${note.text}`)
-      for (const course of courses.slice(0, 6)) lines.push(`Course: ${course.title} — ${course.progress.percent}% done${course.next ? `, next: ${course.next.title}` : ''}`)
+      for (const note of profile.notes) lines.push(`Note: ${note}`)
+      // What the tutor noted in a course is about that course only.
+      for (const course of courses.slice(0, 6)) {
+        lines.push(`Course: ${course.title} — ${course.progress.percent}% done${course.next ? `, next: ${course.next.title}` : ''}`)
+        const noted = profile.courses[course.id]
+        if (!noted) continue
+        if (noted.goals.length) lines.push(`  Goals in this course: ${noted.goals.join('; ')}`)
+        if (noted.strengths.length) lines.push(`  Strengths in this course: ${noted.strengths.join('; ')}`)
+        if (noted.weaknesses.length) lines.push(`  Weak spots in this course: ${noted.weaknesses.join('; ')}`)
+        for (const note of noted.notes.slice(-3)) lines.push(`  Note in this course: ${note}`)
+      }
       return lines.length ? lines.join('\n') : 'Aha Tutor does not know anything about this learner yet.'
     },
   }))

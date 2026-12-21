@@ -60,7 +60,7 @@ export function apply(ctx) {
   const learner = createLearner({ store, llm, logger, mistakes, examInfo: () => exams?.planInfo() ?? [], examRemoved: change => exams?.removed(change) })
   const research = createResearch({ getWeb: () => ctx.get?.('web'), llm, logger })
   const pictures = createPictures({ store, llm, jobs })
-  const courses = createCourses({ store, llm, jobs, research, mistakes, pictures })
+  const courses = createCourses({ store, llm, jobs, research, mistakes, pictures, learner })
   const papers = createPapers({ store })
   const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers })
   exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })

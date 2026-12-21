@@ -9,7 +9,7 @@ import { pictureAsk, QUESTION_PICTURES } from '../core/pictures.js'
 import { createCard, review } from '../core/srs.js'
 import { checkRange, checkSheet, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownBoard, shownSheet } from '../core/citations.js'
 import { buildIndex, documentParts, formatPassages, materialParts, passageRange, search, snippetOf, spreadPassages } from '../core/retrieval.js'
-import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readMaterials, readProfile } from './context.js'
+import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readLearner, readMaterials } from './context.js'
 import { fieldCounter, generateJson, generateSteps, generateText, TutorError } from './generate.js'
 import { createFolders } from './folders.js'
 import { waitAtMost } from './jobs.js'
@@ -554,7 +554,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
         const failed = ownViews.map(view => view.meta.failed).find(code => code && code !== 'failed')
         throw new TutorError(failed ?? 'pictures-unread', 'No text could be read from the pictures')
       }
-      const profile = await readProfile(store)
+      const profile = await readLearner(store)
       const history = (thread?.turns ?? []).slice(-4).map(turn => `Learner (${turn.mode}): ${turn.request}${turn.pictures?.length ? ` [with ${turn.pictures.length} picture(s)]` : ''}\nTutor board: ${(shownBoard(turn.board)?.steps ?? []).slice(0, 6).map(step => step.say).join(' ')}`).join('\n\n')
       const pictureImages = await pictures.images(views)
       const images = [...pictureImages, ...await assistImages(ids)].slice(0, QUESTION_PICTURES)

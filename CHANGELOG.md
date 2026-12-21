@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Fixed
+
+- **What the tutor notes in one course stays in that course.** After a lesson, the tutor notes your goals, strengths, weak spots and a short note for that lesson's course, and only that course's lessons, raised hands and 讲这题 are told them. Before, every course read one shared profile, so a chemistry review lesson could quiz a game's damage multipliers noted in an earlier course about the game. Designing a new course and 即时答疑 are told only what applies to every course: what you write on 我的画像, what you like to be called, your background and how you like things explained. Your background and interests may still give an analogy, said to be one, but never a review question or a key point.
+- **我的画像 lists what the tutor noted, course by course**, each entry with 删除; an entry you delete is not noted again, and deleting a course deletes its entries. What the tutor noted before this update cannot be traced to a course, so no lesson uses it any more: it is listed apart under 更新前记下的, to delete or to keep as your own with 留作我的. A new 备忘 field holds notes of your own for every course.
+
 ## 1.21.0 - 2026-12-20
 
 ### Added

@@ -7,6 +7,7 @@ import { LIMITS } from '../core/course-model.js'
 import { EXAM_LIMITS } from '../core/exam.js'
 import { MATERIAL_REMOVE_BATCH } from '../core/library.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
+import { NOTE_CHARS, PROFILE_FIELDS } from '../core/profile.js'
 import { TutorError } from './generate.js'
 import { publicCode, publicMessage } from './jobs.js'
 import { MAX_IMAGE_BYTES } from './materials.js'
@@ -46,6 +47,26 @@ function answerPictures({ pictureIds: ids }) {
 function removeList(value) {
   if (!Array.isArray(value) || !value.length || value.length > MATERIAL_REMOVE_BATCH || !value.every(item => typeof item === 'string' && IDS.mat.test(item))) throw new TutorError('invalid', 'Invalid ids')
   return value
+}
+
+// What the profile page saves: text fields as strings, lists as lists (the
+// service keeps their strings).
+function profilePatch(payload) {
+  const string = value => (typeof value === 'string' ? value : undefined)
+  const preferences = payload?.preferences && typeof payload.preferences === 'object' ? { style: string(payload.preferences.style), pace: string(payload.preferences.pace) } : undefined
+  return {
+    name: string(payload?.name),
+    background: string(payload?.background),
+    ...Object.fromEntries(['goals', 'strengths', 'weaknesses', 'notes'].map(field => [field, Array.isArray(payload?.[field]) ? payload[field] : undefined])),
+    preferences: preferences && Object.fromEntries(Object.entries(preferences).filter(([, value]) => value !== undefined)),
+  }
+}
+
+// One of the profile's entries: its kind and its words.
+function profileEntry(payload) {
+  const { field, entry } = payload ?? {}
+  if (!PROFILE_FIELDS.includes(field) || typeof entry !== 'string' || !entry.trim() || entry.length > NOTE_CHARS) throw new TutorError('invalid', 'Invalid profile entry')
+  return { field, entry }
 }
 
 // A board scope may name the job still writing that board (the one the
@@ -227,9 +248,11 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'concept/drill': payload => lessons.conceptDrill({ courseId: need(payload, 'courseId', 'crs'), conceptId: need(payload, 'conceptId', 'cpt'), fresh: payload.fresh === true }),
 
     'profile/get': () => learner.getProfile(),
-    'profile/save': payload => learner.saveProfile({ name: payload.name, background: payload.background, goals: payload.goals, strengths: payload.strengths, weaknesses: payload.weaknesses, preferences: payload.preferences, notes: payload.notes }),
+    'profile/save': payload => learner.saveProfile(profilePatch(payload)),
     'profile/clear': () => learner.clearProfile(),
-    'profile/remove-note': payload => learner.removeNote({ id: need(payload, 'id', 'nte') }),
+    // An entry the tutor noted in a course (courseId), or before courses had their own.
+    'profile/forget': payload => learner.forget({ courseId: optional(payload, 'courseId', 'crs') ?? null, ...profileEntry(payload) }),
+    'profile/keep': payload => learner.keep(profileEntry(payload)),
     'plan/get': payload => learner.plan({ today: payload.today }),
     'plan/check': payload => learner.check({ today: payload.today, day: payload.day, item: payload.item }),
     'plan/uncheck': payload => learner.uncheck({ today: payload.today, day: String(payload.day ?? '').slice(0, 10), refId: String(payload.refId ?? '').slice(0, 80) }),

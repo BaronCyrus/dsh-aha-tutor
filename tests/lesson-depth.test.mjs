@@ -55,7 +55,7 @@ test('the profile keeps a name, and saving some fields keeps the others', async 
   }
 })
 
-test('the refresh after a lesson changes the tutor\'s entries and keeps the learner\'s', async () => {
+test('the refresh after a lesson changes what the tutor noted in that course and keeps the learner\'s', async () => {
   const root = await mkdtemp(join(tmpdir(), 'aha-profile-'))
   try {
     const store = createStore({ root: join(root, 'data') })
@@ -64,37 +64,54 @@ test('the refresh after a lesson changes the tutor\'s entries and keeps the lear
     const llm = { complete: async request => { prompts.push(request.user); return JSON.stringify(replies.shift()) } }
     let clock = Date.parse('2026-11-05T08:00:00Z')
     const learner = createLearner({ store, llm, now: () => new Date(clock) })
-    const lesson = { course: { title: '微积分', language: 'zh-CN' }, lesson: { title: '导数' }, states: [] }
+    const courseId = 'crs_calculus1'
+    await store.writeJson(store.paths.course(courseId), { id: courseId, title: '微积分', emoji: '📈' })
+    const lesson = { course: { id: courseId, title: '微积分', language: 'zh-CN' }, lesson: { title: '导数' }, states: [] }
     const refresh = async reply => {
       replies.push(reply)
       clock += 11 * 60_000
       await learner.noteLesson(lesson)
     }
-    // The tutor writes a first profile.
+    // The tutor notes its first entries: the lists in the course, the
+    // background and the style for every course.
     await refresh({ background: '高二学生', goals: ['考试拿高分'], strengths: ['计算快'], weaknesses: ['链式法则', '符号粗心'], preferences: { style: '多举例' } })
     let profile = await learner.getProfile()
-    assert.deepEqual(profile.weaknesses, ['链式法则', '符号粗心'])
-    assert.deepEqual(profile.own.weaknesses, [])
-    // The learner rewrites a goal, deletes a weak spot, adds one and edits the style.
-    profile = await learner.saveProfile({ background: '高二学生', goals: ['期末考到 120 分'], strengths: ['计算快'], weaknesses: ['链式法则', '应用题读不懂'], preferences: { ...profile.preferences, style: '先讲直觉' } })
-    assert.deepEqual(profile.own, { background: false, style: true, goals: ['期末考到 120 分'], strengths: [], weaknesses: ['应用题读不懂'] })
-    assert.deepEqual(profile.removed, { goals: ['考试拿高分'], strengths: [], weaknesses: ['符号粗心'] })
+    assert.deepEqual(profile.courses[courseId].weaknesses, ['链式法则', '符号粗心'])
+    assert.deepEqual(profile.weaknesses, [], 'the learner\'s own lists stay theirs')
+    assert.deepEqual([profile.background, profile.preferences.style], ['高二学生', '多举例'])
+    // The learner rewrites a goal and adds a weak spot of their own, edits the
+    // style, and deletes one of the tutor's weak spots.
+    profile = await learner.saveProfile({ background: '高二学生', goals: ['期末考到 120 分'], weaknesses: ['应用题读不懂'], preferences: { ...profile.preferences, style: '先讲直觉' } })
+    assert.deepEqual(profile.own, { background: false, style: true })
+    profile = await learner.forget({ courseId, field: 'weaknesses', entry: '符号粗心' })
+    assert.deepEqual([profile.courses[courseId].weaknesses, profile.removed.weaknesses], [['链式法则'], ['符号粗心']])
     // The tutor's next refresh sees only its own entries and cannot undo the learner's.
-    await refresh({ background: '高二理科生', goals: ['考试拿高分', '理解导数'], strengths: [], weaknesses: ['符号粗心'], preferences: { style: '多举例' } })
+    await refresh({ background: '高二理科生', goals: ['期末考到 120 分', '理解导数'], strengths: [], weaknesses: ['符号粗心', '应用题读不懂', '极限'], preferences: { style: '多举例' }, newNote: '先看图再看式子' })
     assert.match(prompts[1], /<learner_wrote>[\s\S]*期末考到 120 分[\s\S]*应用题读不懂[\s\S]*先讲直觉[\s\S]*<\/learner_wrote>/u)
     assert.match(prompts[1], /<removed_by_learner>[\s\S]*符号粗心[\s\S]*<\/removed_by_learner>/u)
     assert.doesNotMatch(prompts[1].split('<current_profile>')[1].split('</current_profile>')[0], /期末考到|应用题读不懂|先讲直觉/u)
     profile = await learner.getProfile()
     assert.equal(profile.background, '高二理科生', 'a background the learner never edited is the tutor\'s')
-    assert.deepEqual(profile.goals, ['期末考到 120 分', '理解导数'], 'a goal the learner replaced does not come back')
-    assert.deepEqual(profile.weaknesses, ['应用题读不懂'], 'the tutor dropped 链式法则; 符号粗心 stays deleted')
+    assert.deepEqual(profile.courses[courseId].goals, ['理解导数'], 'the learner\'s goal is not noted again')
+    assert.deepEqual(profile.courses[courseId].weaknesses, ['极限'], 'the tutor dropped 链式法则; 符号粗心 stays deleted')
+    assert.deepEqual(profile.courses[courseId].notes, ['先看图再看式子'])
+    assert.deepEqual([profile.goals, profile.weaknesses], [['期末考到 120 分'], ['应用题读不懂']])
     assert.equal(profile.preferences.style, '先讲直觉')
+    // A refresh within ten minutes of the last one in the course waits.
+    replies.push({ weaknesses: ['太快了'] })
+    clock += 60_000
+    await learner.noteLesson(lesson)
+    assert.equal(prompts.length, 2)
+    replies.length = 0
     // Once the learner empties the style it is the tutor's again.
     profile = await learner.saveProfile({ preferences: { ...profile.preferences, style: '' } })
     assert.equal(profile.own.style, false)
     await refresh({ preferences: { style: '多举例' } })
-    assert.equal((await learner.getProfile()).preferences.style, '多举例')
-    assert.deepEqual((await learner.clearProfile()).own, { background: false, style: false, goals: [], strengths: [], weaknesses: [] })
+    profile = await learner.getProfile()
+    assert.equal(profile.preferences.style, '多举例')
+    assert.deepEqual(profile.courses[courseId].weaknesses, ['极限'], 'lists the tutor did not return are kept')
+    profile = await learner.clearProfile()
+    assert.deepEqual([profile.own, profile.courses], [{ background: false, style: false }, {}])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

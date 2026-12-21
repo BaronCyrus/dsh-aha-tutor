@@ -2,28 +2,27 @@
 // can edit or wipe), the study plan built from every active course, and the
 // review queue fed by spaced repetition and the mistake books.
 //
-// The profile knows which of its entries the learner wrote: what they add or
-// change on the profile page is theirs, and so are the background and the
-// preferred style once they edit them. The refresh after a lesson keeps the
-// learner's entries as they are and changes only the tutor's own; a tutor's
-// entry the learner deleted is remembered, so it does not come back.
+// The profile (see core/profile.js) has the learner's part, which every
+// course uses, and what the tutor noted in each course, which only that
+// course uses. The refresh after a lesson changes only the tutor's entries
+// in that lesson's course, and the background and the style while the
+// learner has not written their own; a tutor's entry the learner deleted is
+// remembered, so it does not come back.
 
 import { conceptIndex, findLesson, flattenLessons, text } from '../core/course-model.js'
 import { itemKey } from '../core/evidence-log.js'
 import { mockRef, mockSlots } from '../core/exam.js'
-import { newId } from '../core/ids.js'
+import { isId, newId } from '../core/ids.js'
 import { masteryPercent } from '../core/mastery.js'
 import { dueMistakes, itemSig, MISTAKE_ROUND, mistakeState } from '../core/mistakes.js'
 import { addDays, buildPlan, mergeAgenda, planCalendar, toDay } from '../core/planner.js'
-import { EMPTY_PROFILE, readProfile, readProgress } from './context.js'
+import { cleanProfile, COURSE_NOTES, emptyProfile, entryList, LIST_ITEMS, MY_NOTES, NOTE_CHARS, PROFILE_FIELDS, PROFILE_LISTS } from '../core/profile.js'
+import { readProfile, readProgress } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
 import { profilePrompt } from './prompts.js'
 
 const PROFILE_REFRESH_MS = 10 * 60_000
-const MAX_NOTES = 30
-const LIST_FIELDS = ['goals', 'strengths', 'weaknesses']
-const REMOVED_KEPT = 20
 
 const AGENDA_DAYS = 180
 const MAX_CHECKS = 1000
@@ -51,83 +50,157 @@ function agendaItem(raw) {
 // planInfo), whose mock papers the plan keeps days for; examRemoved({
 // examId, courseId }): an exam was taken off the plan.
 export function createLearner({ store, llm, now = () => new Date(), logger, mistakes = createMistakes({ store }), examInfo = async () => [], examRemoved = async () => {} }) {
-  let lastRefresh = 0
+  // When the profile was last refreshed after a lesson, by course.
+  const lastRefresh = new Map()
   let refreshing = null
 
+  // Change the stored profile (in its current shape).
+  function updateProfile(change) {
+    return store.updateJson(store.paths.profile(), null, stored => cleanProfile({ ...change(cleanProfile(stored)), updatedAt: now().toISOString() }))
+  }
+
+  // The profile for its page: each course's entries with that course's
+  // title and emoji as they are now; a course that is gone is left out.
   async function getProfile() {
-    return cleanProfile(await readProfile(store))
+    const profile = await readProfile(store)
+    const courses = {}
+    for (const [id, entry] of Object.entries(profile.courses)) {
+      const course = await store.readJson(store.paths.course(id), null)
+      if (course) courses[id] = { ...entry, title: text(course.title, 160) || entry.title, emoji: text(course.emoji, 8) }
+    }
+    return { ...profile, courses }
   }
 
-  // Fields left out of the patch keep their values. What the learner adds or
-  // changes becomes theirs.
+  // The learner saves the profile page. Fields left out keep their values;
+  // the lists and the notes are theirs as they give them. The background and
+  // the style are theirs once they change them, and the tutor's again once
+  // they empty them.
   async function saveProfile(patch = {}) {
-    const given = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))
-    return store.updateJson(store.paths.profile(), { ...EMPTY_PROFILE }, current => cleanProfile({ ...current, ...given, ...authorship(cleanProfile(current), given), updatedAt: now().toISOString() }))
-  }
-
-  async function clearProfile() {
-    await store.writeJson(store.paths.profile(), cleanProfile({ ...EMPTY_PROFILE, updatedAt: now().toISOString() }))
+    await updateProfile(current => {
+      const own = { ...current.own }
+      const background = patch.background === undefined ? current.background : text(patch.background, 600)
+      if (background !== current.background) own.background = Boolean(background)
+      const style = patch.preferences?.style === undefined ? current.preferences.style : text(patch.preferences.style, 120)
+      if (style !== current.preferences.style) own.style = Boolean(style)
+      return {
+        ...current,
+        ...(patch.name === undefined ? {} : { name: patch.name }),
+        background,
+        preferences: { ...current.preferences, ...(patch.preferences ?? {}), style },
+        ...Object.fromEntries(PROFILE_LISTS.map(field => [field, entryList(patch[field]) ?? current[field]])),
+        notes: entryList(patch.notes, { max: MY_NOTES, chars: NOTE_CHARS }) ?? current.notes,
+        own,
+      }
+    })
     return getProfile()
   }
 
-  async function removeNote({ id }) {
-    return store.updateJson(store.paths.profile(), { ...EMPTY_PROFILE }, current => ({ ...current, notes: (current.notes ?? []).filter(note => note.id !== id) }))
+  // Everything goes: the learner's part and all the tutor noted.
+  async function clearProfile() {
+    await store.writeJson(store.paths.profile(), { ...emptyProfile(), updatedAt: now().toISOString() })
+    return getProfile()
   }
 
-  // After a lesson, let the model refresh the tutor's part of the profile —
-  // at most every ten minutes and in the background, so lessons never wait
-  // for it (the promise is for tests).
+  // The learner deletes one of the tutor's entries, noted in a course
+  // (courseId) or before courses had their own (no courseId). The tutor does
+  // not note it again.
+  async function forget({ courseId = null, field, entry }) {
+    await updateProfile(current => {
+      const from = courseId ? current.courses[courseId] : current.earlier
+      if (!from?.[field]?.includes(entry)) return current
+      const rest = { ...from, [field]: from[field].filter(item => item !== entry) }
+      return {
+        ...current,
+        ...(courseId ? { courses: { ...current.courses, [courseId]: rest } } : { earlier: rest }),
+        removed: { ...current.removed, [field]: [...current.removed[field].filter(item => item !== entry), entry] },
+      }
+    })
+    return getProfile()
+  }
+
+  // The learner keeps an entry noted before courses had their own as one of
+  // theirs, which every course uses.
+  async function keep({ field, entry }) {
+    await updateProfile(current => {
+      if (!current.earlier[field]?.includes(entry)) return current
+      const mine = current[field].includes(entry) ? current[field] : [...current[field], entry]
+      if (mine.length > (field === 'notes' ? MY_NOTES : LIST_ITEMS)) throw new TutorError('profile-list-full', `The learner's ${field} are full`)
+      return { ...current, [field]: mine, earlier: { ...current.earlier, [field]: current.earlier[field].filter(item => item !== entry) } }
+    })
+    return getProfile()
+  }
+
+  // A course was deleted: what the tutor noted in it goes too.
+  async function forgetCourse(courseId) {
+    if (!(await readProfile(store)).courses[courseId]) return
+    await updateProfile(current => ({ ...current, courses: Object.fromEntries(Object.entries(current.courses).filter(([id]) => id !== courseId)) }))
+  }
+
+  // After a lesson, let the model refresh what the tutor noted in its
+  // course, and the background and the style the learner has not written —
+  // at most every ten minutes a course, one at a time and in the background,
+  // so lessons never wait for it (the promise is for tests).
   async function noteLesson({ course, lesson, states }) {
-    if (refreshing || now().getTime() - lastRefresh < PROFILE_REFRESH_MS) return
-    lastRefresh = now().getTime()
+    if (!isId(course?.id, 'crs')) return
+    const at = now().getTime()
+    if (refreshing || at - (lastRefresh.get(course.id) ?? -Infinity) < PROFILE_REFRESH_MS) return
+    lastRefresh.set(course.id, at)
     refreshing = (async () => {
-      const profile = cleanProfile(await readProfile(store))
+      const profile = await readProfile(store)
+      const noted = profile.courses[course.id]
       const events = [
         `Finished "${lesson.title}" in the course "${course.title}".`,
         ...states.map(state => `Concept "${state.name}": mastery ${masteryPercent(state)}${state.misconceptions.length ? `, misconceptions: ${state.misconceptions.join('; ')}` : ''}${state.reexplains ? `, asked for ${state.reexplains} re-explanation(s)` : ''}`),
       ].join('\n')
-      const { own, removed } = profile
+      const { own } = profile
       const update = await generateJson(llm, {
         purpose: 'quick',
         prompt: profilePrompt({
+          course: course.title,
           profile: {
             ...(own.background ? {} : { background: profile.background }),
-            ...Object.fromEntries(LIST_FIELDS.map(field => [field, profile[field].filter(item => !own[field].includes(item))])),
+            ...Object.fromEntries(PROFILE_LISTS.map(field => [field, noted?.[field] ?? []])),
             ...(own.style ? {} : { preferences: { style: profile.preferences.style } }),
+            ...(noted?.notes.length ? { notes: noted.notes } : {}),
           },
           own: {
             ...(own.background ? { background: profile.background } : {}),
-            ...Object.fromEntries(LIST_FIELDS.map(field => [field, own[field]]).filter(([, items]) => items.length)),
+            ...Object.fromEntries(PROFILE_FIELDS.map(field => [field, profile[field]]).filter(([, items]) => items.length)),
             ...(own.style ? { preferences: { style: profile.preferences.style } } : {}),
           },
-          removed: Object.fromEntries(LIST_FIELDS.map(field => [field, removed[field]]).filter(([, items]) => items.length)),
+          removed: Object.fromEntries(PROFILE_FIELDS.map(field => [field, profile.removed[field]]).filter(([, items]) => items.length)),
           events,
           language: course.language,
         }),
         maxTokens: 1500,
       })
-      await store.updateJson(store.paths.profile(), { ...EMPTY_PROFILE }, stored => {
-        const current = cleanProfile(stored)
-        const notes = [...current.notes]
-        const note = text(update?.newNote, 200)
-        if (note && !notes.some(item => item.text === note)) notes.push({ id: newId('nte'), text: note, source: 'auto', at: now().toISOString() })
-        // The learner's entries first, then the tutor's new list without them
-        // and without what the learner deleted.
+      // A course deleted meanwhile keeps nothing.
+      if (!(await store.exists(store.paths.course(course.id)))) return
+      await updateProfile(current => {
+        const before = current.courses[course.id] ?? { goals: [], strengths: [], weaknesses: [], notes: [] }
+        // The tutor's new lists, without what the learner wrote or deleted.
         const merged = field => {
-          const theirs = list(update?.[field])
-          if (!theirs) return current[field]
-          const mine = current.own[field]
-          return [...mine, ...theirs.filter(item => !mine.includes(item) && !current.removed[field].includes(item))]
+          const theirs = entryList(update?.[field])
+          return theirs ? theirs.filter(item => !current[field].includes(item) && !current.removed[field].includes(item)) : before[field]
         }
+        const note = text(update?.newNote, NOTE_CHARS)
+        const fresh = note && ![...before.notes, ...current.notes, ...current.removed.notes].includes(note)
+        const background = text(update?.background, 600)
         const style = text(update?.preferences?.style, 120)
-        return cleanProfile({
+        return {
           ...current,
-          background: current.own.background ? current.background : text(update?.background, 600) || current.background,
-          ...Object.fromEntries(LIST_FIELDS.map(field => [field, merged(field)])),
+          background: current.own.background ? current.background : background || current.background,
           preferences: { ...current.preferences, ...(style && !current.own.style ? { style } : {}) },
-          notes: notes.slice(-MAX_NOTES),
-          updatedAt: now().toISOString(),
-        })
+          courses: {
+            ...current.courses,
+            [course.id]: {
+              title: course.title,
+              ...Object.fromEntries(PROFILE_LISTS.map(field => [field, merged(field)])),
+              notes: fresh ? [...before.notes, note].slice(-COURSE_NOTES) : before.notes,
+              at: now().toISOString(),
+            },
+          },
+        }
       })
     })().catch(error => logger?.debug?.('aha-tutor profile refresh skipped: %s', error?.message)).finally(() => { refreshing = null })
     return refreshing
@@ -355,7 +428,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     }
   }
 
-  return Object.freeze({ getProfile, saveProfile, clearProfile, removeNote, noteLesson, plan, check, uncheck, savePlanSettings, addExam, removeExam, reviewSession })
+  return Object.freeze({ getProfile, saveProfile, clearProfile, forget, keep, forgetCourse, noteLesson, plan, check, uncheck, savePlanSettings, addExam, removeExam, reviewSession })
 }
 
 // When each question of a course was last answered, by its key (from the
@@ -383,56 +456,4 @@ function longestAgo(candidates, answered) {
     }
   }
   return best[Math.floor(Math.random() * best.length)] ?? null
-}
-
-function list(value) {
-  if (!Array.isArray(value)) return undefined
-  return [...new Set(value.map(item => text(item, 160)).filter(Boolean))].slice(0, 8)
-}
-
-// Who wrote what after the learner saves the profile page (current is clean).
-// An entry is theirs when they added or changed it, or it was theirs before;
-// the tutor's entries they took out are remembered. The background and the
-// style are theirs once they change them, and the tutor's again once they
-// empty them.
-function authorship(current, given) {
-  const own = { ...current.own }
-  const removed = { ...current.removed }
-  for (const field of LIST_FIELDS) {
-    const after = list(given[field])
-    if (!after) continue
-    const before = current[field]
-    own[field] = after.filter(item => current.own[field].includes(item) || !before.includes(item))
-    removed[field] = [...current.removed[field].filter(item => !after.includes(item)), ...before.filter(item => !after.includes(item) && !current.own[field].includes(item))].slice(-REMOVED_KEPT)
-  }
-  if (given.background !== undefined && text(given.background, 600) !== current.background) own.background = Boolean(text(given.background, 600))
-  const style = given.preferences?.style
-  if (style !== undefined && text(style, 120) !== current.preferences.style) own.style = Boolean(text(style, 120))
-  return { own, removed }
-}
-
-function cleanProfile(profile) {
-  const lists = Object.fromEntries(LIST_FIELDS.map(field => [field, list(profile[field]) ?? []]))
-  return {
-    // What the learner likes to be called; a lesson's opening uses it once.
-    name: text(profile.name, 20).replace(/[\r\n]+/gu, ' '),
-    background: text(profile.background, 600),
-    ...lists,
-    preferences: {
-      style: text(profile.preferences?.style, 120),
-      pace: ['slow', 'normal', 'fast'].includes(profile.preferences?.pace) ? profile.preferences.pace : 'normal',
-    },
-    notes: (Array.isArray(profile.notes) ? profile.notes : [])
-      .map(note => ({ id: /^nte_[a-z0-9]+$/u.test(String(note?.id)) ? note.id : newId('nte'), text: text(note?.text, 200), source: note?.source === 'user' ? 'user' : 'auto', at: note?.at ?? null }))
-      .filter(note => note.text)
-      .slice(-MAX_NOTES),
-    // The learner's own entries (see authorship).
-    own: {
-      background: profile.own?.background === true,
-      style: profile.own?.style === true,
-      ...Object.fromEntries(LIST_FIELDS.map(field => [field, (list(profile.own?.[field]) ?? []).filter(item => lists[field].includes(item))])),
-    },
-    removed: Object.fromEntries(LIST_FIELDS.map(field => [field, (Array.isArray(profile.removed?.[field]) ? profile.removed[field] : []).map(item => text(item, 160)).filter(Boolean).slice(-REMOVED_KEPT)])),
-    updatedAt: profile.updatedAt ?? null,
-  }
 }

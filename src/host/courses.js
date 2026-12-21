@@ -25,7 +25,7 @@ import { bindBlueprint, keepSources, lessonQuery, sourceIndex, sourcesOf, stripS
 import { deckStatus } from '../core/srs.js'
 import { formatPassages, spreadPassages } from '../core/retrieval.js'
 import { mentionedPages, readPages, scrubBlueprint, scrubDeep, scrubItem } from '../core/citations.js'
-import { COURSE_MATERIALS, emptyProgress, materialImages, materialPassages, materialsSummary, readMaterials, readProfile, readProgress, sourcing } from './context.js'
+import { COURSE_MATERIALS, emptyProgress, materialImages, materialPassages, materialsSummary, readLearner, readMaterials, readProgress, sourcing } from './context.js'
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
 import { createMistakes } from './mistakes.js'
@@ -59,8 +59,9 @@ function outlineStream(api) {
 }
 
 // research: optional web research (research.js) run before the questions.
+// learner: the learner service, told when a course is deleted.
 // removeWaitMs: how long removing a course waits for its cancelled jobs.
-export function createCourses({ store, llm, jobs, research, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), removeWaitMs = REMOVE_WAIT_MS }) {
+export function createCourses({ store, llm, jobs, research, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), learner = null, removeWaitMs = REMOVE_WAIT_MS }) {
   const stamp = () => now().toISOString()
 
   async function readCourse(courseId) {
@@ -188,7 +189,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         }
         let questionnaire = null
         if (!quick) {
-          const profile = await readProfile(store)
+          const profile = await readLearner(store, draft.id)
           questionnaire = await generateJson(llm, {
             purpose: 'teach',
             prompt: questionnairePrompt({ goal: draft.goal, language: draft.language, materialsSummary: materialsSummary(materials), profile, sources: found?.sources }),
@@ -237,7 +238,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       await store.writeJson(store.paths.intake(courseId), { ...intake, answers: cleanAnswers, at: stamp() })
       if (course.materialIds?.length) api.progress(0, 0, 'materials')
       const materials = await readMaterials(store, course.materialIds ?? [])
-      const profile = await readProfile(store)
+      const profile = await readLearner(store, course.id)
       const settings = {
         timeline: TIMELINES.includes(timeline) ? timeline : 'balanced',
         size: SIZES.includes(size) ? size : 'auto',
@@ -531,6 +532,9 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     await store.removeDir(folder)
     ended.then(() => store.removeDir(folder)).catch(() => undefined)
     await pictures.removeCourse(courseId)
+    // What the tutor noted about the learner in it goes too; the course is
+    // gone either way, and no prompt asks for a course that is gone.
+    if (learner) await learner.forgetCourse(courseId).catch(() => undefined)
     return { removed: courseId }
   }
 

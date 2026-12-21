@@ -55,6 +55,13 @@ function join(...parts) {
   return parts.filter(Boolean).join('\n\n')
 }
 
+// What the profile says may come from the learner's other courses and
+// interests (core/profile.js keeps other courses' notes out, not the
+// learner's own words or background).
+const LEARNER_SCOPE = 'What the learner block says about the learner may come from their other courses and interests. Use it to fit your teaching to them. You may draw an analogy from an interest if you say it is an analogy, but never review, quiz or put in key points anything outside the subject at hand.'
+
+// profile: what a prompt may be told about the learner (see
+// core/profile.js profileForCourse).
 function learnerBlock({ profile, mastery } = {}) {
   const lines = []
   if (profile?.name) lines.push(`The learner likes to be called: ${profile.name} (use it sparingly, as a friendly tutor would)`)
@@ -63,14 +70,15 @@ function learnerBlock({ profile, mastery } = {}) {
   if (profile?.preferences?.style) lines.push(`Prefers explanations that are: ${profile.preferences.style}`)
   if (profile?.strengths?.length) lines.push(`Strengths: ${profile.strengths.join('; ')}`)
   if (profile?.weaknesses?.length) lines.push(`Known weak spots: ${profile.weaknesses.join('; ')}`)
-  for (const note of (profile?.notes ?? []).slice(-6)) lines.push(`Note: ${note.text}`)
+  for (const note of profile?.notes ?? []) lines.push(`Note: ${note}`)
+  const about = lines.length
   if (mastery?.length) {
     lines.push('Mastery of related concepts (0–100):')
     for (const row of mastery) {
       lines.push(`- ${row.concept}: ${row.mastery}${row.misconceptions?.length ? ` (misconceptions: ${row.misconceptions.join('; ')})` : ''}${row.fragile ? ' (fragile)' : ''}`)
     }
   }
-  return lines.length ? block('learner', lines.join('\n')) : ''
+  return lines.length ? join(block('learner', lines.join('\n')), about ? LEARNER_SCOPE : '') : ''
 }
 
 // ── whiteboard format ───────────────────────────────────────────────────────
@@ -825,19 +833,23 @@ export function recognizePrompt() {
   }
 }
 
-// profile: the tutor's own entries, which it rewrites; own: what the learner
-// wrote, kept as it is; removed: tutor's entries the learner deleted.
-export function profilePrompt({ profile, own, removed, events, language }) {
+// course: the title of the course a lesson just ended in. profile: the
+// tutor's own entries, which it rewrites: what it noted in that course, and
+// the background and the style while the learner has not written them.
+// own: what the learner wrote, kept as it is; removed: tutor's entries the
+// learner deleted.
+export function profilePrompt({ course, profile, own, removed, events, language }) {
   const hasOwn = own && Object.keys(own).length
   const hasRemoved = removed && Object.keys(removed).length
   return {
     system: join(PERSONA, `You keep a short, respectful profile of the learner so future lessons fit them better. Only record what the evidence supports. ${languageRule(language)}`, JSON_ONLY),
     user: join(
+      block('course', course),
       block('learner_wrote', hasOwn ? own : ''),
       block('current_profile', profile),
       block('removed_by_learner', hasRemoved ? removed : ''),
       block('recent_learning_events', events),
-      `Update the profile entries in current_profile, which are yours. Keep it short; merge rather than append duplicates; drop weaknesses the learner has clearly overcome.${hasOwn ? ' The learner wrote the entries in learner_wrote themselves and they stay as they are: do not repeat, reword or contradict them in your lists, and return a background or style only when current_profile has that field.' : ''}${hasRemoved ? ' Never add back an entry in removed_by_learner, in any wording.' : ''} Return {"background":"…","goals":["…"],"strengths":["…"],"weaknesses":["…"],"preferences":{"style":"…"},"newNote":"<one sentence worth remembering, or empty>"}`,
+      `Update the profile entries in current_profile, which are yours. goals, strengths, weaknesses and the notes are about the course above only (what the learner wants from it, does well in it and finds hard in it), and only its lessons see them. background and preferences.style are shared by all of the learner's courses: the background says who the learner is (their level, their studies or work, their interests) and the style how they like things explained, so never put this course's facts, terms or mistakes in either. Keep it short; merge rather than append duplicates; drop weaknesses the learner has clearly overcome.${hasOwn ? ' The learner wrote the entries in learner_wrote themselves and they stay as they are: do not repeat, reword or contradict them in your lists, and return a background or style only when current_profile has that field.' : ''}${hasRemoved ? ' Never add back an entry in removed_by_learner, in any wording.' : ''} Return {"background":"…","goals":["…"],"strengths":["…"],"weaknesses":["…"],"preferences":{"style":"…"},"newNote":"<one new sentence worth remembering about the learner in this course, not already in the notes, or empty>"}`,
     ),
   }
 }

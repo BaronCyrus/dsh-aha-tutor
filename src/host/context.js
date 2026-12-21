@@ -4,13 +4,19 @@
 import { conceptIndex, findLesson, LIMITS } from '../core/course-model.js'
 import { boundChunks } from '../core/lesson-sources.js'
 import { summarizeForPrompt } from '../core/mastery.js'
+import { cleanProfile, profileForCourse } from '../core/profile.js'
 import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages } from '../core/retrieval.js'
 import { writesVietnamese } from '../core/vietnamese.js'
 
-export const EMPTY_PROFILE = Object.freeze({ name: '', background: '', goals: [], strengths: [], weaknesses: [], preferences: {}, notes: [], updatedAt: null })
-
+// The whole profile, in its current shape (see core/profile.js).
 export async function readProfile(store) {
-  return { ...EMPTY_PROFILE, ...((await store.readJson(store.paths.profile(), null)) ?? {}) }
+  return cleanProfile(await store.readJson(store.paths.profile(), null))
+}
+
+// What a prompt in a course (or, with no courseId, outside any course) is
+// told about the learner: never what the tutor noted in another course.
+export async function readLearner(store, courseId = null) {
+  return profileForCourse(await readProfile(store), courseId)
 }
 
 export function emptyProgress(courseId) {

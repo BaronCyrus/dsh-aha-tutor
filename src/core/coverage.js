@@ -180,16 +180,26 @@ export function isMissing(section) {
 
 // ── where a section goes in an outline ──────────────────────────────────────
 
-// Where some sources stand in their book: the first passage, the place in the
-// contents of the entry they are from (for entries that start on the same
-// passage), and that entry.
 const compare = (a, b) => a.first - b.first || a.n - b.n
-function placeOf(sources, materialId, tree) {
-  // A lesson that also recalls an early page belongs to the last one it is on.
-  return inMaterial(sources, materialId).map(source => {
+
+// Where some sources stand in their book, in its order: each one's first
+// passage, the entry it is from, that entry's place in the contents (for
+// entries that start on the same passage) and its chapter. A lesson that
+// names more sections than it can teach only stands where it starts.
+function marksOf(sources, materialId, tree) {
+  const marks = inMaterial(sources, materialId).map(source => {
     const entry = entryOf(tree, source)
-    return { first: source.first, n: entry?.n ?? 0, entry }
-  }).sort(compare).at(-1) ?? null
+    return { first: source.first, n: entry?.n ?? 0, entry, chapter: entry && chapterOf(entry) }
+  }).sort(compare)
+  return marks.length > SOURCE_LIMITS.taught ? marks.slice(0, 1) : marks
+}
+
+// The one of them a lesson belongs to: the last in the chapter most of them
+// are in (a lesson on 8.1, 8.2 and 11.7 is one of chapter 8), and in the later
+// chapter when it is on as many of two (an early page may only be recalled).
+function homeOf(marks) {
+  const beside = mark => marks.filter(other => other.chapter === mark.chapter).length
+  return marks.reduce((best, mark) => (best && beside(mark) < beside(best) ? best : mark), null)
 }
 
 // How deep in the contents two entries are still together (in the same
@@ -210,23 +220,35 @@ function spotsOf(units) {
 // Where something on `sources` goes among units, in the book's order: after
 // the spot on the closest pages before it, or before the one on the closest
 // pages after it (`before`) when that one is closer in the contents (2.1
-// goes before 2.2, not after 1.4). null when the units have nothing from
-// that book.
+// goes before 2.2, not after 1.4). The lessons that belong to its chapter
+// come first, then those with some of it, then all others. null when the
+// units have nothing from that book.
 export function placeInBook(units, sources, materialId, outline) {
   const tree = contentsTree(outline)
-  const wanted = placeOf(sources, materialId, tree)
-  const spots = spotsOf(units).map(spot => ({ ...spot, place: placeOf(spot.sources, materialId, tree) }))
-  const closest = (fits, closer) => spots.reduce((best, { place }, index) => (place && fits(compare(place, wanted)) && (best < 0 || closer(compare(place, spots[best].place))) ? index : best), -1)
-  if (!wanted) return null
-  let earlier = closest(order => order <= 0, order => order > 0)
-  const later = closest(order => order > 0, order => order < 0)
-  if (earlier < 0 && later < 0) return null
-  const shared = index => (index < 0 ? -1 : together(wanted.entry, spots[index].place.entry))
-  if (shared(later) > shared(earlier)) return { ...spots[later], before: true }
-  // Lessons in a row on the same pages stay together; a review later in the
-  // course that comes back to them is not where to go.
-  while (spots[earlier + 1]?.place && spots[earlier + 1].unit === spots[earlier].unit && !compare(spots[earlier + 1].place, spots[earlier].place)) earlier += 1
-  return { ...spots[earlier], before: false }
+  const wanted = homeOf(marksOf(sources, materialId, tree))
+  const spots = spotsOf(units).map(spot => {
+    const marks = marksOf(spot.sources, materialId, tree)
+    return { ...spot, marks, home: homeOf(marks) }
+  })
+  if (!wanted || !spots.some(spot => spot.home)) return null
+  const beside = mark => Boolean(mark?.chapter) && mark.chapter === wanted.chapter
+  const looked = [
+    ({ marks, home }) => (beside(home) ? marks.filter(beside) : []),
+    ({ marks }) => marks.filter(beside),
+    ({ home }) => (home ? [home] : []),
+  ].map(look => spots.map(look)).find(list => list.some(marks => marks.length))
+  const earlier = looked.map(marks => marks.findLast(mark => compare(mark, wanted) <= 0))
+  const later = looked.map((marks, index) => (earlier[index] ? undefined : marks[0]))
+  const closest = (list, closer) => list.reduce((best, mark, index) => (mark && (best < 0 || closer(compare(mark, list[best]))) ? index : best), -1)
+  let after = closest(earlier, order => order > 0)
+  const next = closest(later, order => order < 0)
+  const shared = mark => (mark ? together(wanted.entry, mark.entry) : -1)
+  if (shared(later[next]) > shared(earlier[after])) return { ...spots[next], before: true }
+  // On past the lessons right behind it that stand between the two in the
+  // book, or on the same pages; not past a review that goes back.
+  const from = [earlier[after], spots[after].home].sort(compare)[0]
+  while (spots[after + 1]?.unit === spots[after].unit && spots[after + 1].home && compare(spots[after + 1].home, from) >= 0 && compare(spots[after + 1].home, wanted) <= 0) after += 1
+  return { ...spots[after], before: false }
 }
 
 // A full lecture goes on in a second one: "图（二）", "Graphs (2)".
@@ -391,7 +413,10 @@ export function fillPlan(course, materials, only) {
       const untouched = coverage.sections.every(section => chapterNumber(section) !== n || !section.lessons.length) && !course.units.some(unit => isUnitFor(course, unit, chapter, coverage.id, tree))
       // A chapter seen only as a chapter is taught section by section.
       const inside = wanted[0] === chapter ? toTeach(course, tree).filter(node => isInside(node, chapter)) : wanted
-      if (untouched && inside.length >= 2 && course.units.length + chapters.length < LIMITS.units) {
+      // The units of a 系统课 are its chapters. Those of another course are on
+      // several: a chapter that is no more than a lesson goes into one of them.
+      const enough = inside.length >= 2 && (isSystemCourse(course) || lessonsFor(inside, pages) >= 2)
+      if (untouched && enough && course.units.length + chapters.length < LIMITS.units) {
         const unit = chapterUnit(coverage.id, outline, chapter, { sections: inside, pages })
         chapters.push({ unit, materialId: coverage.id, sections: wanted.map(node => ({ materialId: coverage.id, n: node.n })), lessons: unit.lessons })
         continue

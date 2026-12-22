@@ -364,6 +364,37 @@ test('a new lesson goes after the one on the closest pages before it, or before 
   assert.deepEqual(titles(insertInBook([], lesson('新', on('3.1 栈')), BOOK, STACKS).units), [[['新']]])
 })
 
+test('a lesson on two chapters belongs to the one most of it is on', () => {
+  const put = (units, title) => titles(insertInBook(units, lesson('新', on(title)), BOOK, STACKS).units).flat()
+  // It ends on 3.2, but the lessons of chapter 3 are in the next unit.
+  const mixed = [unit('线性表', lesson('表和队列', on('2.1 顺序表'), on('2.2.1 单链表'), on('3.2 队列'))), unit('栈', lesson('栈', on('3.1 栈')))]
+  assert.deepEqual(put(mixed, '3.3 栈与递归'), [['表和队列'], ['栈', '新']])
+  assert.deepEqual(put(mixed, '2.2.2 双向链表'), [['表和队列', '新'], ['栈']])
+  // With no lesson of its own chapter, a section goes to the one that has some of it.
+  assert.deepEqual(put(mixed.slice(0, 1), '3.3 栈与递归'), [['表和队列', '新']])
+  // On as many sections of both, it belongs to the later: the early one may only be recalled.
+  assert.deepEqual(put([unit('绪论', lesson('概念', on('1.1 数据结构的概念'))), unit('栈', lesson('栈', on('1.1 数据结构的概念'), on('3.1 栈')))], '1.2 算法分析'), [['概念', '新'], ['栈']])
+})
+
+test('a section between two that one lesson teaches goes after that lesson', () => {
+  const units = [unit('栈', lesson('栈与递归', on('3.1 栈'), on('3.3 栈与递归')), lesson('练一练'))]
+  assert.deepEqual(titles(insertInBook(units, lesson('新', on('3.2 队列')), BOOK, STACKS).units), [[['栈与递归', '新', '练一练']]])
+})
+
+test('lessons added one after another stand in the order of the book', () => {
+  const add = (units, ...names) => titles(names.reduce((current, title) => insertInBook(current, lesson(title, on(title)), BOOK, STACKS).units, units)).flat(2)
+  // 3.2 belongs after the lesson that has 3.1, and after 2.2.2 put there before it.
+  assert.deepEqual(add([unit('混合', lesson('表和栈', on('2.1 顺序表'), on('2.2.1 单链表'), on('3.1 栈')))], '2.2.2 双向链表', '3.2 队列'), ['表和栈', '2.2.2 双向链表', '3.2 队列'])
+  // A review that goes back to the start of the chapter does not hold them up.
+  assert.deepEqual(add([unit('栈', lesson('栈', on('3.1 栈')), lesson('队列', on('3.2 队列')), lesson('回顾栈', on('3.1 栈')))], '3.3 栈与递归'), ['栈', '队列', '3.3 栈与递归', '回顾栈'])
+})
+
+test('a lesson that runs through many sections is not where one of them goes', () => {
+  const overview = lesson('全书概览', ...['1.1 数据结构的概念', '1.2 算法分析', '2.1 顺序表', '2.2.1 单链表', '3.1 栈', '3.2 队列'].map(on))
+  const units = [unit('导学', overview), unit('栈', lesson('栈', on('3.1 栈')))]
+  assert.deepEqual(titles(insertInBook(units, lesson('新', on('3.2 队列')), BOOK, STACKS).units).flat(), [['全书概览'], ['栈', '新']])
+})
+
 test('a full lecture goes on in a second one, and a full unit has no room', () => {
   const full = (title, count = LIMITS.lessonsPerLecture) => ({ title, lessons: Array.from({ length: count }, (_, index) => lesson(`${title}${index + 1}`, on('3.1 栈'))) })
   const placed = insertInBook([{ id: 'unt_a', title: '栈', lectures: [full('栈')] }], lesson('新', on('3.2 队列')), BOOK, STACKS)
@@ -409,6 +440,14 @@ test('filling a course: new units for chapters nothing teaches, lessons for the 
   const some = fillPlan(course([unit('绪论', lesson('概念', on('1.1 数据结构的概念')))]), [material], ['1.1 数据结构的概念', '1.2 算法分析', '3.2 队列'].map(title => ({ materialId: BOOK, n: entry(title).n })))
   assert.deepEqual(some.map(named), [['unt_绪论', ['1.2 算法分析', '3.2 队列'], 1]])
   assert.deepEqual(fillPlan(course([unit('绪论', lesson('概念'))]), [material]), [])
+})
+
+test('a chapter that is no more than a lesson gets a unit in a 系统课 only', () => {
+  const units = [unit('线性表', lesson('顺序表', on('2.1 顺序表')), lesson('链表', on('2.2 链表')))]
+  const plan = value => fillPlan(value, [material]).map(task => [task.unit?.title ?? task.unitId, task.sections.length, task.lessons])
+  // Chapter 1 is five pages, chapter 3 nineteen.
+  assert.deepEqual(plan(course(units)), [['unt_线性表', 2, 1], ['栈和队列', 3, 2]])
+  assert.deepEqual(plan(system(units)), [['绪论', 2, 2], ['栈和队列', 3, 5]])
 })
 
 test('a chapter run through in one lesson: its sections go to the unit that is there for it, or to one of their own', () => {

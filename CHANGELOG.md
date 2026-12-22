@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 1.22.2 - 2026-12-22
+
+### Changed
+
+- **The fake-ip proxy change of 1.22.1 is taken back.** Web pages are read by the same rules as in 1.22.0: a site that resolves into 198.18.0.0/15, as every site does behind Clash, Surge or sing-box in fake-ip mode, is refused as a local address again. Everything else is as in 1.22.1.
+
 ## 1.22.1 - 2026-12-21
 
 ### Fixed

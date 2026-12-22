@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { normalizeBlueprint, normalizeLesson } from '../src/core/course-model.js'
 import { exportCoursePack, importCoursePack } from '../src/core/coursepack.js'
-import { bindBlueprint, keepSources, resolveSource, sourceIndex, stripSources } from '../src/core/lesson-sources.js'
+import { bindBlueprint, keepSources, pageStretches, resolveSource, sourceIndex, stripSources } from '../src/core/lesson-sources.js'
 import { materialLanguage, materialPassages, materialsSummary, sourcing } from '../src/host/context.js'
 import { createCourses } from '../src/host/courses.js'
 import { createJobs } from '../src/host/jobs.js'
@@ -71,14 +71,38 @@ test('a blueprint\'s lessons keep their sources and terms through normalizing', 
   assert.equal(second.sources.length, 1, 'unknown and repeated references are dropped')
   assert.equal(third.sources, undefined, 'a lesson without sources stores none')
   assert.equal(first.src, undefined)
-  // Bad shapes from an edited blueprint are dropped; at most three.
+  // Bad shapes from an edited blueprint are dropped; at most eight.
   const lesson = normalizeLesson({ title: 'x', sources: [
     { materialId: 'mat_book00001', first: 2, last: 1 },
     { materialId: '../../x', first: 1, last: 2 },
-    ...[1, 2, 3, 4].map(first => ({ materialId: 'mat_book00001', first, last: first, page: 'p', label: 'x'.repeat(40) })),
+    ...Array.from({ length: 10 }, (_, index) => ({ materialId: 'mat_book00001', first: index + 1, last: index + 1, page: 'p', label: 'x'.repeat(40) })),
   ] })
-  assert.equal(lesson.sources.length, 3)
+  assert.equal(lesson.sources.length, 8)
   assert.deepEqual(lesson.sources[0], { materialId: 'mat_book00001', first: 1, last: 1, title: '' })
+})
+
+test('a lesson keeps every section it names, also after a revision that adds another material', () => {
+  // "选择、冒泡、插入排序与稳定性" on 11.1–11.4: the fourth used to be lost.
+  const raw = { title: '小数', units: [{ title: '全书', lectures: [{ title: '复习', lessons: [{ title: '乘法、位置和除法', concepts: ['复习'], src: ['M1.2', 'M1.3', 'M1.4', 'M1.5'] }] }] }] }
+  const before = normalizeBlueprint(bindBlueprint(raw, sourceIndex([book])))
+  const [lesson] = before.units[0].lectures[0].lessons
+  assert.deepEqual(lesson.sources.map(source => source.title), ['小数乘整数', '小数乘小数', '第二单元 位置', '第三单元 小数除法'])
+  const notes = { materialId: 'mat_notes0001', first: 1, last: 1, title: '笔记' }
+  const after = { units: [{ lectures: [{ lessons: [{ id: lesson.id, title: lesson.title, sources: [notes] }] }] }] }
+  assert.deepEqual(keepSources(before, after).units[0].lectures[0].lessons[0].sources.map(source => source.title), ['笔记', '小数乘整数', '小数乘小数', '第二单元 位置', '第三单元 小数除法'])
+})
+
+test('pages that follow each other are shown as one stretch', () => {
+  const at = (page, end, extra = {}) => ({ materialId: 'mat_book00001', first: page, last: end, title: `${page}`, page, end, label: String(page - 2), endLabel: String(end - 2), ...extra })
+  const shown = sources => pageStretches(sources).map(({ page, end, label, endLabel }) => [page, end, label, endLabel])
+  assert.deepEqual(shown([at(5, 9), at(10, 14), at(15, 20)]), [[5, 20, '3', '18']])
+  assert.deepEqual(shown([at(5, 9), at(9, 12), at(14, 16)]), [[5, 12, '3', '10'], [14, 16, '12', '14']], 'a page two sections share, and a page between')
+  assert.deepEqual(shown([at(5, 9), at(6, 7)]), [[5, 9, '3', '7']], 'some pages of a section named besides it')
+  assert.deepEqual(shown([at(10, 14), at(5, 9)]), [[10, 14, '8', '12'], [5, 9, '3', '7']], 'the order the lesson names them in is kept')
+  assert.equal(pageStretches([at(5, 9), at(10, 14, { materialId: 'mat_other0001' })]).length, 2)
+  // A document without pages is named by its sections.
+  assert.deepEqual(pageStretches([{ materialId: 'mat_notes0001', first: 1, last: 2, title: 'A' }, { materialId: 'mat_notes0001', first: 3, last: 4, title: 'B' }]).map(source => source.title), ['A', 'B'])
+  assert.deepEqual(pageStretches(undefined), [])
 })
 
 test('revisions keep the sources of lessons they left alone', () => {
@@ -191,7 +215,7 @@ test('a course made from a textbook teaches each lesson from its pages', async (
     await finish(jobs, courses.submitIntake({ courseId, answers: {} }))
     const design = llm.calls.find(call => call.user.includes('Design the course blueprint')).user
     assert.match(design, /\[M1\.3\] 小数乘小数 \(p\.3–4\)/u)
-    assert.match(design, /gets "src"/u)
+    assert.match(design, /gets "src": the bracketed references of the contents entries it teaches, at most 4,/u)
     assert.doesNotMatch(design, /gets "terms"/u, 'a Chinese book for a Chinese course needs no terms')
     assert.match(design, /"depth":"intuition\|definition\|derivation\|application\|extension","src":\["M1\.3"\]/u)
     const { course } = await finish(jobs, courses.confirm({ courseId }))

@@ -3,6 +3,7 @@
 // the host repairs and normalizes them, so the prompts optimize for teaching
 // quality first and format second.
 
+import { SOURCE_LIMITS } from '../core/lesson-sources.js'
 import { vietnameseLetters, writesVietnamese } from '../core/vietnamese.js'
 
 const LANGUAGE_NAMES = Object.freeze({
@@ -218,10 +219,10 @@ function sizeGuidance(timeline, size, hours) {
 // How lessons name the pages of the materials they teach from (see
 // lesson-sources.js): the references of the materials' contents entries,
 // and words to find the pages by when the materials are in another language.
-// who: the lessons asked to.
-function sourcingRules(sourcing, who = 'Each lesson') {
+// who: the lessons asked to. most: how many entries one of them names.
+function sourcingRules(sourcing, who = 'Each lesson', most = SOURCE_LIMITS.taught) {
   const rules = []
-  if (sourcing?.refs) rules.push(`- ${who} that teaches from the materials' contents gets "src": the bracketed references of the contents entries it covers, in reading order, such as "src":["M1.3","M1.4"]. If it covers only some pages of a long entry, add those pages as the contents list them: "M1.3:12-14". A lesson that no entry covers gets "src":[]. Use only references listed above.`)
+  if (sourcing?.refs) rules.push(`- ${who} that teaches from the materials' contents gets "src": the bracketed references of the contents entries it teaches, at most ${most}, in reading order, such as "src":["M1.3","M1.4"]. If it covers only some pages of a long entry, add those pages as the contents list them: "M1.3:12-14". A lesson that no entry covers gets "src":[]. Use only references listed above.`)
   if (sourcing?.termsLanguage) rules.push(`- The materials are written in ${languageName(sourcing.termsLanguage)}. ${who} gets "terms": 2–5 of its key terms as the materials word them, in ${languageName(sourcing.termsLanguage)}, so that its pages can be found.`)
   return rules.join('\n')
 }
@@ -381,7 +382,7 @@ function skeletonLines(units, unitIndex) {
 // materials: written out, it teaches them all; rewritten, it is only told
 // which they are.
 function unitContentsRule(current) {
-  const naming = 'In "src", name the most specific entries a lesson teaches, at most 3: for a lesson on a whole section, name the entries inside it, not the section. A section with more than three inside takes two or more lessons, each naming the ones it teaches.'
+  const naming = 'In "src", name the most specific entries a lesson teaches: for a lesson on a whole section, name the entries inside it, not the section. A section with more than three inside takes two or more lessons, each naming the ones it teaches.'
   if (current) return `- The contents entries marked >> are this unit's part of the materials. ${naming}`
   return `- The contents entries marked >> are what this unit covers. Teach every one of them, in their order unless a prerequisite needs another; one the contents mark as optional (* or 选学) only where the course needs it. ${naming}`
 }
@@ -393,7 +394,7 @@ function unitContentsRule(current) {
 // whether `materials` mark what the unit covers.
 export function unitPrompt({ course, skeleton, unitIndex, known, written, cap, current, change, sourcing, materials, own = false, language }) {
   const unit = skeleton.units[unitIndex]
-  const rules = [sourcingRules(sourcing), own ? unitContentsRule(current) : ''].filter(Boolean).join('\n')
+  const rules = [sourcingRules(sourcing, 'Each lesson', 3), own ? unitContentsRule(current) : ''].filter(Boolean).join('\n')
   return {
     system: join(PERSONA, SYSTEM_DESIGNER, `You write out one unit of such a course lesson by lesson. ${languageRule(language)}`, JSON_ONLY),
     user: join(

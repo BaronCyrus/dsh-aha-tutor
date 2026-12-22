@@ -11,8 +11,11 @@
 
 import { contentsTree, namedEntry, takesAll } from './contents.js'
 
-// perUnit: the contents entries one unit of a 系统课's skeleton covers.
-export const SOURCE_LIMITS = Object.freeze({ perLesson: 3, perUnit: 24, span: 4000, terms: 6 })
+// perLesson: the contents entries a lesson keeps of those it names. taught:
+// how many it can name and still teach each of them, the most course design
+// is asked for (3 in a 系统课, whose lessons go deeper). perUnit: the entries
+// one unit of a 系统课's skeleton covers.
+export const SOURCE_LIMITS = Object.freeze({ perLesson: 8, taught: 4, perUnit: 24, span: 4000, terms: 6 })
 
 const MATERIAL_ID = /^mat_[a-z0-9]{6,40}$/u
 const text = (value, max) => (value === null || value === undefined ? '' : String(value).replace(/\u0000/gu, '').trim().slice(0, max))
@@ -206,6 +209,18 @@ export function keepSources(before, after) {
 // names pages by reference, and a revision keeps those of unchanged lessons.
 export function stripSources(units) {
   return (units ?? []).map(unit => ({ ...unit, lectures: (unit.lectures ?? []).map(lecture => ({ ...lecture, lessons: (lecture.lessons ?? []).map(({ sources, terms, ...lesson }) => lesson) })) }))
+}
+
+// A lesson's sources by the pages they are on, for showing them: those whose
+// pages follow each other in a material are one stretch.
+export function pageStretches(sources) {
+  const stretches = []
+  for (const source of sources ?? []) {
+    const last = stretches.at(-1)
+    if (!last?.page || last.materialId !== source.materialId || !(source.page >= last.page && source.page <= last.end + 1)) stretches.push({ ...source })
+    else if (source.end > last.end) Object.assign(last, { end: source.end, endLabel: source.endLabel })
+  }
+  return stretches
 }
 
 // Every source of some lessons, for passages on all of them.

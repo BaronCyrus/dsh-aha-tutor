@@ -6,16 +6,19 @@ All notable changes to this plugin are recorded here. Versions follow [SemVer](h
 
 ### Added
 
-- **对照教材: which sections of the textbook a course leaves out.** The contents of a course's materials are compared with the pages its lessons are tied to, without asking a model. The course page says 「对照教材：48 节中 45 节已讲到」, and the outline editor lists what is missing chapter by chapter: open and in amber for a 系统课, folded for other courses. A 系统课 is compared down to the smallest headings (3.2.1), other courses by the sections of each chapter (3.2). A lesson that runs through three sections or more does not count for each of them unless they are only a few pages in all, so a chapter run through in one lesson is listed too. Prefaces, exercises, summaries, appendices and indexes are left out, and sections marked * or 选学 are listed as optional.
+- **对照教材: which sections of the textbook a course leaves out.** The contents of a course's materials are compared with the pages its lessons are tied to, without asking a model. The course page says 「对照教材：48 节中 45 节已讲到」, and the outline editor lists what is missing chapter by chapter: open and in amber for a 系统课, folded for other courses. A 系统课 is compared down to the smallest headings (3.2.1), other courses by the sections of each chapter (3.2). A lesson counts for the sections it names, up to four. One that names more, or a whole chapter, only runs through them and counts for none, unless they are a few pages in all. Prefaces, copyright pages, exercises, summaries, appendices and indexes are left out. Sections marked * or 选学 are listed as optional, and so are closing words and whatever stands without a number before or after a book's numbered chapters, unless it opens the subject (绪论).
 - **补一讲, 全部补上 and 这节不讲.** 补一讲 writes a lesson from a section's own text and puts it into the outline being edited, in the book's order. 全部补上 has everything missing written at once, a new unit for each chapter no unit is there for and lessons for the rest, and proposes it for you to review; the lessons you have stay as they are. 这节不讲 takes a section off the list, and it can be restored.
 - **A 系统课 follows its textbook's chapters.** With a material that has contents, each unit of the skeleton names the chapters it covers, and chapters without a unit are listed, each one button away from the skeleton. A unit is then written from the whole contents of its chapters, down to the smallest sections, with every lesson tied to the ones it teaches.
 
 ### Changed
 
 - **Longer contents.** A material keeps up to 600 contents entries (it was 200), and a PDF with more bookmarks loses its smallest headings instead of its last chapters. Materials already in the library keep the contents they have; import a thick book again to get its smaller sections.
+- **Contents of PDFs with untidy bookmarks.** A bookmark that points to a wrong page no longer takes the chapter there apart, and a chapter whose bookmark has no page of its own is kept, with its sections inside it; they used to end up in the chapter before.
 
 ### Fixed
 
+- **A lesson keeps every section it is made from.** A lesson on four sections of a textbook kept the pages of the first three only, so the teacher prepared it without reading the fourth. It now keeps up to eight, and course design is asked for no more than four a lesson. Pages that follow each other are shown as one stretch (📖 第 204–211 页).
+- **A lesson that could not be written says so where you are.** When 补一讲, 拆成两讲 or 讲深一些 failed in the outline editor, the reason was only shown at the top of the outline, which can be far away. It now also pops up, as it does when they work.
 - **Revising a course keeps what you have mastered.** Changing a 系统课 or a large course in a sentence gave every concept in the rewritten units a new id, so their mastery and reviews no longer counted even for lessons the change kept. A kept lesson's concepts now keep their ids, by name, in every kind of revision. Courses already revised this way do not get the lost mastery back.
 
 ## 1.22.2 - 2026-12-22

@@ -88,9 +88,10 @@ export function splitTitle(title) {
 // a topic is not skipped: "Exercise" can be a chapter on health.
 const APPENDIX = /^(?:附\s*录|附\s*表|appendix|appendices|annex|phụ lục)/iu
 // Never numbered, unlike a chapter of the same name ("第5章 使用说明").
-const FRONT_WHOLE = /^(?:致(?:读者|学生|同学|教师|老师)|写给.{1,12}|(?:本书)?(?:使用|阅读|学习)(?:说明|指南|建议)|(?:如何|怎样)(?:使用|阅读)本书|关于(?:本书|作者)|(?:丛书)?编审?(?:委会|委员会)|封面|封底|扉页|书名页|版权页?|dedication|copyright(?: (?:page|notice|information))?|(?:(?:front|back) )?cover|(?:half[- ])?title page|(?:front|back|end) ?matter|(?:list of )?contributors)$/iu
+const FRONT_CHINESE = /^(?:致(?:读者|学生|同学|教师|老师)|(?:写|献)给.{1,20}|(?:使用|阅读|学习)(?:说明|指南|建议)|(?:如何|怎样)(?:使用|阅读)本书|本书.{1,12}|关于(?:本书|作者|译者|封面(?:插图|图片)?)|(?:丛书|教材)?(?:(?:编[写辑审]?|审定|指导)(?:委会|委员会)|编[写辑审](?:人员|组))(?:成员)?(?:名单)?|封面页?|封[二三底]|扉页|书名页?|版权(?:页|信息|声明|说明)?|彩[插页]|插页|写在(?:前|最?后)面?(?:的话)?|卷首语|编后[记语]|鸣谢|献词|推荐[语辞词]|荐语|(?:对本书的|读者)?赞誉|(?:专家|名家|名人|业界|业内|同行|媒体|读者|编辑)(?:推荐|好评|评论|评价)|(?:资源|服务)[与和及](?:支持|服务|资源|下载)|(?:随书|教学|教师|读者|配套)(?:资源|服务|支持|课件)(?:说明|下载)?)$/u
+const FRONT_ENGLISH = /^(?:dedication|advance praise(?: for .+)?|copyright(?: (?:page|notice|information))?|(?:inside )?(?:(?:front|back) )?cover(?: page)?|half[- ]title(?: page)?|title page|series page|(?:front|back|end) ?matter|(?:list of )?contributors|publisher['’]s note|who this book is for|conventions used in this book)$/iu
 const FRONT_START = /^(?:preface|foreword|acknowledge?ments?|about (?:the|this) (?:authors?|editors?|book|edition)|how to use this|(?:a )?(?:note )?to the (?:students?|instructors?|teachers?|readers?))(?!\p{L})/iu
-const CHINESE_WORDS = /参考文献|参考书目|参考答案|习题|练习|复习|思考|想一想|练一练|自测|测试题|测验题|作业题|课后作业|(?:单元|章末|达标|当堂)(?:检测|测验)|(?:综合|阶段|模拟|期中|期末)测试|小结|总结|回顾|答案|解答|内容提要|内容简介|学习目标|学习要求|教学目标|教学要求|教学建议|学时分配|本章要点|本章导读|前言|序言|译者序|出版说明|出版者的话|编者的话|作者的话|编写说明|作者简介|译者简介|术语表|词汇表|对照表|主要符号|符号说明|后记|致谢|勘误|跋|序/gu
+const CHINESE_WORDS = /参考文献|参考资料|参考书目|参考答案|习题|练习|复习|思考|想一想|练一练|自测|测试题|测验题|作业题|课后作业|(?:单元|章末|达标|当堂)(?:检测|测验)|(?:综合|阶段|模拟|期中|期末)测试|小结|总结|回顾|答案|解答|内容提要|内容简介|学习目标|学习要求|教学目标|教学要求|教学建议|学时分配|本章要点|本章导读|前言|序言|译者序|出版说明|出版者的话|编者的话|作者的话|译者的话|编写说明|作者简介|译者简介|术语表|词汇表|对照表|主要符号|符号说明|后记|致谢|勘误|跋|序/gu
 const CHINESE_FILLERS = /本章|本节|本单元|本篇|本讲|单元|部分|章末|章后|课程|课堂|随堂|课后|课外|全章|全书|知识|内容|主要|重点|难点|要点|要求|提示|整理|归纳|综合|巩固|基础|提高|例题|问题|讨论|名词|术语|期中|期末|推荐|中英文|中文|英文|英汉|汉英|原书|丛书|再版|修订|增订|[第总自代译新版章节课题集表各和与及的]/gu
 const CHINESE_REST = new RegExp(`^[${NUMERALS}]*[a-z]?$`, 'u')
 const ENGLISH_PHRASES = /\b(?:(?:further|suggested|additional|recommended) readings?|key (?:terms|concepts|equations|formulas|ideas|points|takeaways|words)|learning (?:objectives|outcomes|goals)|problem sets?|(?:practice|chapter|unit) (?:test|exam)|(?:midterm|final) exam|self[- ]?(?:test|check|assessment|quiz)|test yourself|check your understanding|concept checks?|list of (?:figures|tables|symbols|abbreviations))\b/gu
@@ -98,15 +99,19 @@ const ENGLISH_WORDS = new Set(['exercises', 'problems', 'questions', 'review', '
 const ENGLISH_FILLERS = new Set(['exercise', 'problem', 'question', 'chapter', 'section', 'unit', 'lesson', 'module', 'part', 'and', 'or', 'of', 'the', 'for', 'to', 'in', 'on', 'with', 'a', 'selected', 'odd', 'even', 'numbered', 'odd-numbered', 'supplementary', 'supplemental', 'additional', 'miscellaneous', 'practice', 'conceptual', 'cumulative', 'mixed', 'final', 'end', 'end-of-chapter', 'solutions', 'hints', 'notes', 'discussion', 'challenge', 'more', 'programming', 'computer', 'thought', 'references', 'multiple', 'choice', 'true', 'false', 'short', 'set', 'sets'])
 const VIETNAMESE = /^(?:lời (?:nói đầu|mở đầu|tựa|cảm ơn)|tài liệu tham khảo|(?:câu hỏi|bài tập|ôn tập|tóm tắt|tổng kết)(?:\s+(?:và|câu hỏi|bài tập|ôn tập|tóm tắt|tổng kết|chương|bài|cuối|[\divxlc]+))*)$/iu
 
+// Words that close a chapter or a book, and titles that open a subject.
+const CLOSING = /^(?:本[章书])?(?:结语|结束语|结论|尾声)$|^(?:conclusions?|concluding remarks|epilogue|afterword)$/iu
+const OPENING = /^(?:[绪导引概总][论言]|导引|引子|序[章论]|概[述要说]|入门|预备|准备|基础|introduct|overview|prologue|prelimin|prerequisit|background|getting started|foundations|basics|(?:bài )?mở đầu|giới thiệu|tổng quan|nhập môn)/iu
+
 // 'yes'; or 'contents', 'index', 'references' for words that are a topic in
 // some books (directories in an operating system, a database's indexes, C++
 // references), which buildTree tells by where they stand; or ''.
 function apparatusOf({ title, bare, number }) {
   const whole = simple(String(title ?? '').normalize('NFKC').trim())
   const plain = simple(bare).toLowerCase()
-  if (APPENDIX.test(whole) || APPENDIX.test(plain) || VIETNAMESE.test(plain) || (!number && (FRONT_WHOLE.test(plain) || FRONT_START.test(plain)))) return 'yes'
+  if (APPENDIX.test(whole) || APPENDIX.test(plain) || VIETNAMESE.test(plain) || (!number && [FRONT_CHINESE, FRONT_ENGLISH, FRONT_START].some(pattern => pattern.test(plain)))) return 'yes'
   const squashed = plain.replace(/[\s\p{P}\p{S}\p{N}]/gu, '')
-  if (/^(?:目录|目次|总目录|详细目录|contents|tableofcontents|mụclục)$/u.test(squashed)) return 'contents'
+  if (/^(?:(?:总|详细|简要|插?图|表格?|图表|算法)?目录|目次|(?:brief|detailed|tableof)?contents|contents(?:ataglance|inbrief)|mụclục)$/u.test(squashed)) return 'contents'
   if (/^(?:(?:名词|术语|主题|人名|内容|关键词|中英文|中文|英文|英汉|汉英|[与和])*索引|(?:subject|author|name)?index|chỉmục)$/u.test(squashed)) return 'index'
   if (/^(?:references(?:andnotes)?|(?:chapter|end|historical|bibliographic(?:al)?)?notes(?:andreferences)?)$/u.test(squashed)) return 'references'
   if (/\p{Script=Han}/u.test(squashed)) {
@@ -136,7 +141,8 @@ function holds(outer, inner) {
 // place in the outline, from 1: prompts number entries by it), number, rank,
 // bare (its title without them), parent, children, depth, chapter (the node
 // of the chapter it is in, itself for a chapter, null for a part), skip
-// (nothing to teach, or inside such an entry) and optional. A node's pages
+// (nothing to teach, or inside such an entry) and optional (marked so, or
+// likely not part of the subject: see markOptional). A node's pages
 // reach over what is inside it, also where the outline's levels do not say
 // so; `stored` keeps the ones it was given. Kept per outline: the outline
 // editor asks at every change.
@@ -167,8 +173,12 @@ function buildTree(entries) {
     if (node.end > (parent.end ?? 0)) Object.assign(parent, { end: node.end, endLabel: node.endLabel })
   }
   const roots = nodes.filter(node => !node.parent)
+  const holdsTopics = node => node.children.some(child => !apparatusOf(child))
   const mark = (siblings, inside) => {
     const kinds = siblings.map(node => (inside ? 'yes' : apparatusOf(node)))
+    // A title over a whole document is what it is about, whatever its words
+    // ("写给新手的 Git", "附录A 实验指导" in a file of its own).
+    if (siblings === roots && kinds.every(Boolean)) siblings.forEach((node, index) => { if (holdsTopics(node)) kinds[index] = '' })
     // From the end: an index or a list of references comes after everything
     // taught, and a table of contents before it.
     let last = true
@@ -176,21 +186,39 @@ function buildTree(entries) {
       const node = siblings[index]
       const kind = kinds[index]
       node.skip = kind === 'yes'
-        || (kind === 'contents' && !node.number && node.depth <= 2 && kinds.slice(0, index).every(Boolean))
+        || (kind === 'contents' && !node.number && node.depth <= 2 && kinds.slice(0, index).every(Boolean) && !holdsTopics(node))
         || (kind === 'index' && !node.number && !node.parent && last)
         || (kind === 'references' && last)
-      if (!node.skip) last = false
+      if (last && CLOSING.test(simple(node.bare))) markOptional(node)
+      else if (!node.skip) last = false
       mark(node.children, node.skip)
     }
   }
   mark(roots, false)
-  // A part, or a title over the whole document, holds the chapters.
-  const taught = roots.filter(node => !node.skip)
-  const over = node => node.children.some(child => !child.skip) && (node.rank === 1 || (taught.length === 1 && node === taught[0] && node.rank !== 2))
+  // Around the numbered chapters of a book stand things of all sorts without
+  // a number ("随书光盘", "课程设计"): only one that opens the subject
+  // ("绪论") is sure to be part of it.
+  const numbered = roots.map(node => (node.skip ? 0 : node.number ? 1 : node.children.filter(child => child.number && !child.skip).length))
+  const [from, to] = [numbered.findIndex(Boolean), numbered.findLastIndex(Boolean)]
+  if (numbered.reduce((sum, count) => sum + count, 0) > 1) {
+    for (const [index, node] of roots.entries()) if ((index < from || index > to) && !OPENING.test(simple(node.bare))) markOptional(node)
+  }
+  // A part ("第一篇", or "基础篇" with "第1章" inside), or a title over the
+  // whole document, holds the chapters.
+  const taught = roots.filter(node => !node.skip && !node.optional)
+  const over = node => {
+    const inside = node.children.filter(child => !child.skip)
+    return inside.length > 0 && (node.rank === 1 || (node.rank !== 2 && (inside.some(child => child.rank === 2) || (taught.length === 1 && node === taught[0]))))
+  }
   for (const node of nodes) node.chapter = node.parent?.chapter ?? (over(node) ? null : node)
   const byTitle = new Map()
   for (const node of nodes) byTitle.set(node.title, [...(byTitle.get(node.title) ?? []), node])
   return { nodes, byTitle }
+}
+
+function markOptional(node) {
+  node.optional = true
+  node.children.forEach(markOptional)
 }
 
 export function isInside(node, outer) {

@@ -12,11 +12,14 @@ import { isSystemCourse, UNIT_LESSONS } from './syllabus.js'
 
 // A lesson whose pages take in this many sections or more teaches none of
 // them in particular: a chapter run through in one lesson is what to look
-// for. The ones a lesson names, it teaches, and all of them when they are no
-// more than SHORT pages together (passages, in a document without pages):
-// that much is one lesson, whatever headings it has.
+// for. The ones a lesson names, it teaches, unless it names more than one
+// lesson can (SOURCE_LIMITS.taught). When they are no more than SHORT pages
+// together (passages, in a document without pages) it teaches them all: that
+// much is one lesson, whatever headings it has.
 const WIDE = 3
 const SHORT = 6
+// Sections a lesson is planned for, at most.
+const PLANNED = 3
 // Key points a new unit lists.
 const POINTS = 16
 // Pages of a book one lesson takes, about.
@@ -36,6 +39,10 @@ function pagesOf(nodes) {
   for (const node of nodes) for (let at = node.page ?? node.first; at <= (node.page ? node.end ?? node.page : node.last); at += 1) pages.add(at)
   return pages.size
 }
+
+// Whether a lesson on a set of sections only runs through them: more than
+// `most`, and on more than a few pages.
+const runsThrough = (sections, most) => sections.size > most && pagesOf(sections) > SHORT
 
 // The section of a chapter (3.2) an entry is inside; null for one that is
 // such a section itself, or a chapter.
@@ -77,7 +84,7 @@ function reach(sources, tree, sections) {
     if (!whole) ranges.push(source)
     const inside = sections.filter(item => (whole ? isInside(item, entry) : covers(source, item)))
     const holders = new Set(inside.map(holderOf))
-    const few = inside.length <= SOURCE_LIMITS.perLesson && holders.size === 1 && !holders.has(null)
+    const few = inside.length <= WIDE && holders.size === 1 && !holders.has(null)
     for (const item of inside) (few ? own : spanned).add(item)
   }
   return { own, spanned, ranges }
@@ -127,9 +134,10 @@ export function tocCoverage(course, materials) {
     const found = new Map(sections.map(section => [section, { lessons: [], parts: [] }]))
     for (const { lesson, sources } of rows) {
       const { own, spanned, ranges } = reach(sources, tree, sections)
-      const wide = spanned.size >= WIDE && pagesOf(spanned) > SHORT
+      const wide = runsThrough(spanned, WIDE - 1)
+      const crowded = runsThrough(own, SOURCE_LIMITS.taught)
       for (const section of sections) {
-        if (own.has(section) || (!wide && spanned.has(section))) found.get(section).lessons.push(lesson)
+        if ((!crowded && own.has(section)) || (!wide && spanned.has(section))) found.get(section).lessons.push(lesson)
         else for (const range of ranges) if (range.of ? range.of === section : !wide && overlapOf(range, section)) found.get(section).parts.push({ lesson, range })
       }
     }
@@ -258,10 +266,10 @@ export function insertUnit(units, unit, sources, materialId, outline) {
 // ── chapters and units ──────────────────────────────────────────────────────
 
 // About how many lessons some sections take: by their pages, and none on
-// more sections than a lesson can name.
+// more than PLANNED sections.
 function lessonsFor(sections, pages) {
   const paged = sections.filter(section => section.page)
-  return Math.max(1, Math.ceil(sections.length / SOURCE_LIMITS.perLesson), Math.round(paged.length ? pagesOf(paged) / pages : sections.length * 1.5))
+  return Math.max(1, Math.ceil(sections.length / PLANNED), Math.round(paged.length ? pagesOf(paged) / pages : sections.length * 1.5))
 }
 const unitLessons = count => Math.min(UNIT_LESSONS.max, Math.max(UNIT_LESSONS.min, count))
 

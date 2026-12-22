@@ -5,6 +5,7 @@ import { useApp, useLoad } from './hooks.js'
 import { ALL, FOLDER_FILE_LIMIT, foldersFromInput, inView, knownView, planFolder, readDrop, shortList, UNFILED, UPLOAD_ACCEPT, viewCounts } from './folders.js'
 import { Icon } from './icons.jsx'
 import { LIMITS, shortCourseTitle } from '../core/course-model.js'
+import { pageStretches } from '../core/lesson-sources.js'
 
 export function Spinner({ label }) {
   return <span className="aha-row" style={{ gap: 8 }}><span className="aha-spinner" />{label ? <span className="aha-hint">{label}</span> : null}</span>
@@ -535,14 +536,15 @@ export function PageRef(props) {
 }
 
 // The pages of the course materials a lesson teaches from: "📖 第 12–15 页",
-// with the material, the contents entry and the PDF pages on hover. unit:
+// with the material, the contents entries and the PDF pages on hover. unit:
 // they are what a whole unit covers, so the entries are named instead.
 export function LessonSources({ sources, unit = false }) {
   const { t } = useApp()
-  const shown = (sources ?? []).map(source => ({ source, words: source.page ? pageWords(t, source) : null })).filter(({ source, words }) => words || source.title)
+  const wordsOf = source => (source.page ? pageWords(t, source) : null)
+  const shown = (sources ?? []).filter(source => source.page || source.title)
   if (!shown.length) return null
-  const text = shown.map(({ source, words }) => (unit && source.title) || (words?.text ?? source.title)).join(t('listJoin'))
-  const detail = shown.map(({ source, words }) => [source.materialTitle, source.title, words?.text, words?.pdf].filter(Boolean).join(' · ')).join('\n')
+  const text = (unit ? shown : pageStretches(shown)).map(source => (unit && source.title) || (wordsOf(source)?.text ?? source.title)).join(t('listJoin'))
+  const detail = shown.map(source => [source.materialTitle, source.title, wordsOf(source)?.text, wordsOf(source)?.pdf].filter(Boolean).join(' · ')).join('\n')
   return <span className="aha-lessonSource" title={`${t(unit ? 'unitSourcesTitle' : 'lessonSourcesTitle')}\n${detail}`}>📖 {text}</span>
 }
 

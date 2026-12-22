@@ -93,11 +93,36 @@ test('front and back matter, exercises and summaries hold nothing to teach; topi
   for (const title of topics) assert.equal(skipped(title), false, title)
 })
 
+test('what publishers put around a book holds nothing to teach', () => {
+  const skipped = title => contentsTree({ entries: ['第1章 导论', title, '第3章 展望'].map((name, index) => ({ title: name, level: 1, first: index + 1, last: index + 1 })) }).nodes[1].skip
+  for (const title of ['推荐语', '荐语', '赞誉', '本书赞誉', '对本书的赞誉', '专家推荐', '业界推荐', '媒体评论', '版权信息', '版权声明', '书名', '封二', '关于封面插图', '资源与支持', '服务与支持', '读者服务', '教学支持', '本书配套资源', '写在前面', '写在最后的话', '卷首语', '编写委员会', '编委会名单', '丛书编委会', '译者的话', '编后记', '鸣谢', '献给我的父母', '彩插', '本书结构', '本书使用方法', '参考资料', '参考书目',
+    'Advance Praise', 'Half Title', 'Inside Front Cover', 'Conventions Used in This Book', 'Who This Book Is For', 'Publisher’s Note']) assert.equal(skipped(title), true, title)
+  // The same words in a topic, or in a numbered chapter.
+  for (const title of ['推荐系统', '版权法', '第5章 版权声明', '第6章 读者服务', '资源分配', '服务与绑定', '教学设计', '支持向量机', '书名号的用法', '参考系', '写在黑板上的公式', '编写测试', '列车编组', '编组', 'Title', 'Praise and Reward']) assert.equal(skipped(title), false, title)
+})
+
+test('in a book of numbered chapters, a title without a number outside them is optional unless it opens the subject', () => {
+  const marks = lines => contentsTree(outline(lines)).nodes.filter(node => !node.skip).map(node => `${node.title}${node.optional ? '*' : ''}`)
+  assert.deepEqual(marks('1 致敬经典 1-1\n1 绪论 2-5\n2 研究对象 2-3\n1 第1章 力 6-9\n1 专题 桥梁 10-11\n1 第2章 运动 12-15\n1 课程设计 16-19\n2 任务书 16-17'), ['致敬经典*', '绪论', '研究对象', '第1章 力', '专题 桥梁', '第2章 运动', '课程设计*', '任务书*'])
+  assert.deepEqual(marks('1 Colophon 1-1\n1 Introduction 2-3\n1 1. Setup 4-5\n1 2. Usage 6-7\n1 Epilogue 8-8'), ['Colophon*', 'Introduction', '1. Setup', '2. Usage', 'Epilogue*'])
+  // The chapters may be inside one entry, and without numbers nothing tells.
+  assert.deepEqual(marks('1 随书光盘 1-1\n1 正文 2-9\n2 第1章 力 2-5\n2 第2章 运动 6-9'), ['随书光盘*', '正文', '第1章 力', '第2章 运动'])
+  assert.deepEqual(marks('1 春 1-2\n1 夏 3-4\n1 第1章 秋 5-6'), ['春', '夏', '第1章 秋'])
+  // Closing words end a chapter or a book.
+  assert.deepEqual(marks('1 第1章 力 1-6\n2 1.1 重力 1-3\n2 1.2 结束语 4-4\n2 习题 5-6\n1 第2章 运动 7-9\n2 2.1 结语 7-7\n2 2.2 速度 8-9'), ['第1章 力', '1.1 重力', '1.2 结束语*', '第2章 运动', '2.1 结语', '2.2 速度'])
+})
+
 test('a contents list, an index and a reference list are told from topics of the same name by where they stand', () => {
   const skips = lines => contentsTree(outline(lines)).nodes.filter(node => node.skip).map(node => node.title)
   assert.deepEqual(skips('1 目录 1-1\n1 文件系统 2-9\n2 文件 2-3\n2 目录 4-6\n2 索引 7-9\n1 索引 10-12\n1 封底 13-13'), ['目录', '索引', '封底'])
   assert.deepEqual(skips('1 操作系统笔记 1-9\n2 目录 1-1\n2 进程 2-5\n2 目录与文件 6-9'), ['目录'])
   assert.deepEqual(skips('1 Chapter 4 Compound Types 1-9\n2 References 1-4\n2 Pointers 5-8\n2 References 9-9'), ['References'])
+  // Lists of figures go the way of the contents; one that holds the chapters does not.
+  assert.deepEqual(skips('1 简要目录 1-1\n1 目录 2-3\n2 插图目录 3-3\n1 第1章 栈 4-9'), ['简要目录', '目录', '插图目录'])
+  assert.deepEqual(skips('1 封面 1-1\n1 目录 2-3\n2 第1章 栈 4-9\n2 第2章 队列 10-19\n2 习题 20-20'), ['封面', '习题'])
+  // A title over the whole document is what it is about.
+  assert.deepEqual(skips('1 写给新手的栈与队列 1-9\n2 栈 1-4\n2 队列 5-8\n2 习题 9-9'), ['习题'])
+  assert.deepEqual(skips('1 附录A 实验指导 1-9\n2 A.1 实验环境 1-4\n2 A.2 常用命令 5-9'), [])
   // Everything inside an appendix goes with it.
   assert.deepEqual(skips('1 正文 1-3\n1 附录 4-9\n2 实验环境 4-6\n2 常用命令 7-9'), ['附录', '实验环境', '常用命令'])
 })
@@ -117,6 +142,9 @@ test('entries at the same level are nested by their numbers and names', () => {
   // A title over the whole document is not a chapter; one chapter alone is.
   assert.deepEqual(inside('1 数据结构讲义 1-9\n2 栈 1-4\n2 队列 5-9').map(row => row[2]), [null, '栈', '队列'])
   assert.deepEqual(inside('1 第3章 栈和队列 1-9\n2 3.1 栈 1-4\n2 3.2 队列 5-9').map(row => row[2]), ['第3章 栈和队列', '第3章 栈和队列', '第3章 栈和队列'])
+  // A part need not say it is one, and what stands around the chapters does not count.
+  assert.deepEqual(inside('1 基础篇 1-6\n2 第1章 绪论 1-3\n2 第2章 栈 4-6\n1 提高篇 7-9\n2 第3章 图 7-9').map(row => row[2]), [null, '第1章 绪论', '第2章 栈', null, '第3章 图'])
+  assert.deepEqual(inside('1 随书光盘 1-1\n1 数据结构 2-9\n2 1. 栈 2-5\n2 2. 队列 6-9').map(row => row[2]), ['随书光盘', null, '1. 栈', '2. 队列'])
   // A part with nothing to teach inside is itself what is taught.
   assert.deepEqual(inside('1 第一篇 导论 1-4\n2 习题 5-5\n1 第二篇 应用 6-9').map(row => row[2]), ['第一篇 导论', '第一篇 导论', '第二篇 应用'])
 })
@@ -194,6 +222,20 @@ test('a lesson on the pages of two sections teaches both; one that runs through 
   assert.deepEqual(missing(lesson('链表', { materialId: BOOK, first: 17, last: 26, title: '' })), lists)
   // It teaches what it names besides.
   assert.deepEqual(missing(lesson('线性表', on('第2章 线性表'), on('3.1 栈'))), all.filter(title => title !== '3.1 栈'))
+})
+
+test('a lesson teaches up to four sections it names; one that names more runs through them', () => {
+  const all = ['1.1 数据结构的概念', '1.2 算法分析', '2.1 顺序表', '2.2.1 单链表', '2.2.2 双向链表', '2.2.3 循环链表', '3.1 栈', '3.2 队列', '3.3 栈与递归']
+  const missing = (...names) => missingOf(check(system([unit('全书', lesson('一讲', ...names.map(on)))])))
+  const four = ['2.1 顺序表', '2.2.1 单链表', '2.2.2 双向链表', '2.2.3 循环链表']
+  assert.deepEqual(missing(...four), all.filter(title => !four.includes(title)))
+  assert.deepEqual(missing(...four, '3.1 栈'), all)
+  // Another lesson on one of them still teaches it.
+  assert.deepEqual(missingOf(check(system([unit('全书', lesson('概览', ...[...four, '3.1 栈'].map(on)), lesson('栈', on('3.1 栈')))]))), all.filter(title => title !== '3.1 栈'))
+  // A few pages in all are one lesson, however many headings are named.
+  const short = { id: BOOK, title: '讲义', outline: outline(['1 第1章 记号 1-6', ...Array.from({ length: 6 }, (_, index) => `2 1.${index + 1} 记号${index + 1} ${index + 1}-${index + 1}`), '1 第2章 运算 7-9', '2 2.1 加法 7-9'].join('\n')) }
+  const named = contentsTree(short.outline).nodes.filter(node => /^1\./u.test(node.title)).map(node => entrySource(node, BOOK))
+  assert.deepEqual(missingOf(check(course([unit('记号', lesson('全部记号', ...named))]), [short])), ['2.1 加法'])
 })
 
 test('many headings on a few pages are one lesson; on more pages they are not', () => {

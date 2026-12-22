@@ -348,6 +348,7 @@ test("a 系统课's units name the chapters they cover, and each is written from
     assert.deepEqual(marked, ['第2章 线性表', '2.1 顺序表', '2.2 链表', '2.2.1 单链表', '2.2.2 循环链表'], 'every level, without the exercises')
     assert.match(lists, /^\s+- \[M1\.10\] 习题/mu)
     assert.match(lists, /Teach every one of them, in their order/u)
+    assert.deepEqual(lists.match(/at most \d+, in reading order/gu), ['at most 3, in reading order'], 'a 系统课 goes deeper in each lesson')
     const [plain] = llm.prompts('Write out unit 3, "编程准备"')
     assert.doesNotMatch(plain, /entries marked >>/u, 'a unit on no part of the book')
     assert.match(plain, /- \[M1\.5\] 第2章 线性表/u)

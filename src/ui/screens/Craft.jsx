@@ -4,7 +4,7 @@ import { contentsTree, entrySource } from '../../core/contents.js'
 import { blueprintDiff, diffIsEmpty, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
 import { insertInBook } from '../../core/coverage.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
-import { Confirm, DraftMenu, ErrorLine, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner } from '../components.jsx'
+import { Confirm, DraftMenu, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner } from '../components.jsx'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
 import { isSystemCourse, prerequisiteGaps } from '../../core/syllabus.js'
@@ -401,6 +401,10 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     }
   }
 
+  // A lesson written into the outline can be far from the error line: that
+  // it failed is said where that it is done would be.
+  const notWritten = failure => { if (failure?.code !== 'cancelled') toast(errorText(t, failure)) }
+
   // Split a lesson in two or take it deeper; the result is an unsaved edit.
   async function reworkLesson(unitIndex, lectureIndex, lessonIndex, mode) {
     setReworkMenu(null)
@@ -411,8 +415,8 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       const result = await rework.run('course/rework-lesson', { courseId: course.id, lesson: lecture.lessons[lessonIndex], unitTitle: unit.title, lectureTitle: lecture.title, mode })
       edit(next => { next[unitIndex].lectures[lectureIndex].lessons.splice(lessonIndex, 1, ...result.lessons) })
       toast(t(mode === 'split' ? 'splitDone' : 'deepenDone'))
-    } catch {
-      // shown below
+    } catch (failure) {
+      notWritten(failure)
     } finally {
       setReworking(null)
     }
@@ -431,8 +435,8 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
         }
       })
       toast(t('bridgeDone'))
-    } catch {
-      // shown below
+    } catch (failure) {
+      notWritten(failure)
     } finally {
       setBridging(null)
     }
@@ -455,8 +459,8 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       if (!placed.units) return
       edit(next => next.splice(0, next.length, ...placed.units))
       toast(t('tocLessonDone', { title: lesson.title, unit: placed.units[placed.unit].title }))
-    } catch {
-      // shown below
+    } catch (failure) {
+      notWritten(failure)
     } finally {
       setWriting(null)
     }
@@ -566,9 +570,9 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
         <button type="button" className="aha-btn" disabled={locked} aria-expanded={adding} onClick={() => setAdding(value => !value)}>{t('addMaterials')}</button>
       </form>
       {adding ? <AddMaterials course={course} job={job} onClose={() => setAdding(false)} onDone={() => { setAdding(false); onChange() }} /> : null}
-      {toc.value?.materials.length ? <TocCheck course={course} units={units} skips={skips} materials={toc.value.materials} startOpen={checking} writing={writing} locked={locked} full={lessonsFull} onLesson={lessonOn} onFill={fill} onSkip={skipSections} /> : null}
     </>}
     <ErrorLine error={error ?? job.error ?? rework.error ?? bridge.error ?? sectionJob.error} />
+    {!diff && toc.value?.materials.length ? <TocCheck course={course} units={units} skips={skips} materials={toc.value.materials} startOpen={checking} writing={writing} locked={locked} full={lessonsFull} onLesson={lessonOn} onFill={fill} onSkip={skipSections} /> : null}
 
     <div className="aha-viewToggle" role="group" aria-label={t('outlineView')}>
       <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>{t('viewList')}</button>

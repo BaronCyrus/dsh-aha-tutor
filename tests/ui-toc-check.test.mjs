@@ -296,6 +296,32 @@ test('the course page says how much is covered and opens the list', async () => 
   assert.equal(elements((await page(courseOf(), [])).renderer, 'aha-tocLine').length, 0)
 })
 
+test('a lesson that could not be written says so where the learner sees it', async () => {
+  const fail = code => () => { throw Object.assign(new Error('no'), { code }) }
+  const quota = '模型额度不足或请求太频繁，稍后再试。'
+  const { renderer, press, rows, toasts } = await editor({ course: courseOf({ scope: 'system' }), 'course/toc-lesson': fail('aha-tutor/llm-quota') })
+  const before = rows()
+  await press('补一讲 · 3.2 队列')
+  assert.deepEqual(toasts, [quota], 'over the list, wherever it is scrolled to')
+  // It stays above the list, which can be longer than the window.
+  const placed = renderer.root.findAll(node => typeof node.type === 'string' && (hasClass(node, 'aha-error') || hasClass(node, 'aha-tocHead')))
+  assert.deepEqual(placed.map(node => (hasClass(node, 'aha-error') ? textOf(node) : 'list')), [quota, 'list'])
+  assert.deepEqual(rows(), before, 'the outline is as it was')
+  // Leaving the page is not a failure.
+  const left = await editor({ course: courseOf({ scope: 'system' }), 'course/toc-lesson': fail('cancelled') })
+  await left.press('补一讲 · 3.2 队列')
+  assert.deepEqual(left.toasts, [])
+})
+
+test('a lesson shows its pages, those of neighbouring sections as one stretch', async () => {
+  const course = courseOf()
+  course.units[1].lectures[0].lessons[0].sources = [on('2.1 顺序表'), on('2.2 链表'), on('3.1 栈')]
+  const { renderer } = await editor({ course })
+  const shown = elements(renderer, 'aha-lessonSource')
+  assert.deepEqual(shown.map(textOf), ['📖 第 1–3 页', '📖 第 7–16 页、第 21–30 页'])
+  assert.deepEqual(shown[1].props.title.split('\n'), ['这一讲对应的资料页：', '2.1 顺序表 · 第 7–11 页', '2.2 链表 · 第 12–16 页', '3.1 栈 · 第 21–30 页'], 'each section on hover')
+})
+
 test('a skeleton names the chapters of its units and offers those no unit is on', async () => {
   const unit = (title, ...entries) => ({ id: `unt_${title.length}skeleton`, title, summary: '', objectives: [], points: [], lessons: 4, sources: entries.map(on) })
   const course = { id: COURSE, status: 'skeleton', scope: 'system', title: '数据结构', emoji: '🗂', materialIds: [BOOK], assumed: [], skeleton: { units: [unit('绪论', '第1章 绪论'), unit('链式存储', '2.2 链表')] }, settings: {} }

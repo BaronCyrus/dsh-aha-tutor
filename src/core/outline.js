@@ -206,36 +206,60 @@ export function flattenBookmarks(items) {
 }
 
 // Entries as an outline keeps them: a long one loses its deepest levels, and
-// levels below the third fold into it. Each comes back with where it goes
-// on to: the next entry at its real level or above (`next`), so an entry
-// keeps the pages of those inside it that were folded beside it.
+// levels below the third fold into it. Each comes back with its place in the
+// list and that of the next entry at its real level or above (`next`, the
+// length of the list when there is none): an entry keeps the pages of those
+// inside it that were folded beside it.
 function fitOutline(entries) {
   const list = dropLevels(entries, OUTLINE_LIMITS.entries)
   const shallowest = Math.min(...list.map(entry => entry.level))
-  return list.map((entry, index) => ({
-    entry,
-    level: Math.min(OUTLINE_LIMITS.levels, entry.level - shallowest + 1),
-    next: list.slice(index + 1).find(other => other.level <= entry.level),
-  }))
+  return list.map((entry, index) => {
+    const next = list.findIndex((other, at) => at > index && other.level <= entry.level)
+    return { entry, index, level: Math.min(OUTLINE_LIMITS.levels, entry.level - shallowest + 1), next: next < 0 ? list.length : next }
+  })
 }
 
-// An outline in page order with each entry's last page: up to the page
-// before the next entry at its level or above. Entries without a page in
-// the document or a title are left out.
+// Bookmarks in the book's order: those side by side by their pages, each
+// with what is inside it, so one that points to a wrong page never takes a
+// chapter apart. One without a page in the document stands where what is
+// inside it begins; with nothing inside it, it is left out.
+function inPageOrder(entries, pageCount) {
+  const roots = []
+  const open = []
+  for (const entry of entries) {
+    while (open.length && open.at(-1).level >= entry.level) open.pop()
+    const node = { ...entry, inside: [] }
+    ;(open.at(-1)?.inside ?? roots).push(node)
+    open.push(node)
+  }
+  const flat = nodes => nodes.map(({ inside, ...entry }) => {
+    const below = flat(inside)
+    const page = entry.page >= 1 && entry.page <= pageCount ? entry.page : below[0]?.page
+    return page ? [{ ...entry, page }, ...below] : []
+  }).filter(list => list.length).sort((a, b) => a[0].page - b[0].page).flat()
+  return flat(roots)
+}
+
+// An outline in the book's order with each entry's last page: up to the page
+// before the next entry that is not inside it (the next one further on, when
+// that one points to a wrong page). Entries without a title are left out.
 export function finishOutline(entries, pageCount) {
-  let list = (entries ?? [])
-    .map((entry, index) => ({ title: cleanTitle(entry.title), level: Math.max(1, Math.round(entry.level) || 1), page: Math.round(entry.page), index }))
-    .filter(entry => entry.title && entry.page >= 1 && entry.page <= pageCount)
-    .sort((a, b) => a.page - b.page || a.index - b.index)
+  const titled = (entries ?? [])
+    .map(entry => ({ title: cleanTitle(entry.title), level: Math.max(1, Math.round(entry.level) || 1), page: Math.round(entry.page) }))
+    .filter(entry => entry.title)
   const seen = new Set()
-  list = list.filter(entry => {
+  const list = fitOutline(inPageOrder(titled, pageCount).filter(entry => {
     const key = `${entry.page}:${visible(entry.title)}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
+  }))
+  return list.map(({ entry, index, level, next }) => {
+    const last = Math.max(...list.slice(index, next).map(item => item.entry.page))
+    const after = list.slice(next).map(item => item.entry.page).filter(page => page >= last)
+    const until = list[next]?.entry.page >= last ? after[0] : Math.min(...after)
+    return { title: entry.title, level, page: entry.page, end: after.length ? Math.max(last, until - 1) : pageCount }
   })
-  if (!list.length) return []
-  return fitOutline(list).map(({ entry, level, next }) => ({ title: entry.title, level, page: entry.page, end: next ? Math.max(entry.page, next.page - 1) : pageCount }))
 }
 
 // Headings of a document without bookmarks, found on its pages: a chapter,
@@ -326,7 +350,7 @@ export function headingOutline(pages, { running = new Set(), labels = null } = {
 export function sectionOutline(sections, total) {
   const list = (sections ?? []).filter(section => cleanTitle(section.title) && section.start < total)
   if (!list.length) return []
-  return fitOutline(list).map(({ entry, level, next }) => ({ title: cleanTitle(entry.title), level, first: entry.start + 1, last: Math.max(entry.start + 1, next ? next.start : total) }))
+  return fitOutline(list).map(({ entry, level, next }, _, all) => ({ title: cleanTitle(entry.title), level, first: entry.start + 1, last: Math.max(entry.start + 1, all[next]?.entry.start ?? total) }))
 }
 
 // Where a paged outline's entries are among the chunks: the first and last

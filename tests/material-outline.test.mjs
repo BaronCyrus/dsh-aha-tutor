@@ -72,6 +72,38 @@ test('bookmarks become an outline with each entry\'s pages', () => {
   assert.deepEqual(finishOutline([], 10), [])
 })
 
+test('a bookmark that points to a wrong page moves among its neighbours, and never takes a chapter apart', () => {
+  // As LaTeX books have them: unnumbered chapters at the end of the list,
+  // one of them pointing to the section that came before it.
+  const outline = finishOutline([
+    { title: '第0章 前言', level: 1, page: 8 }, { title: '0.1 关于本书', level: 2, page: 9 }, { title: '0.2 如何使用本书', level: 2, page: 11 }, { title: '0.3 小结', level: 2, page: 16 },
+    { title: '第1章 初识算法', level: 1, page: 17 }, { title: '1.1 算法无处不在', level: 2, page: 18 },
+    { title: '序', level: 1, page: 3 }, { title: '推荐语', level: 1, page: 9 },
+  ], 30)
+  assert.deepEqual(outline.map(entry => [entry.title, entry.page, entry.end]), [
+    ['序', 3, 7], ['第0章 前言', 8, 16], ['0.1 关于本书', 9, 10], ['0.2 如何使用本书', 11, 15], ['0.3 小结', 16, 16], ['推荐语', 9, 16], ['第1章 初识算法', 17, 30], ['1.1 算法无处不在', 18, 30],
+  ])
+  // Chapters that all point to the contents page keep their own sections.
+  const lost = finishOutline([
+    { title: '第1章', level: 1, page: 2 }, { title: '1.1', level: 2, page: 5 }, { title: '1.2', level: 2, page: 8 },
+    { title: '第2章', level: 1, page: 2 }, { title: '2.1', level: 2, page: 12 },
+  ], 20)
+  assert.deepEqual(lost.map(entry => [entry.title, entry.page, entry.end]), [['第1章', 2, 11], ['1.1', 5, 7], ['1.2', 8, 11], ['第2章', 2, 20], ['2.1', 12, 20]])
+  // A chapter that begins on the last page of the one before it.
+  assert.deepEqual(finishOutline([{ title: '第1章', level: 1, page: 1 }, { title: '1.1', level: 2, page: 4 }, { title: '第2章', level: 1, page: 4 }], 9).map(entry => entry.end), [4, 4, 9])
+})
+
+test('a bookmark without a page stands where what is inside it begins', () => {
+  const outline = finishOutline([
+    { title: '目录', level: 1, page: 2 },
+    { title: '正文', level: 1, page: null },
+    { title: '第1章', level: 2, page: null }, { title: '1.1', level: 3, page: 5 }, { title: '1.2', level: 3, page: 8 },
+    { title: '第2章', level: 2, page: 10 }, { title: '空', level: 3, page: null },
+    { title: '附录', level: 1, page: null },
+  ], 20)
+  assert.deepEqual(outline.map(entry => [entry.title, entry.level, entry.page, entry.end]), [['目录', 1, 2, 4], ['正文', 1, 5, 20], ['第1章', 2, 5, 9], ['1.1', 3, 5, 7], ['1.2', 3, 8, 9], ['第2章', 2, 10, 20]])
+})
+
 // A line of ordinary text, long enough to set the text's size.
 const TEXT = '这是一行普通的正文，用来说明小数乘法的计算方法和道理'
 

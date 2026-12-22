@@ -33,7 +33,8 @@ const REPAIR = 'Your previous reply could not be parsed as JSON. Reply again wit
 // stops at the limit is written once more with twice the room, and one that
 // stops again fails with llm-cut-off rather than being patched up.
 // A TutorError thrown by normalize is the learner's to see: it is passed on,
-// not sent back to the model.
+// not sent back to the model. normalize(answer, { last }): `last` is set for
+// the repaired answer, so that one good enough can be taken as it is.
 export async function generateJson(llm, { purpose = 'teach', effort, prompt, maxTokens = 8000, images, requireImages = false, signal, normalize = value => value, onText, whole = false }) {
   const request = { purpose, ...(effort ? { effort } : {}), system: prompt.system, user: prompt.user, images, requireImages, maxTokens, signal, ...(whole ? { whole } : {}) }
   let first
@@ -54,7 +55,7 @@ export async function generateJson(llm, { purpose = 'teach', effort, prompt, max
     const retryUser = `${prompt.user}\n\n<previous_reply>\n${String(first).slice(0, 12000)}\n</previous_reply>\n\n${REPAIR}${error instanceof JsonExtractError ? '' : `\nProblem: ${error.message}`}`
     const second = await llm.complete({ ...request, user: retryUser })
     try {
-      return normalize(extractJson(second))
+      return normalize(extractJson(second), { last: true })
     } catch (failure) {
       if (failure instanceof TutorError) throw failure
       throw new TutorError('bad-output', 'The model did not return a usable answer. Try again or pick a stronger model in settings.')

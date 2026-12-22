@@ -1,11 +1,13 @@
 // Shared lookups for building prompts: the learner profile, mastery of the
 // concepts at hand, and the material passages relevant to a lesson.
 
+import { mentionedPages } from '../core/citations.js'
+import { contentsShare, shownContents, unitContents } from '../core/contents.js'
 import { conceptIndex, findLesson, LIMITS } from '../core/course-model.js'
-import { boundChunks } from '../core/lesson-sources.js'
+import { boundChunks, sourceIndex } from '../core/lesson-sources.js'
 import { summarizeForPrompt } from '../core/mastery.js'
 import { cleanProfile, profileForCourse } from '../core/profile.js'
-import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages } from '../core/retrieval.js'
+import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages, spreadPassages } from '../core/retrieval.js'
 import { writesVietnamese } from '../core/vietnamese.js'
 
 // The whole profile, in its current shape (see core/profile.js).
@@ -67,18 +69,15 @@ export function entryPages(entry) {
   return from === to ? `p.${from}` : `p.${from}–${to}`
 }
 
+// One contents entry for a prompt: its reference ("[M1.3]"), title, pages.
+export const entryLine = (entry, ref) => `- ${ref ? `[${ref}.${entry.n}] ` : ''}${entry.title}${entryPages(entry) ? ` (${entryPages(entry)})` : ''}`
+
 // A material's outline for a prompt, one entry a line, indented by level,
-// with its pages. A long outline loses its deepest levels first. ref: the
-// material's reference ("M1"), to number the entries ("[M1.3]") by their
-// place in the whole outline.
+// with its pages. A long outline loses its deepest levels first (see
+// shownContents). ref: the material's reference ("M1"), to number the
+// entries by their place in the whole outline.
 export function outlineText(outline, { maxChars = 2500, ref } = {}) {
-  let entries = (outline?.entries ?? []).map((entry, index) => ({ ...entry, n: index + 1 }))
-  const size = list => list.reduce((sum, entry) => sum + entry.title.length + entry.level * 2 + (ref ? 24 : 16), 0)
-  while (size(entries) > maxChars && entries.some(entry => entry.level > 1)) {
-    const deepest = Math.max(...entries.map(entry => entry.level))
-    entries = entries.filter(entry => entry.level < deepest)
-  }
-  const value = entries.map(entry => `${'  '.repeat(entry.level - 1)}- ${ref ? `[${ref}.${entry.n}] ` : ''}${entry.title}${entryPages(entry) ? ` (${entryPages(entry)})` : ''}`).join('\n')
+  const value = shownContents(outline, { maxChars, ref: Boolean(ref) }).map(entry => `${'  '.repeat(entry.level - 1)}${entryLine(entry, ref)}`).join('\n')
   return value.length > maxChars ? `${value.slice(0, value.lastIndexOf('\n', maxChars))}\n…` : value
 }
 
@@ -90,20 +89,14 @@ export function materialTopics(meta) {
   return top.length ? top.map(entry => entry.title).slice(0, 60).join('; ') : (meta?.brief?.topics ?? []).join('; ')
 }
 
-// How much of its contents each of `count` materials shows in a course
-// design prompt: 6,000 characters shared out, at least 800 each, and no more
-// than 12,000 in all once there are more than 15 (a list that long keeps
-// only its chapters).
-export function contentsShare(count) {
-  const materials = Math.max(1, count)
-  return Math.max(Math.floor(6000 / materials), Math.min(800, Math.floor(12000 / materials)))
-}
-
 // The materials for course design: what each is, and its contents with
 // pages. refs: number the materials and their contents entries (see
-// lesson-sources.js), the first one as M<offset + 1>.
-export function materialsSummary(materials, { refs = false, offset = 0 } = {}) {
+// lesson-sources.js), the first one as M<offset + 1>. own: the sources one
+// unit covers: their contents are shown whole, what there is to teach in
+// them marked ">>".
+export function materialsSummary(materials, { refs = false, offset = 0, own } = {}) {
   const share = contentsShare(materials.length)
+  const whole = own?.length ? unitContents(materials.map(({ meta }) => meta), own) : new Map()
   // A brief is up to 800 characters; more than ten materials shorten theirs.
   const about = Math.max(200, Math.floor(8000 / Math.max(1, materials.length)))
   return materials.map(({ meta }, index) => {
@@ -112,8 +105,11 @@ export function materialsSummary(materials, { refs = false, offset = 0 } = {}) {
     const lines = [`- ${ref ? `[${ref}] ` : ''}${meta.title} (${size})`]
     if (meta.brief?.summary) lines.push(`  ${meta.brief.summary.length > about ? `${meta.brief.summary.slice(0, about)}…` : meta.brief.summary}`)
     if (meta.outline?.entries?.length) {
-      lines.push(`  Contents${meta.printed ? ' (pages as printed in it)' : ''}:`)
-      lines.push(outlineText(meta.outline, { maxChars: share, ref }).split('\n').map(line => `    ${line}`).join('\n'))
+      const entries = whole.get(meta.id)
+      lines.push(`  Contents${meta.printed ? ' (pages as printed in it)' : ''}${entries ? ', what this unit covers marked >>' : ''}:`)
+      lines.push(...(entries
+        ? entries.map(entry => `${entry.own && !entry.skip ? '>>' : '  '}  ${'  '.repeat(entry.level - 1)}${entryLine(entry, ref)}`)
+        : outlineText(meta.outline, { maxChars: share, ref }).split('\n').map(line => `    ${line}`)))
     } else if (meta.brief?.topics?.length) {
       lines.push(`  Topics: ${meta.brief.topics.slice(0, 24).join('; ')}`)
     }
@@ -144,6 +140,28 @@ export function sourcing(materials, language) {
   const outlined = materials.some(({ meta }) => meta.outline?.entries?.length)
   const other = materials.map(({ chunks }) => materialLanguage(chunks)).find(code => code && base(code) !== base(language)) ?? null
   return { refs: outlined, termsLanguage: other }
+}
+
+// What a course is designed from: its materials, what to ask of lessons
+// bound to them (`plan`, see sourcing), the references answers may use
+// (`index`), and the materials as a prompt shows them (`summary`, and the
+// pages it names, `listed`; empty without contents to refer to).
+export function designFrom(materials, language) {
+  const plan = sourcing(materials, language)
+  const summary = plan.refs ? materialsSummary(materials, { refs: true }) : ''
+  return { materials, plan, index: sourceIndex(materials), summary, listed: new Set(mentionedPages(summary)) }
+}
+
+// The text of some pages of the materials, within maxChars: spread over all
+// of a stretch too long to give whole, each source its share.
+export function sourcePassages(materials, sources, maxChars) {
+  const share = Math.floor(maxChars / Math.max(1, sources.length))
+  const picked = sources.map(source => {
+    const material = materials.find(({ meta }) => meta.id === source.materialId)
+    const chunks = boundChunks([source], source.materialId, material?.chunks ?? [])
+    return { title: material?.meta.title, passages: fitPassages(spreadPassages(chunks, { maxChars: share, samples: Math.max(2, Math.floor(share / 600)) }), share) }
+  }).filter(item => item.passages.length)
+  return { text: picked.map(item => formatPassages(item.passages, item.title)).join('\n\n'), passages: picked.flatMap(item => item.passages) }
 }
 
 // Said before excerpts that were sampled because no passage matched.

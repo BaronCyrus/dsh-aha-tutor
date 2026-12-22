@@ -7,6 +7,7 @@
 // Pure logic, shared by host and browser.
 
 import { courseEmoji, flattenLessons, keepId, LIMITS, normalizeAssumed, normalizeProject, stringList, text } from './course-model.js'
+import { normalizeSources, SOURCE_LIMITS } from './lesson-sources.js'
 import { daysBetween } from './planner.js'
 
 // Lessons in a 系统课, as the skeleton plans them.
@@ -28,11 +29,13 @@ const clampInt = (value, min, max, fallback) => {
   return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback
 }
 
-// One unit of a skeleton: what it covers (`points`, the key ideas by name) and
-// how many lessons it plans. `prerequisite` marks the 先修 unit.
+// One unit of a skeleton: what it covers (`points`, the key ideas by name, and
+// `sources`, the contents entries of the course's materials) and how many
+// lessons it plans. `prerequisite` marks the 先修 unit.
 function normalizeSkeletonUnit(raw) {
   const title = text(raw?.title, 120)
   if (!title) return null
+  const sources = normalizeSources(raw?.sources, SOURCE_LIMITS.perUnit)
   return {
     id: keepId(raw?.id, 'unt'),
     title,
@@ -40,6 +43,7 @@ function normalizeSkeletonUnit(raw) {
     objectives: stringList(raw?.objectives, LIMITS.objectives),
     points: [...new Set(stringList(raw?.points ?? raw?.concepts ?? raw?.keyPoints, UNIT_POINTS, 80))],
     lessons: clampInt(raw?.lessons ?? raw?.plannedLessons ?? raw?.lessonCount, UNIT_LESSONS.min, UNIT_LESSONS.max, 6),
+    ...(sources.length ? { sources } : {}),
     ...(raw?.prerequisite === true ? { prerequisite: true } : {}),
   }
 }
@@ -123,6 +127,9 @@ export function skeletonOverflow(skeleton) {
   return full.units.length > LIMITS.units || lessons > LIMITS.lessons ? { units: full.units.length, lessons } : null
 }
 
+// What a unit covers, as one string to compare it by.
+const contentOf = unit => JSON.stringify([unit.summary, unit.points, unit.objectives, (unit.sources ?? []).map(source => [source.materialId, source.first, source.last])])
+
 // What a change to the skeleton does, unit by unit (units keep their ids),
 // and to what the course takes for granted.
 export function skeletonDiff(before, after) {
@@ -138,7 +145,7 @@ export function skeletonDiff(before, after) {
     }
     if (was.title !== unit.title) diff.renamed.push({ from: was.title, to: unit.title })
     if (was.lessons !== unit.lessons) diff.resized.push({ title: unit.title, from: was.lessons, to: unit.lessons })
-    if (JSON.stringify([was.summary, was.points, was.objectives]) !== JSON.stringify([unit.summary, unit.points, unit.objectives])) diff.changed.push(unit.title)
+    if (contentOf(was) !== contentOf(unit)) diff.changed.push(unit.title)
   }
   for (const unit of before?.units ?? []) if (!next.has(unit.id)) diff.removed.push(unit.title)
   const names = list => (list ?? []).map(item => item.name)

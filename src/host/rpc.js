@@ -6,6 +6,7 @@
 import { LIMITS } from '../core/course-model.js'
 import { EXAM_LIMITS } from '../core/exam.js'
 import { MATERIAL_REMOVE_BATCH } from '../core/library.js'
+import { OUTLINE_LIMITS } from '../core/outline.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { NOTE_CHARS, PROFILE_FIELDS } from '../core/profile.js'
 import { TutorError } from './generate.js'
@@ -27,6 +28,18 @@ function need(payload, key, prefix) {
 
 function optional(payload, key, prefix) {
   return payload?.[key] === undefined || payload?.[key] === null ? undefined : need(payload, key, prefix)
+}
+
+// Entries of materials' contents, by their place in them (from 1).
+function sectionList(value) {
+  const sections = (Array.isArray(value) ? value : []).slice(0, OUTLINE_LIMITS.entries).map(sectionOf)
+  if (!sections.length) throw new TutorError('invalid', 'Choose at least one section')
+  return sections
+}
+
+function sectionOf(value) {
+  if (!Number.isInteger(value?.n) || value.n < 1 || value.n > OUTLINE_LIMITS.entries) throw new TutorError('invalid', 'Invalid section')
+  return { materialId: need(value, 'materialId', 'mat'), n: value.n }
 }
 
 // Lists of ids are material lists: as many as a course may use.
@@ -199,6 +212,10 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'course/expand': payload => ({ job: courses.expand({ courseId: need(payload, 'courseId', 'crs') }) }),
     'course/bridge-lesson': payload => ({ job: courses.bridgeLesson({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), idea: typeof payload.idea === 'string' ? payload.idea : '' }) }),
     'course/add-materials': payload => ({ job: courses.addMaterials({ courseId: need(payload, 'courseId', 'crs'), materialIds: idList(payload.materialIds, 'mat'), instruction: payload.instruction }) }),
+    'course/toc': payload => courses.toc.contents({ courseId: need(payload, 'courseId', 'crs') }),
+    'course/toc-skip': payload => courses.toc.skip({ courseId: need(payload, 'courseId', 'crs'), sections: sectionList(payload.sections), skipped: payload.skipped === true }),
+    'course/toc-lesson': payload => ({ job: courses.toc.lesson({ courseId: need(payload, 'courseId', 'crs'), ...sectionOf(payload), units: Array.isArray(payload.units) ? payload.units : undefined }) }),
+    'course/toc-fill': payload => ({ job: courses.toc.fill({ courseId: need(payload, 'courseId', 'crs'), sections: payload.sections === undefined ? undefined : sectionList(payload.sections) }) }),
     'course/save-blueprint': payload => courses.saveBlueprint({ courseId: need(payload, 'courseId', 'crs'), blueprint: payload.blueprint }),
     'course/confirm': payload => ({ job: courses.confirm({ courseId: need(payload, 'courseId', 'crs') }) }),
     'course/update': payload => courses.update({ courseId: need(payload, 'courseId', 'crs'), title: payload.title, archived: payload.archived, settings: payload.settings }),

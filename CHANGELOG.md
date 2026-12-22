@@ -4,6 +4,16 @@ All notable changes to this plugin are recorded here. Versions follow [SemVer](h
 
 ## Unreleased
 
+### Added
+
+- **对照教材: which sections of the textbook a course leaves out.** The contents of a course's materials are compared with the pages its lessons are tied to, without asking a model. The course page says 「对照教材：48 节中 45 节已讲到」, and the outline editor lists what is missing chapter by chapter: open and in amber for a 系统课, folded for other courses. A 系统课 is compared down to the smallest headings (3.2.1), other courses by the sections of each chapter (3.2). A lesson that runs through three sections or more does not count for each of them unless they are only a few pages in all, so a chapter run through in one lesson is listed too. Prefaces, exercises, summaries, appendices and indexes are left out, and sections marked * or 选学 are listed as optional.
+- **补一讲, 全部补上 and 这节不讲.** 补一讲 writes a lesson from a section's own text and puts it into the outline being edited, in the book's order. 全部补上 has everything missing written at once, a new unit for each chapter no unit is there for and lessons for the rest, and proposes it for you to review; the lessons you have stay as they are. 这节不讲 takes a section off the list, and it can be restored.
+- **A 系统课 follows its textbook's chapters.** With a material that has contents, each unit of the skeleton names the chapters it covers, and chapters without a unit are listed, each one button away from the skeleton. A unit is then written from the whole contents of its chapters, down to the smallest sections, with every lesson tied to the ones it teaches.
+
+### Changed
+
+- **Longer contents.** A material keeps up to 600 contents entries (it was 200), and a PDF with more bookmarks loses its smallest headings instead of its last chapters. Materials already in the library keep the contents they have; import a thick book again to get its smaller sections.
+
 ### Fixed
 
 - **Revising a course keeps what you have mastered.** Changing a 系统课 or a large course in a sentence gave every concept in the rewritten units a new id, so their mastery and reviews no longer counted even for lessons the change kept. A kept lesson's concepts now keep their ids, by name, in every kind of revision. Courses already revised this way do not get the lost mastery back.

@@ -328,7 +328,12 @@ function systemTime(weeklyMinutes, deadline) {
   return `- The learner studies about ${weeklyMinutes || 180} minutes a week${deadline ? ` and wants to finish by ${deadline}` : ''}. Do not cut the course to fit that: they will be shown how long it takes and can change their pace.`
 }
 
-export function skeletonPrompt({ goal, language, intake, materialsSummary, profile, sources, pages, weeklyMinutes, deadline }) {
+// How a skeleton's units name the parts of the materials they cover (see
+// lesson-sources.js), so that each is written out from their whole contents.
+const unitSourcingRule = '"src" on each unit: the bracketed references of the materials\' contents entries it covers, such as "src":["M1.12"]: whole chapters where it covers them, sections where a chapter is split between units. A unit no entry covers gets "src":[]. Use only references listed above.'
+
+export function skeletonPrompt({ goal, language, intake, materialsSummary, profile, sources, pages, weeklyMinutes, deadline, sourcing }) {
+  const refs = sourcing?.refs
   return {
     system: join(PERSONA, SYSTEM_DESIGNER, languageRule(language), JSON_ONLY),
     user: join(
@@ -341,24 +346,27 @@ export function skeletonPrompt({ goal, language, intake, materialsSummary, profi
 - Size it by what the subject needs to be complete: about 60–200 lessons of 20–30 minutes in all (a university course of 48–64 class hours is about 100–150 such lessons). Never pad, and never squeeze: when the subject needs more lessons, plan more, rather than merging ideas into one lesson.
 - 6–20 units, ordered so that every prerequisite comes first. Each unit: "title", a "summary" of what it covers, 1–4 "objectives", "points": every key idea it teaches by name (4–16, as a textbook's section headings would name them), and "lessons": how many lessons of 20–30 minutes it needs (2–24).
 - "assumed": what the course takes for granted that the learner knows from before (school subjects, earlier courses), 3–12 items, each with a short "name" and a one-line "detail". Be honest: list what the course really builds on without teaching it, judged by the learner's answers. The learner unticks what they do not know, and that is taught first.
-- Cover the subject completely: every topic a standard course or textbook includes at this level. If materials were provided, follow their contents and order and cover all of them. If web sources are given, use what they agree a complete course includes.
+- Cover the subject completely: every topic a standard course or textbook includes at this level. If materials were provided, follow their contents and order and cover all of them. If web sources are given, use what they agree a complete course includes.${refs ? `
+- ${unitSourcingRule} Between them, the units cover every chapter of the contents that the goal takes in, except prefaces, exercises, reviews, summaries, appendices and indexes. A lesson takes about 3–6 pages of a textbook: judge from the pages listed how many lessons a unit needs.` : ''}
 - Add 1–3 projects that apply the course to something real for this learner, each after the units it depends on ("unitIndex", 0-based). Use "kind":"code" only when a project is mainly programming or data work.
 ${systemTime(weeklyMinutes, deadline)}
 - Pick one emoji that fits the subject.
 
-Return {"title":"…","subtitle":"one line promise of the course","emoji":"…","summary":"2–3 sentences: who it is for, what they will be able to do","level":"beginner|intermediate|advanced","assumed":[{"name":"…","detail":"…"}],"units":[{"title":"…","summary":"…","objectives":["…"],"points":["…"],"lessons":8}],"projects":[{"title":"…","kind":"code|writing|analysis|design|practice|other","brief":"…","skills":["…"],"unitIndex":0,"milestones":["…"],"rubric":[{"criterion":"…","points":10}]}]}`,
+Return {"title":"…","subtitle":"one line promise of the course","emoji":"…","summary":"2–3 sentences: who it is for, what they will be able to do","level":"beginner|intermediate|advanced","assumed":[{"name":"…","detail":"…"}],"units":[{"title":"…","summary":"…","objectives":["…"],"points":["…"],"lessons":8${refs ? ',"src":["M1.3"]' : ''}}],"projects":[{"title":"…","kind":"code|writing|analysis|design|practice|other","brief":"…","skills":["…"],"unitIndex":0,"milestones":["…"],"rubric":[{"criterion":"…","points":10}]}]}`,
     ),
   }
 }
 
-// A change to a skeleton the learner asked for in words.
-export function skeletonRevisePrompt({ skeleton, instruction, language }) {
+// A change to a skeleton the learner asked for in words. materials: the
+// course's materials with references, which its units name as "src".
+export function skeletonRevisePrompt({ skeleton, instruction, language, materials }) {
   return {
     system: join(PERSONA, SYSTEM_DESIGNER, `You revise course skeletons precisely as asked, keeping everything else intact. ${languageRule(language)}`, JSON_ONLY),
     user: join(
       block('current_skeleton', skeleton),
+      block('materials', materials),
       block('change_request', instruction),
-      'Apply the change request and return the complete revised skeleton in the same JSON shape (title, subtitle, emoji, summary, level, assumed, units, projects). Keep the "id" of every unit and assumed item you keep, and leave out "id" on new ones. A unit still has "points" (its key ideas) and "lessons" (2–24); keep the whole course complete and in an order where every prerequisite comes first.',
+      `Apply the change request and return the complete revised skeleton in the same JSON shape (title, subtitle, emoji, summary, level, assumed, units, projects). Keep the "id" of every unit and assumed item you keep, and leave out "id" on new ones. A unit still has "points" (its key ideas) and "lessons" (2–24); keep the whole course complete and in an order where every prerequisite comes first.${materials ? ` ${unitSourcingRule}` : ''}`,
     ),
   }
 }
@@ -369,13 +377,23 @@ function skeletonLines(units, unitIndex) {
   return units.map((unit, index) => `${index === unitIndex ? '>>' : '  '} Unit ${index + 1}${unit.prerequisite ? ' (prerequisites)' : ''}: ${unit.title} — ${unit.lessons} lessons; ${unit.points.join(', ')}`).join('\n')
 }
 
+// What a unit does with the contents entries it covers, marked >> in the
+// materials: written out, it teaches them all; rewritten, it is only told
+// which they are.
+function unitContentsRule(current) {
+  const naming = 'In "src", name the most specific entries a lesson teaches, at most 3: for a lesson on a whole section, name the entries inside it, not the section. A section with more than three inside takes two or more lessons, each naming the ones it teaches.'
+  if (current) return `- The contents entries marked >> are this unit's part of the materials. ${naming}`
+  return `- The contents entries marked >> are what this unit covers. Teach every one of them, in their order unless a prerequisite needs another; one the contents mark as optional (* or 选学) only where the course needs it. ${naming}`
+}
+
 // One unit of a 系统课 written out lesson by lesson. skeleton: { units } (see
 // core/syllabus.js); known: what the learner knows (names); written: the
 // lessons of units written so far, as lines; current: the unit's lessons as
-// they are, and change: what to change, when a unit is rewritten.
-export function unitPrompt({ course, skeleton, unitIndex, known, written, cap, current, change, sourcing, materials, language }) {
+// they are, and change: what to change, when a unit is rewritten. own:
+// whether `materials` mark what the unit covers.
+export function unitPrompt({ course, skeleton, unitIndex, known, written, cap, current, change, sourcing, materials, own = false, language }) {
   const unit = skeleton.units[unitIndex]
-  const rules = sourcingRules(sourcing)
+  const rules = [sourcingRules(sourcing), own ? unitContentsRule(current) : ''].filter(Boolean).join('\n')
   return {
     system: join(PERSONA, SYSTEM_DESIGNER, `You write out one unit of such a course lesson by lesson. ${languageRule(language)}`, JSON_ONLY),
     user: join(
@@ -399,20 +417,78 @@ Return {"lectures":[{"title":"…","summary":"…","lessons":[{${current ? '"id"
 }
 
 // A change to a large course in words: which units it touches and how, so
-// only those are written again (the rest is kept as it is).
-export function reviseRoutePrompt({ outline, instruction, language }) {
+// only those are written again (the rest is kept as it is). materials: the
+// course's materials with references, which new units name as "src".
+export function reviseRoutePrompt({ outline, instruction, language, materials }) {
   return {
     system: join(PERSONA, `You plan changes to large courses precisely: you touch only the units a change needs. ${languageRule(language)}`, JSON_ONLY),
     user: join(
       block('course_outline', outline),
+      block('materials', materials),
       block('change_request', instruction),
       `Decide what this change does to the course, unit by unit (units are numbered from 0):
 - "units": the existing units to rewrite, each {"index":…,"change":"what to change in that unit, concretely, in a sentence or two"}.
-- "add": new units, each {"after":<index of the unit it follows, -1 for the start>,"title":"…","summary":"…","points":["its key ideas"],"lessons":<2–24>}.
+- "add": new units, each {"after":<index of the unit it follows, -1 for the start>,"title":"…","summary":"…","points":["its key ideas"],"lessons":<2–24>${materials ? ',"src":["M1.12"]' : ''}}.${materials ? ` ${unitSourcingRule}` : ''}
 - "remove": indexes of units to drop, only when the change asks for that.
 Touch nothing the change does not need.
 
 Return {"units":[{"index":0,"change":"…"}],"add":[],"remove":[]}`,
+    ),
+  }
+}
+
+// ── 对照教材: lessons for what a course leaves out (see core/coverage.js) ──
+
+const PLACE_RULE = 'build on what the course has taught before it, and leave what comes later to the lessons there'
+
+function lessonFields(system) {
+  return `- Each lesson teaches one coherent idea in ${system ? '20–30' : '10–25'} minutes ("estMinutes"), with 1–3 observable objectives ("compute…", "explain why…") and 1–4 "concepts" (short names).
+- "requires": the ideas, by name, that a lesson builds on without teaching them (0–6), by the names the lessons that teach them use.
+- "depth": "intuition", "definition", "derivation", "application" or "extension".`
+}
+
+const LESSON_SHAPE = '"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"requires":["…"],"estMinutes":20,"depth":"…"'
+
+// 补一讲: one lesson on a section of the materials that no lesson teaches.
+// section: how the contents list it; place: where it goes, as lines; before,
+// after: the lessons around it; passages: the section's own text.
+export function sectionLessonPrompt({ course, system, section, place, before, after, passages, sourcing, language }) {
+  const terms = sourcingRules({ termsLanguage: sourcing?.termsLanguage })
+  return {
+    system: join(PERSONA, SYSTEM_DESIGNER, languageRule(language), JSON_ONLY),
+    user: join(
+      block('course', `${course.title} (${course.level || 'mixed level'}) — ${course.summary ?? ''}`),
+      block('position', place),
+      block('taught_before', before),
+      block('coming_up', after),
+      block('section', section),
+      block('section_text', passages),
+      `No lesson of the course teaches the section above in its own right yet; one that runs through it with several others is only an overview. Write the one lesson that does, to go at that position: teach what the section teaches, as its text explains it; ${PLACE_RULE}.
+${lessonFields(system)}${terms ? `\n${terms}` : ''}
+
+Return {${LESSON_SHAPE}${sourcingFields({ termsLanguage: sourcing?.termsLanguage })}}`,
+    ),
+  }
+}
+
+// 全部补上: the lessons for several such sections that go into one unit.
+// sections: how the contents list them, with where each goes, one a line.
+export function sectionLessonsPrompt({ course, system, unit, unitIndex, lessons, written, sections, passages, planned, cap, sourcing, language }) {
+  return {
+    system: join(PERSONA, SYSTEM_DESIGNER, languageRule(language), JSON_ONLY),
+    user: join(
+      block('course', `${course.title} (${course.level || 'mixed level'}) — ${course.summary ?? ''}`),
+      block('written_so_far', written),
+      block('current_unit', `Unit ${unitIndex + 1}: ${unit.title}\n${lessons}`),
+      block('missing_sections', sections),
+      block('section_text', passages),
+      `No lesson of the course teaches the sections listed in missing_sections in their own right yet; one that runs through several of them is only an overview. Write the lessons that do, to be put into unit ${unitIndex + 1}, each where missing_sections says; the lessons already there stay as they are.
+- Teach what each section teaches, as its text explains it; ${PLACE_RULE}.
+- About ${planned} ${planned === 1 ? 'lesson' : 'lessons'} and never more than ${cap}. A long section takes several lessons; up to three short neighbouring sections can share one.
+- "src": the bracketed references of the sections the lesson teaches, from missing_sections, at most 3, such as "src":["M1.3"]; for some pages of a long section, add them: "M1.3:12-14". Every section listed is in the "src" of at least one lesson.
+${lessonFields(system)}${sourcing?.termsLanguage ? `\n${sourcingRules({ termsLanguage: sourcing.termsLanguage })}` : ''}
+
+Return {"lessons":[{${LESSON_SHAPE}${sourcingFields({ refs: true, termsLanguage: sourcing?.termsLanguage })}}]}`,
     ),
   }
 }

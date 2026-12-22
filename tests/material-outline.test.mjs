@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import JSZip from 'jszip'
 
-import { declaredLabels, finishOutline, flattenBookmarks, headingOutline, readPageNumbers, romanValue, sectionOutline, toRoman } from '../src/core/outline.js'
+import { declaredLabels, finishOutline, flattenBookmarks, headingOutline, OUTLINE_LIMITS, readPageNumbers, romanValue, sectionOutline, toRoman } from '../src/core/outline.js'
 import { formatPassages } from '../src/core/retrieval.js'
 import { entryPages, materialPassages, materialsSummary, materialTopics, outlineText } from '../src/host/context.js'
 import { ingestFile, ingestUrl, markdownSections, pageLines } from '../src/host/materials.js'
@@ -108,6 +108,39 @@ test('without bookmarks, chapter titles are found on the pages', () => {
 test('sections of a document without pages form an outline over its chunks', () => {
   const outline = sectionOutline([{ title: '第一章', level: 1, start: 0 }, { title: '1.1', level: 2, start: 2 }, { title: '第二章', level: 1, start: 5 }], 8)
   assert.deepEqual(outline.map(entry => [entry.title, entry.level, entry.first, entry.last]), [['第一章', 1, 1, 5], ['1.1', 2, 3, 5], ['第二章', 1, 6, 8]])
+})
+
+test('levels past the third fold into it, and the entry that held them keeps their pages', () => {
+  // A book in parts: 篇 → 章 → 节 → 小节.
+  const book = finishOutline([
+    { title: '第一篇', level: 1, page: 1 }, { title: '第1章', level: 2, page: 1 }, { title: '1.1 栈', level: 3, page: 2 },
+    { title: '1.1.1 定义', level: 4, page: 2 }, { title: '1.1.2 实现', level: 4, page: 5 }, { title: '1.2 队列', level: 3, page: 9 },
+  ], 12)
+  assert.deepEqual(book.map(entry => [entry.level, entry.page, entry.end]), [[1, 1, 12], [2, 1, 12], [3, 2, 8], [3, 2, 4], [3, 5, 8], [3, 9, 12]])
+  const notes = sectionOutline([{ title: '甲', level: 1, start: 0 }, { title: '乙', level: 2, start: 1 }, { title: '丙', level: 3, start: 2 }, { title: '丁', level: 4, start: 3 }, { title: '戊', level: 3, start: 6 }], 8)
+  assert.deepEqual(notes.map(entry => [entry.level, entry.first, entry.last]), [[1, 1, 8], [2, 2, 8], [3, 3, 6], [3, 4, 6], [3, 7, 8]])
+})
+
+test('a long outline keeps up to 600 entries, and past that loses its deepest level', () => {
+  const book = (chapters, sections, parts) => Array.from({ length: chapters }, (_, chapter) => [
+    { title: `第${chapter + 1}章`, level: 1 },
+    ...Array.from({ length: sections }, (_, section) => [{ title: `${chapter + 1}.${section + 1} 节`, level: 2 }, ...Array.from({ length: parts }, (_, part) => ({ title: `${chapter + 1}.${section + 1}.${part + 1} 小节`, level: 3 }))]).flat(),
+  ]).flat().map((entry, index) => ({ ...entry, page: index + 1, start: index }))
+  const levels = entries => [...new Set(entries.map(entry => entry.level))]
+  assert.equal(OUTLINE_LIMITS.entries, 600)
+  // 12 chapters of 8 sections of 4: 492 entries, all kept.
+  assert.equal(finishOutline(book(12, 8, 4), 1000).length, 492)
+  // Twice as many: only the chapters and sections, with all their pages.
+  for (const list of [finishOutline(book(24, 8, 4), 1000), sectionOutline(book(24, 8, 4), 1000)]) {
+    assert.equal(list.length, 24 * 9)
+    assert.deepEqual(levels(list), [1, 2])
+  }
+  assert.deepEqual(finishOutline(book(24, 8, 4), 1000)[1], { title: '1.1 节', level: 2, page: 2, end: 6 })
+  // Bookmarks too: the last chapter is there however many come before it.
+  const marks = Array.from({ length: 40 }, (_, chapter) => ({ title: `第${chapter + 1}章`, items: Array.from({ length: 10 }, (_, section) => ({ title: `${chapter + 1}.${section + 1}`, items: Array.from({ length: 5 }, (_, part) => ({ title: `${chapter + 1}.${section + 1}.${part + 1}` })) })) }))
+  const flat = flattenBookmarks(marks)
+  assert.equal(flat.length, 440)
+  assert.equal(flat.at(-1).title, '40.10')
 })
 
 test('PDF lines keep their place and size', () => {

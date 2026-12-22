@@ -350,6 +350,21 @@ a.aha-btn{text-decoration:none}
 .aha-outline li[data-level="1"] .aha-outlineTitle{font-weight:600}
 .aha-outlineTitle{min-width:0;overflow-wrap:anywhere}
 .aha-outline .aha-pageRef{flex:none;color:var(--aha-muted);font-size:${px(13)}}
+.aha-tocHead{display:flex;align-items:baseline;gap:8px;flex:1 1 13em;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.aha-tocHead::before{content:'▸';flex:none;color:var(--aha-muted);transition:transform .15s}
+.aha-tocHead[aria-expanded=true]::before{transform:rotate(90deg)}
+.aha-tocHead b{margin-right:4px}
+.aha-tocHead span span{display:inline-block;text-wrap:balance}
+.aha-tocWarn{color:#b7791f}
+.aha-tocLine{align-self:flex-start;padding:0;border:0;background:none;font:inherit;font-size:${px(14)};text-align:left;cursor:pointer}
+.aha-tocLine:hover{text-decoration:underline;text-underline-offset:3px}
+.aha-toc{list-style:none;margin:0;padding:0;max-height:min(60vh,520px);overflow:auto;display:flex;flex-direction:column;gap:2px;font-size:${px(14.5)}}
+.aha-toc li{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:3px 0}
+.aha-toc li[data-chapter=true] .aha-tocName{font-weight:600}
+.aha-toc li[data-inside=true]{padding-left:16px}
+.aha-tocName{flex:1 1 14em;min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.aha-toc .aha-pageRef{color:var(--aha-muted);font-size:${px(13)};white-space:nowrap}
+.aha-tocSkipped summary{cursor:pointer;color:var(--aha-muted);font-size:${px(13.5)}}
 .aha-lessonSource{display:inline-block;vertical-align:bottom;color:var(--aha-muted);font-size:${px(13)};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;cursor:help}
 .aha-lessonName{flex:1 1 0;min-width:min(120px,calc(100% - 24px));display:flex;flex-direction:column;gap:1px}
 .aha-lessonName input{flex:none;width:100%;box-sizing:border-box}

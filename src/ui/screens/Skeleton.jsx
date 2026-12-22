@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { LIMITS } from '../../core/course-model.js'
+import { fillSkeletonGap } from '../../core/coverage.js'
 import { toDay } from '../../core/planner.js'
 import { courseEstimate, courseMinutes, courseSkeleton, skeletonDiff, skeletonDiffIsEmpty, skeletonOverflow, UNIT_LESSONS, withPrerequisites } from '../../core/syllabus.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
-import { Confirm, DraftMenu, ErrorLine, JobProgress, RowTools } from '../components.jsx'
+import { Confirm, DraftMenu, ErrorLine, JobProgress, LessonSources, RowTools } from '../components.jsx'
 import { useApp } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
+import { SkeletonGaps } from '../TocCheck.jsx'
 
 const copyOf = course => structuredClone(courseSkeleton(course))
 
@@ -158,6 +160,7 @@ export function Skeleton({ course, proposal, job, onChange }) {
       <button type="submit" className="aha-btn" disabled={!instruction.trim()}>{t('revise')}</button>
     </form> : null}
     <ErrorLine error={error ?? job.error} />
+    {!locked && course.materialIds?.length ? <SkeletonGaps course={course} units={draft.units} full={units.length >= LIMITS.units} onFill={(gap, outline) => edit(next => { next.units = fillSkeletonGap(next.units, gap, outline) })} /> : null}
 
     {assumed.length ? <section className="aha-card">
       <div className="aha-cardTitle">{t('assumedTitle')}</div>
@@ -192,6 +195,7 @@ export function Skeleton({ course, proposal, job, onChange }) {
               onDown={() => edit(next => { if (at < next.units.length - 1) [next.units[at + 1], next.units[at]] = [next.units[at], next.units[at + 1]] })}
               onRemove={() => setRemoving({ text: t('confirmRemoveUnit', { title: unit.title }), run: () => edit(next => { next.units.splice(at, 1) }) })} /> : null}
           </div>
+          <LessonSources unit sources={(unit.sources ?? []).filter(source => course.materialIds?.includes(source.materialId))} />
           {unit.summary ? <p className="aha-hint">{unit.summary}</p> : null}
           {unit.points?.length ? <p className="aha-hint">{t('unitPoints', { points: unit.points.join(' · ') })}</p> : null}
         </div>

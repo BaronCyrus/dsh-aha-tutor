@@ -27,20 +27,22 @@ import {
   overflowProblem,
   text,
 } from '../core/course-model.js'
+import { unitSources } from '../core/coverage.js'
 import { assertId, newId } from '../core/ids.js'
 import { extractJson } from '../core/json-extract.js'
-import { bindBlueprint, keepSources, lessonQuery, sourceIndex, sourcesOf, stripSources } from '../core/lesson-sources.js'
+import { bindBlueprint, bindSkeleton, keepSources, lessonQuery, sourceIndex, sourceRefs, sourcesOf, stripSources } from '../core/lesson-sources.js'
 import { daysBetween, toDay } from '../core/planner.js'
 import { deckStatus } from '../core/srs.js'
 import { courseSkeleton, isSystemCourse, keepTicks, normalizeSkeleton, pendingUnits, skeletonFields, skeletonOf, skeletonOverflow, unitLessonCap, withPrerequisites, writtenBefore } from '../core/syllabus.js'
 import { formatPassages, spreadPassages } from '../core/retrieval.js'
 import { mentionedPages, readPages, scrubBlueprint, scrubDeep, scrubItem } from '../core/citations.js'
-import { COURSE_MATERIALS, emptyProgress, materialImages, materialPassages, materialsSummary, readLearner, readMaterials, readProgress, sourcing } from './context.js'
+import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPassages, materialsSummary, readLearner, readMaterials, readProgress, sourcing } from './context.js'
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
 import { createMistakes } from './mistakes.js'
 import { createPictures } from './pictures.js'
 import { blueprintPrompt, bridgeLessonPrompt, detectLanguage, materialsRevisePrompt, practicePrompt, projectsPrompt, questionnairePrompt, revisePrompt, reviseRoutePrompt, reworkPrompt, skeletonPrompt, skeletonRevisePrompt, unitPrompt } from './prompts.js'
+import { createToc } from './toc.js'
 
 const TIMELINES = ['intensive', 'balanced', 'relaxed']
 const SIZES = ['auto', 'short', 'standard', 'full', 'system']
@@ -329,7 +331,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       pages = await research.pages({ sources, signal: api.signal })
     }
     api.progress(0, 0, 'skeleton')
-    const plan = sourcing(materials, course.language)
+    // Units name the contents entries of the materials they cover.
+    const { plan, index } = designFrom(materials, course.language)
     const skeleton = await generateJson(llm, {
       purpose: 'teach',
       prompt: skeletonPrompt({
@@ -342,6 +345,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         pages,
         weeklyMinutes: settings.weeklyMinutes,
         deadline: settings.deadline,
+        sourcing: plan,
       }),
       images: llm.supportsImages?.('teach') ? await materialImages(store, materials) : undefined,
       maxTokens: 12000,
@@ -349,7 +353,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       signal: api.signal,
       onText: streamCounter('"lessons"', count => api.progress(count, 0, 'skeleton')),
       normalize: raw => {
-        const value = normalizeSkeleton(raw, { language: course.language })
+        const value = normalizeSkeleton(bindSkeleton(raw, index), { language: course.language })
         const over = skeletonOverflow(value)
         if (over) throw new Error(`The skeleton plans ${over.lessons} lessons in ${over.units} units, and a course holds at most ${LIMITS.lessons} lessons in ${LIMITS.units} units (a prerequisite unit included). Plan within that.`)
         return value
@@ -402,14 +406,17 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const course = await skeletonCourse(courseId)
       api.progress(0, 0, 'skeleton')
       const current = courseSkeleton(course)
+      const { plan, index, summary: contents } = designFrom(await readMaterials(store, course.materialIds ?? []), course.language)
+      // The model reads and names what a unit covers by reference.
+      const shown = { ...current, units: current.units.map(({ sources, ...unit }) => ({ ...unit, ...(plan.refs ? { src: sourceRefs(sources, index) } : {}) })) }
       const revised = await generateJson(llm, {
         purpose: 'teach',
-        prompt: skeletonRevisePrompt({ skeleton: current, instruction: request, language: course.language }),
+        prompt: skeletonRevisePrompt({ skeleton: shown, instruction: request, language: course.language, materials: contents }),
         maxTokens: 8000,
         whole: true,
         signal: api.signal,
         normalize: raw => {
-          const value = keepTicks(current, normalizeSkeleton({ ...raw, projects: raw?.projects ?? current.projects }, { language: course.language }))
+          const value = keepTicks(current, normalizeSkeleton({ ...bindSkeleton(raw, index, current), projects: raw?.projects ?? current.projects }, { language: course.language }))
           if (skeletonOverflow(value)) throw new TutorError('outline-too-big', 'The change would plan more than a course can hold')
           return value
         },
@@ -435,10 +442,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         course = { ...course, skeleton: { units: withPrerequisites(courseSkeleton(course)).units }, units: [] }
         await saveCourse(course)
       }
-      const materials = await readMaterials(store, course.materialIds ?? [])
-      const unitSources = { plan: sourcing(materials, course.language), index: sourceIndex(materials) }
-      unitSources.summary = unitSources.plan.refs ? materialsSummary(materials, { refs: unitSources.plan.refs }) : ''
-      unitSources.listed = new Set(mentionedPages(unitSources.summary))
+      const design = designFrom(await readMaterials(store, course.materialIds ?? []), course.language)
       const total = course.skeleton.units.length
       const queue = pendingUnits(course)
       let done = total - queue.length
@@ -454,7 +458,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
           api.signal.throwIfAborted()
           const unit = queue.shift()
           try {
-            const written = await writeUnit({ course: await readCourse(courseId), unit, sources: unitSources, signal: api.signal })
+            const written = await writeUnit({ course: await readCourse(courseId), unit, design, signal: api.signal })
             saving = saving.then(async () => {
               const current = await readCourse(courseId)
               const order = current.skeleton.units.map(entry => entry.id)
@@ -482,16 +486,21 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
 
   // One unit of `course` (its skeleton has the unit) written out, or written
   // again: `current` holds its lessons as they are and `change` what to
-  // change, for a revision. cap: the most lessons it may have. Returns the
-  // normalized unit, with the skeleton unit's id.
-  async function writeUnit({ course, unit, sources, signal, current, change, cap }) {
+  // change, for a revision. design: the materials (see designFrom): the
+  // chapters the unit covers are shown with their whole contents. cap: the
+  // most lessons it may have. Returns the normalized unit, with the skeleton
+  // unit's id.
+  async function writeUnit({ course, unit, design, signal, current, change, cap }) {
     const skeleton = { units: course.skeleton?.units?.length ? course.skeleton.units : skeletonOf(course).units }
     const unitIndex = skeleton.units.findIndex(entry => entry.id === unit.id)
     const most = cap ?? unitLessonCap(course, unit.id)
     const known = (course.assumed ?? []).filter(item => item.known !== false).map(item => item.name)
+    const own = (unit.sources ?? []).filter(source => design.materials.some(({ meta }) => meta.id === source.materialId && meta.outline?.entries?.length))
+    const materials = own.length ? materialsSummary(design.materials, { refs: true, own }) : design.summary
+    const listed = own.length ? new Set([...design.listed, ...mentionedPages(materials)]) : design.listed
     return generateJson(llm, {
       purpose: 'teach',
-      prompt: unitPrompt({ course, skeleton, unitIndex, known, written: writtenBefore(course, unit.id), cap: most, current, change, sourcing: sources.plan, materials: sources.summary, language: course.language }),
+      prompt: unitPrompt({ course, skeleton, unitIndex, known, written: writtenBefore(course, unit.id), cap: most, current, change, sourcing: design.plan, materials, own: own.length > 0, language: course.language }),
       maxTokens: 12000,
       whole: true,
       signal,
@@ -502,7 +511,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         const lessons = shaped[0].lectures.reduce((sum, lecture) => sum + (Array.isArray(lecture?.lessons) ? lecture.lessons.length : 0), 0)
         if (!lessons) throw new Error('No lessons came back: write the unit\'s lectures and lessons.')
         if (lessons > most) throw new Error(`The unit has ${lessons} lessons; write it in at most ${most}.`)
-        const written = scrubBlueprint(normalizeBlueprint(bindBlueprint({ units: shaped }, sources.index), { language: course.language }), sources.listed)
+        const written = scrubBlueprint(normalizeBlueprint(bindBlueprint({ units: shaped }, design.index), { language: course.language }), listed)
         return written.units[0]
       },
     })
@@ -515,14 +524,18 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
   async function reviseByUnits(api, course, request) {
     api.progress(0, 0, 'blueprint')
     const outline = course.units.map((unit, index) => `${index}: ${unit.title}${unit.prerequisite ? ' (prerequisites)' : ''} — ${unit.lectures.flatMap(lecture => lecture.lessons).map(lesson => lesson.title).join('; ')}`).join('\n')
+    const materials = await readMaterials(store, course.materialIds ?? [])
+    const design = designFrom(materials, course.language)
     const route = await generateJson(llm, {
       purpose: 'teach',
-      prompt: reviseRoutePrompt({ outline, instruction: request, language: course.language }),
+      prompt: reviseRoutePrompt({ outline, instruction: request, language: course.language, materials: design.summary }),
       maxTokens: 3000,
       signal: api.signal,
-      normalize: raw => routeOf(raw, course.units.length),
+      normalize: raw => routeOf(raw, course.units.length, design.index),
     })
+    const metas = materials.map(({ meta }) => meta)
     const derived = skeletonOf(course)
+    derived.units = derived.units.map((unit, index) => ({ ...unit, sources: unitSources(course, course.units[index], metas) }))
     const removed = new Set(route.remove)
     // The skeleton after the change: units kept, with the new ones in place.
     const planned = []
@@ -534,11 +547,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     const rewrite = new Map(route.units.filter(entry => !removed.has(entry.index)).map(entry => [course.units[entry.index].id, entry.change]))
     const added = new Set(route.add.map(entry => entry.unit.id))
     const working = { ...course, skeleton: { units: planned }, units: course.units.filter((unit, index) => !removed.has(index)) }
-    const materials = await readMaterials(store, course.materialIds ?? [])
-    const plan = sourcing(materials, course.language)
-    const sources = { plan, index: sourceIndex(materials) }
-    sources.summary = plan.refs ? materialsSummary(materials, { refs: plan.refs }) : ''
-    sources.listed = new Set([...mentionedPages(sources.summary), ...mentionedPages(JSON.stringify(stripSources(course.units)))])
+    // Pages the units name already stay as they are.
+    for (const page of mentionedPages(JSON.stringify(stripSources(course.units)))) design.listed.add(page)
     const targets = planned.filter(unit => rewrite.has(unit.id) || added.has(unit.id))
     let done = 0
     api.progress(done, targets.length, 'blueprint')
@@ -553,7 +563,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         const others = working.units.filter(entry => entry.id !== unit.id).reduce((sum, entry) => sum + entry.lectures.reduce((count, lecture) => count + lecture.lessons.length, 0), 0) + planned.filter(entry => added.has(entry.id) && entry.id !== unit.id).reduce((sum, entry) => sum + entry.lessons, 0)
         const cap = existing ? Math.max(1, Math.min(room, LIMITS.lessons - others)) : undefined
         const current = existing ? JSON.stringify(stripSources([existing])[0].lectures.map(lecture => ({ title: lecture.title, lessons: lecture.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, concepts: lesson.concepts.map(concept => concept.name), requires: lesson.requires ?? [], estMinutes: lesson.estMinutes, depth: lesson.depth })) }))) : undefined
-        rewritten.set(unit.id, await writeUnit({ course: working, unit, sources, signal: api.signal, current, change: rewrite.get(unit.id), cap }))
+        rewritten.set(unit.id, await writeUnit({ course: working, unit, design, signal: api.signal, current, change: rewrite.get(unit.id), cap }))
         done += 1
         api.progress(done, targets.length, 'blueprint')
       }
@@ -915,7 +925,9 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     return summary(course.id)
   }
 
-  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, writeLecturePractice, confirm, update, remove, exportPack, importPack })
+  const toc = createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit, stamp })
+
+  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, toc, writeLecturePractice, confirm, update, remove, exportPack, importPack })
 }
 
 function sanitizeAnswers(questionnaire, answers) {
@@ -933,15 +945,16 @@ function sanitizeAnswers(questionnaire, answers) {
 
 // Which units a change in words touches (see reviseByUnits): indexes checked
 // against the course's `count` units, new units shaped like a skeleton's.
-function routeOf(raw, count) {
-  const index = value => {
+// index: the references they may name (see sourceIndex).
+function routeOf(raw, count, index) {
+  const unitAt = value => {
     const number = Math.round(Number(value))
     return Number.isInteger(number) && number >= 0 && number < count ? number : null
   }
   const seen = new Set()
   const units = []
   for (const entry of Array.isArray(raw?.units) ? raw.units : []) {
-    const at = index(entry?.index)
+    const at = unitAt(entry?.index)
     const change = text(entry?.change, 600)
     if (at === null || !change || seen.has(at)) continue
     seen.add(at)
@@ -950,14 +963,14 @@ function routeOf(raw, count) {
   const add = (Array.isArray(raw?.add) ? raw.add : []).slice(0, 6).map(entry => {
     let unit
     try {
-      unit = normalizeSkeleton({ units: [{ ...entry, id: undefined }] }).units[0]
+      unit = normalizeSkeleton(bindSkeleton({ units: [{ ...entry, id: undefined }] }, index)).units[0]
     } catch {
       return null
     }
     const after = Math.round(Number(entry?.after))
     return { after: Number.isInteger(after) ? Math.min(count - 1, Math.max(-1, after)) : count - 1, unit }
   }).filter(Boolean)
-  const remove = [...new Set((Array.isArray(raw?.remove) ? raw.remove : []).map(index).filter(value => value !== null))]
+  const remove = [...new Set((Array.isArray(raw?.remove) ? raw.remove : []).map(unitAt).filter(value => value !== null))]
   if (remove.length >= count && !add.length) throw new Error('Keep at least one unit.')
   return { units, add, remove }
 }

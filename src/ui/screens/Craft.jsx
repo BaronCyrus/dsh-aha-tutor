@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { contentsTree, entrySource } from '../../core/contents.js'
 import { blueprintDiff, diffIsEmpty, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
+import { insertInBook } from '../../core/coverage.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
 import { Confirm, DraftMenu, ErrorLine, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner } from '../components.jsx'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
 import { isSystemCourse, prerequisiteGaps } from '../../core/syllabus.js'
+import { TocCheck } from '../TocCheck.jsx'
 import { EstimateLine, Skeleton } from './Skeleton.jsx'
 
 const PACES = [['intensive', 'paceIntensive', 'paceIntensiveHint'], ['balanced', 'paceBalanced', 'paceBalancedHint'], ['relaxed', 'paceRelaxed', 'paceRelaxedHint']]
@@ -14,8 +17,9 @@ const WEEKLY = [60, 120, 180, 300, 420, 600]
 
 // Course crafting: intake questions → blueprint (edit / revise) → confirm.
 // `edit` reopens the editor for a course that is already running; `add`
-// opens it with the panel for adding materials.
-export function CraftScreen({ jobId, courseId, edit = false, add = false }) {
+// opens it with the panel for adding materials, `toc` with the list of what
+// its materials have and it leaves out.
+export function CraftScreen({ jobId, courseId, edit = false, add = false, toc = false }) {
   const { api, t, navigate, toast } = useApp()
   const [error, setError] = useState(null)
   const [stage, setStage] = useState('questions')
@@ -45,10 +49,10 @@ export function CraftScreen({ jobId, courseId, edit = false, add = false }) {
       </div>}
     </div>
   }
-  return <CraftCourse courseId={courseId} edit={edit} add={add} />
+  return <CraftCourse courseId={courseId} edit={edit} add={add} toc={toc} />
 }
 
-function CraftCourse({ courseId, edit, add }) {
+function CraftCourse({ courseId, edit, add, toc }) {
   const { api, t, navigate, toast } = useApp()
   const detail = useLoad(() => api.call('course/get', { courseId }), [courseId])
   const job = useJob()
@@ -87,7 +91,7 @@ function CraftCourse({ courseId, edit, add }) {
     return <Intake course={course} intake={detail.value.intake} job={job} starting={Boolean(detail.value.jobs?.questions)} onDone={() => detail.reload()} />
   }
   if (course.status === 'skeleton') return <Skeleton course={course} proposal={detail.value.proposal} job={job} onChange={() => detail.reload()} />
-  return <Blueprint course={course} proposal={detail.value.proposal} progress={detail.value.progress} boards={detail.value.ready?.boards ?? []} job={job} onChange={() => detail.reload()} adding={add} />
+  return <Blueprint course={course} proposal={detail.value.proposal} progress={detail.value.progress} boards={detail.value.ready?.boards ?? []} job={job} onChange={() => detail.reload()} adding={add} checking={toc} />
 }
 
 // starting: the questions are still being written (the draft's start job);
@@ -268,10 +272,13 @@ function AddMaterials({ course, job, onDone, onClose }) {
   </section>
 }
 
-function Blueprint({ course, proposal, progress, boards, job, onChange, adding: startAdding = false }) {
+function Blueprint({ course, proposal, progress, boards, job, onChange, adding: startAdding = false, checking = false }) {
   const { api, t, toast, navigate } = useApp()
   const ready = course.status === 'ready'
   const [units, setUnits] = useState(() => cloneUnits(course.units))
+  // What is being edited now, for work that ends after it was started.
+  const latest = useRef(units)
+  latest.current = units
   const [title, setTitle] = useState(course.title)
   const [dirty, setDirty] = useState(false)
   const [instruction, setInstruction] = useState('')
@@ -289,9 +296,16 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   // 补一讲: a lesson for an idea a lesson builds on that nothing before taught.
   const bridge = useJob()
   const [bridging, setBridging] = useState(null)
+  // 对照教材: the contents of the course's materials, the sections not to
+  // teach (saved apart from the outline), and the one being written.
+  const toc = useLoad(() => (course.materialIds?.length ? api.call('course/toc', { courseId: course.id }) : null), [course.id, course.materialIds?.join()])
+  const [skips, setSkips] = useState(course.tocSkips ?? [])
+  const sectionJob = useJob()
+  const [writing, setWriting] = useState(null)
   useEffect(() => {
     setUnits(cloneUnits(course.units))
     setTitle(course.title)
+    setSkips(course.tocSkips ?? [])
     setDirty(false)
   }, [course])
 
@@ -424,6 +438,51 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     }
   }
 
+  // 补一讲 for a section of the materials: an unsaved edit, in the book's order.
+  async function lessonOn(materialId, { n, title: name }) {
+    const { outline } = toc.value.materials.find(material => material.id === materialId)
+    const place = lesson => {
+      const placed = insertInBook(latest.current, lesson, materialId, outline)
+      if (!placed.units) toast(t('tocNoRoom', { unit: latest.current[placed.unit].title }))
+      return placed
+    }
+    // Asked before the teacher writes, so that nothing is written in vain.
+    if (!place({ title: name, sources: [entrySource(contentsTree(outline).nodes[n - 1], materialId)] }).units) return
+    setWriting({ materialId, n })
+    try {
+      const { lesson } = await sectionJob.run('course/toc-lesson', { courseId: course.id, materialId, n, units: latest.current })
+      const placed = place(lesson)
+      if (!placed.units) return
+      edit(next => next.splice(0, next.length, ...placed.units))
+      toast(t('tocLessonDone', { title: lesson.title, unit: placed.units[placed.unit].title }))
+    } catch {
+      // shown below
+    } finally {
+      setWriting(null)
+    }
+  }
+
+  // 全部补上 (or some sections): written from the saved outline, and
+  // proposed like any other change.
+  async function fill(sections) {
+    if (dirty && !(await save())) return
+    try {
+      await job.run('course/toc-fill', { courseId: course.id, sections })
+      onChange()
+    } catch {
+      // shown below
+    }
+  }
+
+  async function skipSections(sections, skipped) {
+    setError(null)
+    try {
+      setSkips((await api.call('course/toc-skip', { courseId: course.id, sections, skipped })).tocSkips)
+    } catch (failure) {
+      setError(failure)
+    }
+  }
+
   async function confirm() {
     if (dirty && !(await save())) return
     try {
@@ -442,6 +501,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   if (job.running) {
     const label = job.progress?.label === 'practice' || job.progress?.label === 'projects'
       ? t('confirming', { done: job.progress.done, total: job.progress.total })
+      : job.progress?.label === 'toc' ? t('tocFilling', { done: job.progress.done, total: job.progress.total })
       : job.progress?.done ? t('revisingSoFar', { count: job.progress.done })
         : t('revising')
     return <div className="aha-page">
@@ -479,6 +539,9 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       <div className="aha-col" style={{ gap: 2 }}>
         <b>{t('proposalTitle')}</b>
         {proposal.materials?.length ? <span className="aha-hint">{t('proposalMaterials', { titles: proposal.materials.map(item => `《${item.title}》`).join('') })}</span> : null}
+        {proposal.toc ? <span className="aha-hint">{t('tocProposal', { count: proposal.toc.filled })}</span> : null}
+        {proposal.toc?.left ? <span className="aha-tocWarn">{t('tocProposalLeft', { count: proposal.toc.left })}</span> : null}
+        {proposal.toc?.error ? <ErrorLine error={{ code: proposal.toc.error }} /> : null}
         {proposal.instruction ? <span className="aha-hint">“{proposal.instruction}”</span> : null}
       </div>
       {diffIsEmpty(diff) ? <p className="aha-hint">{t('proposalNoChange')}</p> : <ul className="aha-diff">
@@ -503,8 +566,9 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
         <button type="button" className="aha-btn" disabled={locked} aria-expanded={adding} onClick={() => setAdding(value => !value)}>{t('addMaterials')}</button>
       </form>
       {adding ? <AddMaterials course={course} job={job} onClose={() => setAdding(false)} onDone={() => { setAdding(false); onChange() }} /> : null}
+      {toc.value?.materials.length ? <TocCheck course={course} units={units} skips={skips} materials={toc.value.materials} startOpen={checking} writing={writing} locked={locked} full={lessonsFull} onLesson={lessonOn} onFill={fill} onSkip={skipSections} /> : null}
     </>}
-    <ErrorLine error={error ?? job.error ?? rework.error ?? bridge.error} />
+    <ErrorLine error={error ?? job.error ?? rework.error ?? bridge.error ?? sectionJob.error} />
 
     <div className="aha-viewToggle" role="group" aria-label={t('outlineView')}>
       <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>{t('viewList')}</button>

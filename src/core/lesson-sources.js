@@ -9,7 +9,10 @@
 // the outline entry's title, and the pages they are on (in the file, and as
 // printed).
 
-export const SOURCE_LIMITS = Object.freeze({ perLesson: 3, span: 4000, terms: 6 })
+import { contentsTree, namedEntry, takesAll } from './contents.js'
+
+// perUnit: the contents entries one unit of a 系统课's skeleton covers.
+export const SOURCE_LIMITS = Object.freeze({ perLesson: 3, perUnit: 24, span: 4000, terms: 6 })
 
 const MATERIAL_ID = /^mat_[a-z0-9]{6,40}$/u
 const text = (value, max) => (value === null || value === undefined ? '' : String(value).replace(/\u0000/gu, '').trim().slice(0, max))
@@ -39,7 +42,7 @@ export function normalizeSource(raw) {
   }
 }
 
-export function normalizeSources(raw) {
+export function normalizeSources(raw, max = SOURCE_LIMITS.perLesson) {
   const seen = new Set()
   const sources = []
   for (const item of Array.isArray(raw) ? raw : []) {
@@ -48,7 +51,7 @@ export function normalizeSources(raw) {
     if (!source || seen.has(key)) continue
     seen.add(key)
     sources.push(source)
-    if (sources.length >= SOURCE_LIMITS.perLesson) break
+    if (sources.length >= max) break
   }
   return sources
 }
@@ -65,7 +68,7 @@ export function normalizeTerms(raw) {
 // "M<n>.<k>" for the k-th entry of its outline. materials: [{ meta, chunks }]
 // in the course's order.
 export function sourceIndex(materials) {
-  return (materials ?? []).map(({ meta, chunks }, index) => ({ ref: `M${index + 1}`, meta, entries: meta?.outline?.entries ?? [], chunks: chunks ?? [] }))
+  return (materials ?? []).map(({ meta, chunks }, index) => ({ ref: `M${index + 1}`, meta, entries: contentsTree(meta?.outline).nodes, chunks: chunks ?? [] }))
 }
 
 const pageOf = chunk => chunk.label ?? (chunk.page ? String(chunk.page) : null)
@@ -127,24 +130,57 @@ export function resolveSource(value, index) {
   return sourceOf(entry, material, from, to)
 }
 
-// Every lesson of a blueprint as the model wrote it, with "src" (or
-// "sources") resolved into sources and "terms" kept. Returns a copy.
+// A lesson or a skeleton's unit as the model wrote it, with "src" (or
+// "sources") resolved into sources.
+function bound(item, index, max) {
+  const wanted = [item.src, item.sources, item.source].flatMap(value => (Array.isArray(value) ? value : value ? [value] : []))
+  const { src, source, ...rest } = item
+  return { ...rest, sources: normalizeSources(wanted.map(value => resolveSource(value, index)).filter(Boolean), max) }
+}
+
+// A lesson as the model wrote it, with its sources and its "terms".
+export function bindLesson(lesson, index) {
+  if (!lesson || typeof lesson !== 'object') return lesson
+  return { ...bound(lesson, index), terms: normalizeTerms(lesson.terms) }
+}
+
+// Every lesson of a blueprint as the model wrote it (see bindLesson).
+// Returns a copy.
 export function bindBlueprint(raw, index) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.units)) return raw
-  const bind = lesson => {
-    if (!lesson || typeof lesson !== 'object') return lesson
-    const wanted = [lesson.src, lesson.sources, lesson.source].flatMap(value => (Array.isArray(value) ? value : value ? [value] : []))
-    const sources = normalizeSources(wanted.map(value => resolveSource(value, index)).filter(Boolean))
-    const { src, source, ...rest } = lesson
-    return { ...rest, sources, terms: normalizeTerms(lesson.terms) }
-  }
   return {
     ...raw,
     units: raw.units.map(unit => ({
       ...unit,
-      lectures: Array.isArray(unit?.lectures) ? unit.lectures.map(lecture => ({ ...lecture, lessons: Array.isArray(lecture?.lessons) ? lecture.lessons.map(bind) : lecture?.lessons })) : unit?.lectures,
+      lectures: Array.isArray(unit?.lectures) ? unit.lectures.map(lecture => ({ ...lecture, lessons: Array.isArray(lecture?.lessons) ? lecture.lessons.map(lesson => bindLesson(lesson, index)) : lecture?.lessons })) : unit?.lectures,
     })),
   }
+}
+
+// The units of a 系统课's skeleton as the model wrote it, each with the
+// contents entries it covers as sources. before: the skeleton it revises: a
+// unit it kept (by id) without naming entries keeps the ones it had.
+export function bindSkeleton(raw, index, before) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.units)) return raw
+  const old = new Map((before?.units ?? []).map(unit => [unit.id, unit.sources]))
+  return { ...raw, units: raw.units.map(unit => {
+    if (!unit || typeof unit !== 'object') return unit
+    const named = bound(unit, index, SOURCE_LIMITS.perUnit)
+    return unit.src === undefined && unit.sources === undefined ? { ...named, sources: old.get(unit.id) ?? [] } : named
+  }) }
+}
+
+// Some sources as references, the way resolveSource reads them: "M1.3", or
+// "M1.3:12-14" for some of an entry's pages. A source that names no entry
+// of the materials is left out.
+export function sourceRefs(sources, index) {
+  return (sources ?? []).map(source => {
+    const at = index.findIndex(item => item.meta?.id === source.materialId)
+    const entry = at < 0 ? null : namedEntry(contentsTree(index[at].meta.outline), source)
+    if (!entry) return null
+    const pages = takesAll(source, entry) || !source.page ? '' : `:${source.label ?? source.page}-${source.endLabel ?? source.end}`
+    return `M${at + 1}.${entry.n}${pages}`
+  }).filter(Boolean)
 }
 
 // A revision keeps the sources of a lesson it left as it was (same id and

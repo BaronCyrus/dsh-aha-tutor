@@ -535,27 +535,31 @@ export function PageRef(props) {
 }
 
 // The pages of the course materials a lesson teaches from: "📖 第 12–15 页",
-// with the material, the contents entry and the PDF pages on hover.
-export function LessonSources({ sources }) {
+// with the material, the contents entry and the PDF pages on hover. unit:
+// they are what a whole unit covers, so the entries are named instead.
+export function LessonSources({ sources, unit = false }) {
   const { t } = useApp()
   const shown = (sources ?? []).map(source => ({ source, words: source.page ? pageWords(t, source) : null })).filter(({ source, words }) => words || source.title)
   if (!shown.length) return null
-  const text = shown.map(({ source, words }) => words?.text ?? source.title).join(t('listJoin'))
+  const text = shown.map(({ source, words }) => (unit && source.title) || (words?.text ?? source.title)).join(t('listJoin'))
   const detail = shown.map(({ source, words }) => [source.materialTitle, source.title, words?.text, words?.pdf].filter(Boolean).join(' · ')).join('\n')
-  return <span className="aha-lessonSource" title={`${t('lessonSourcesTitle')}\n${detail}`}>📖 {text}</span>
+  return <span className="aha-lessonSource" title={`${t(unit ? 'unitSourcesTitle' : 'lessonSourcesTitle')}\n${detail}`}>📖 {text}</span>
 }
 
 // A material's contents: its bookmarks or headings, each with its pages.
+// There can be hundreds, in every material of the library: they are listed
+// once it is opened.
 export function OutlineList({ material }) {
   const { t } = useApp()
+  const [open, setOpen] = useState(false)
   const entries = material.outline?.entries ?? []
   if (!entries.length) return null
-  return <details className="aha-outline">
+  return <details className="aha-outline" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t('outlineTitle', { count: entries.length })}<span className="aha-hint"> · {t(material.outline.source === 'bookmarks' ? 'outlineBookmarks' : 'outlineHeadings')}{material.printed ? ` · ${t('outlinePrinted')}` : ''}</span></summary>
-    <ol>{entries.map((entry, index) => <li key={index} data-level={entry.level}>
+    {open ? <ol>{entries.map((entry, index) => <li key={index} data-level={entry.level}>
       <span className="aha-outlineTitle">{entry.title}</span>
       {entry.page ? <PageRef page={entry.page} end={entry.end} label={entry.label} endLabel={entry.endLabel} /> : null}
-    </li>)}</ol>
+    </li>)}</ol> : null}
   </details>
 }
 

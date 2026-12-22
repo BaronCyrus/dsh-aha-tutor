@@ -4,6 +4,7 @@ import { downloadText } from '../api.js'
 import { Confirm, Empty, ErrorLine, errorText, LessonSources, MasteryMeter, Modal, Progress, SourceList, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
+import { TocLine } from '../TocCheck.jsx'
 import { Icon } from '../icons.jsx'
 import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } from '../../core/course-model.js'
 import { masteryPercent, masteryStage } from '../../core/mastery.js'
@@ -77,6 +78,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
 
     <div className="aha-tabs">{TABS.map(([value, label]) => <button key={value} type="button" className="aha-tab" data-active={tab === value} onClick={() => setTab(value)}>{t(label)}</button>)}</div>
 
+    {tab === 'outline' && course.materialIds?.length ? <TocLine course={course} /> : null}
     {tab === 'outline' ? <div className="aha-tree">
       {course.units.map((unit, unitIndex) => <div key={unit.id} className="aha-unit">
         <div className="aha-spread"><b>{t('unitN', { n: unitIndex + 1 })} · {unit.title}{unit.prerequisite ? <> <span className="aha-tag" data-tone="brand">{t('prerequisiteTag')}</span></> : null}</b><span className="aha-row" style={{ gap: 4 }}>

@@ -17,8 +17,10 @@ import { sectionLessonPrompt, sectionLessonsPrompt } from './prompts.js'
 
 // Units and groups of sections written at the same time.
 const WORKERS = 3
-// Characters of the sections' own text a prompt holds.
+// Characters of the sections' own text a prompt holds, and how many for each
+// of more than three: two or three pages are read whole.
 const TEXT_ROOM = 9000
+const SECTION_ROOM = 3000
 // Titles of what is inside a section, named with it.
 const INSIDE = 12
 // Failures that are about one answer. After any other (no quota, no
@@ -184,7 +186,7 @@ export function createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit,
     const sections = task.sections.map(section => sectionAt(course, design, section))
     const unitIndex = course.units.findIndex(unit => unit.id === task.unitId)
     const unit = course.units[unitIndex]
-    const read = sourcePassages(design.materials, sections.map(section => section.source), TEXT_ROOM)
+    const read = sourcePassages(design.materials, sections.map(section => section.source), Math.max(TEXT_ROOM, sections.length * SECTION_ROOM))
     const lines = sections.map(section => `${entryLine(section.node, section.ref)} — goes right ${section.spot.before ? 'before' : 'after'} the lesson "${section.lesson.title}"${section.listing}`).join('\n')
     const allowed = new Set([...readPages(read.passages), ...mentionedPages(lines)])
     // The section of this task a source is from, itself or an entry inside it.

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { normalizeBlueprint, normalizeLesson } from '../src/core/course-model.js'
 import { exportCoursePack, importCoursePack } from '../src/core/coursepack.js'
-import { bindBlueprint, keepSources, pageStretches, resolveSource, sourceIndex, stripSources } from '../src/core/lesson-sources.js'
+import { bindBlueprint, boundChunks, keepSources, pageStretches, resolveSource, sourceIndex, stripSources } from '../src/core/lesson-sources.js'
 import { materialLanguage, materialPassages, materialsSummary, sourcing } from '../src/host/context.js'
 import { createCourses } from '../src/host/courses.js'
 import { createJobs } from '../src/host/jobs.js'
@@ -139,6 +139,54 @@ test('a lesson\'s own pages come first in its passages', () => {
   assert.equal(narrow.passages[0].page, 18)
   // Without a query the stretch is read from its start.
   assert.equal(materialPassages([wide], { sources: [{ materialId: 'mat_long00001', first: 5, last: 30 }], maxChars: 2000 }).passages[0].page, 5)
+})
+
+test('a section is read to its end, on the page where the next one begins', () => {
+  const BOOK = 'mat_book00001'
+  const page = (number, text, part = 1) => ({ id: `c${number}-${part}`, page: number, label: String(number), part, text })
+  const entry = (title, from, to, first = from, last = to) => ({ title, level: 1, page: from, end: to, first, last })
+  const read = (chunks, entries, ...ranges) => boundChunks(ranges.map(([first, last]) => ({ materialId: BOOK, first, last })), BOOK, chunks, { entries }).map(chunk => [chunk.label, chunk.text])
+  const pages = [page(1, '1.1 栈\n先进后出。'), page(2, '栈能用来撤销。\n1.2 队列\n先进先出。'), page(3, '队列能用来打印。\n## 1.3  Top‑k 问题 *\n用堆。'), page(4, '堆的大小是 k。'), page(5, '1.4 小结\n三种结构。')]
+  const contents = [entry('1.1 栈', 1, 1), entry('1.2 队列', 2, 2), entry('1.3 Top-k 问题 *', 3, 4), entry('1.4 小结', 5, 5)]
+  assert.deepEqual(read(pages, contents, [1, 1]), [['1', '1.1 栈\n先进后出。'], ['2', '栈能用来撤销。']])
+  assert.deepEqual(read(pages, contents, [2, 2]).at(-1), ['3', '队列能用来打印。'], 'whatever dashes and marks the title has on the page')
+  // With the next section read too, its page is there once and whole.
+  assert.deepEqual(read(pages, contents, [1, 1], [2, 2]), [['1', pages[0].text], ['2', pages[1].text], ['3', '队列能用来打印。']])
+  // The next title at the top of its page, the end of the book, and pages
+  // that end inside a section: nothing more.
+  for (const range of [[3, 4], [5, 5], [3, 3]]) assert.deepEqual(read(pages, contents, range).map(([label]) => Number(label)), Array.from({ length: range[1] - range[0] + 1 }, (_, index) => range[0] + index))
+  // A title that is not on the page does not tell where the section ends.
+  assert.deepEqual(read(pages, [entry('1.1 栈', 1, 1), entry('1.2 双端队列', 2, 2)], [1, 1]).length, 1)
+  assert.deepEqual(boundChunks([{ materialId: BOOK, first: 1, last: 1 }], BOOK, pages).length, 1, 'nor do contents that are not given')
+  // A page in two parts, the title in the second.
+  const long = [page(1, '1.1 栈'), page(2, '栈的实现。', 1), page(2, '栈的应用。\n1.2 队列', 2)]
+  assert.deepEqual(read(long, [entry('1.1 栈', 1, 1), entry('1.2 队列', 2, 2, 2, 3)], [1, 1]), [['1', '1.1 栈'], ['2', '栈的实现。'], ['2', '栈的应用。']])
+  // A title that is a plain word: where it is a heading, not where the text
+  // first says it, in whichever part of the page.
+  const plain = [entry('栈', 1, 1), entry('队列', 2, 2)]
+  assert.deepEqual(read([page(1, '栈\n先进后出。'), page(2, '栈和队列不同。\n栈只有一个出口。\n**队列**\n先进先出。')], plain, [1, 1]).at(-1), ['2', '栈和队列不同。\n栈只有一个出口。'])
+  assert.deepEqual(read([page(1, '栈'), page(2, '栈和队列不同。', 1), page(2, '栈只有一个出口。\n队列\n先进先出。', 2)], [plain[0], entry('队列', 2, 2, 2, 3)], [1, 1]).slice(1), [['2', '栈和队列不同。'], ['2', '栈只有一个出口。']])
+  assert.deepEqual(read([page(1, '栈'), page(2, '栈只有一个出口。\n第2节 队列\n先进先出。')], plain, [1, 1]).at(-1), ['2', '栈只有一个出口。'], 'with its number before it')
+  // A document without pages is cut at its headings already.
+  const parts = [{ id: 'a', text: '栈' }, { id: 'b', text: '撤销\n队列' }]
+  assert.equal(boundChunks([{ materialId: BOOK, first: 1, last: 1 }], BOOK, parts, { entries: [{ title: '栈', level: 1, first: 1, last: 1 }, { title: '队列', level: 1, first: 2, last: 2 }] }).length, 1)
+
+})
+
+test('what else is on the page where a section ends can still be found', () => {
+  const page = (number, text) => ({ id: `c${number}`, page: number, label: String(number), part: 1, text })
+  const chunks = [page(1, '1.1 栈\n先进后出。'), page(2, '栈能用来撤销。\n1.2 队列\n先进先出，像排队。'), page(3, '打印任务排成队列。')]
+  const entries = [{ title: '1.1 栈', level: 1, page: 1, end: 1, first: 1, last: 1 }, { title: '1.2 队列', level: 1, page: 2, end: 3, first: 2, last: 3 }]
+  const materials = [{ meta: { id: 'mat_book00001', title: '数据结构', outline: { entries } }, chunks }]
+  const read = options => materialPassages(materials, { maxChars: 4000, sources: [{ materialId: 'mat_book00001', first: 1, last: 1 }], ...options }).passages.map(passage => [passage.label, passage.text])
+  const own = [['1', '1.1 栈\n先进后出。'], ['2', '栈能用来撤销。']]
+  assert.deepEqual(read({ query: '撤销' }), own)
+  // The lesson is on 栈, the question on what comes next: nothing twice.
+  const asked = read({ query: '队列是什么，像排队吗' })
+  assert.deepEqual(asked.slice(0, 2), own)
+  assert.deepEqual(asked.slice(2).sort(), [['2', '1.2 队列\n先进先出，像排队。'], ['3', '打印任务排成队列。']])
+  // A page the learner names is read whole, once.
+  assert.deepEqual(read({ query: '撤销', pages: ['2'] }), [['2', chunks[1].text], own[0]])
 })
 
 test('course design numbers the contents, and asks for terms in another language', () => {

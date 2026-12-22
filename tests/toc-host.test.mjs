@@ -229,6 +229,22 @@ test('全部补上 proposes a unit for a chapter nothing teaches and lessons for
   })
 })
 
+test('every one of many sections written together is read, however many they are', async () => {
+  // Eight sections of two pages, 2,000 characters each; the last line matters.
+  const sections = Array.from({ length: 8 }, (_, index) => ({ level: 2, title: `1.${index + 1} 主题${index + 1}`, page: index * 2 + 1, end: index * 2 + 2, first: index * 2 + 1, last: index * 2 + 2 }))
+  const outline = { source: 'bookmarks', entries: [{ level: 1, title: '第1章 全部', page: 1, end: 16, first: 1, last: 16 }, ...sections] }
+  const chunks = Array.from({ length: 16 }, (_, index) => ({ id: `c${index + 1}`, page: index + 1, text: `${'正文'.repeat(490)}\n第${index + 1}页的结论` }))
+  const course = stacksCourse([{ title: '全部', lectures: [{ title: '全部', lessons: [lesson('主题1', entrySource(contentsTree(outline).nodes[1], BOOK))] }] }])
+  // Up to three sections a lesson.
+  const reply = user => ({ lessons: [0, 3, 6].map(at => ({ ...answerOf(`主题${at + 2}`), src: missingIn(user).slice(at, at + 3).map(({ ref }) => ref) })) })
+  await withCourse({ course, reply, material: { ...MATERIAL, outline }, chunks }, async ({ llm, jobs, courses }) => {
+    const { proposal } = await finish(jobs, courses.toc.fill({ courseId: COURSE }))
+    assert.deepEqual(proposal.toc, { filled: 7, left: 0 })
+    assert.equal(llm.calls.length, 1)
+    for (let page = 3; page <= 16; page += 1) assert.ok(llm.calls[0].user.includes(`第${page}页的结论`), `page ${page}`)
+  })
+})
+
 test('全部补上 can be asked for some sections only', async () => {
   await withCourse({}, async ({ llm, jobs, courses }) => {
     const { proposal } = await finish(jobs, courses.toc.fill({ courseId: COURSE, sections: [place('2.1 顺序表')] }))

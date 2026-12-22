@@ -18,6 +18,7 @@ All notable changes to this plugin are recorded here. Versions follow [SemVer](h
 ### Fixed
 
 - **A lesson keeps every section it is made from.** A lesson on four sections of a textbook kept the pages of the first three only, so the teacher prepared it without reading the fourth. It now keeps up to eight, and course design is asked for no more than four a lesson. Pages that follow each other are shown as one stretch (📖 第 204–211 页).
+- **A section is read to its end.** Many sections of a textbook end on the page where the next one begins, and that page counted as the next section's only: the last lines, often the finished code or the complexity, reached a lesson, its practice and the answers to questions only when a search happened to find them. What stands there before the next title is now read with the section, in the materials and courses you already have too.
 - **A lesson that could not be written says so where you are.** When 补一讲, 拆成两讲 or 讲深一些 failed in the outline editor, the reason was only shown at the top of the outline, which can be far away. It now also pops up, as it does when they work.
 - **Revising a course keeps what you have mastered.** Changing a 系统课 or a large course in a sentence gave every concept in the rewritten units a new id, so their mastery and reviews no longer counted even for lessons the change kept. A kept lesson's concepts now keep their ids, by name, in every kind of revision. Courses already revised this way do not get the lost mastery back.
 

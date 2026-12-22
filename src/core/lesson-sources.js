@@ -234,12 +234,62 @@ export function lessonQuery(lessons) {
   return (lessons ?? []).map(lesson => [lesson.title, ...(lesson.objectives ?? []), ...(lesson.concepts ?? []).map(concept => concept.name), ...(lesson.terms ?? [])].join(' ')).join(' ')
 }
 
-// The chunks of a material a lesson's sources stand for, in order.
-export function boundChunks(sources, materialId, chunks) {
-  const picked = new Set()
-  for (const source of sources ?? []) {
-    if (source.materialId !== materialId) continue
-    for (let number = source.first; number <= Math.min(source.last, chunks.length); number += 1) picked.add(number - 1)
+// The letters and digits of a text, without case, accents, spaces and marks
+// (a PDF has its own dashes and spaces), and where each stands in it.
+function lettersOf(value) {
+  let letters = ''
+  const at = []
+  let index = 0
+  for (const char of value) {
+    for (const letter of char.normalize('NFKD').toLowerCase().match(/[\p{L}\p{N}]/gu) ?? []) {
+      letters += letter
+      for (let unit = 0; unit < letter.length; unit += 1) at.push(index)
+    }
+    index += char.length
   }
-  return [...picked].sort((a, b) => a - b).map(index => chunks[index])
+  return { letters, at }
+}
+
+// The start of the first line of a text that begins with a title (heading),
+// or that has it anywhere; -1 when none does. title: its letters.
+function titleLine(title, text, heading) {
+  const { letters, at } = lettersOf(text)
+  for (let found = letters.indexOf(title); found >= 0; found = letters.indexOf(title, found + 1)) {
+    const line = text.lastIndexOf('\n', at[found]) + 1
+    if (!heading || !/[\p{L}\p{N}]/u.test(text.slice(line, at[found]))) return line
+  }
+  return -1
+}
+
+// The end of a section that stands on the page after chunk number `last`: all
+// before the first title of the contents that begins there, as [index, chunk].
+// A chunk cut at that title says where (`until`). Nothing when the page does
+// not have the title: no one knows then where the section ends.
+function restAfter(last, chunks, outline) {
+  const page = chunks[last]?.page
+  const next = page && page !== chunks[last - 1]?.page && outline?.entries?.find(entry => entry.page === page)
+  const title = next ? lettersOf(next.title).letters : ''
+  if (!title) return []
+  const parts = []
+  for (let index = last; chunks[index]?.page === page; index += 1) parts.push([index, chunks[index]])
+  for (const heading of [true, false]) {
+    const lines = parts.map(([, chunk]) => titleLine(title, chunk.text, heading))
+    const part = lines.findIndex(line => line >= 0)
+    if (part < 0) continue
+    const [index, chunk] = parts[part]
+    const text = chunk.text.slice(0, lines[part]).trim()
+    return [...parts.slice(0, part), ...(text ? [[index, { ...chunk, text, until: lines[part] }]] : [])]
+  }
+  return []
+}
+
+// The chunks of a material a lesson's sources stand for, in order, each
+// stretch read to its end: a section often ends on the page where the next
+// one begins, and that page is the next one's. outline: the material's.
+export function boundChunks(sources, materialId, chunks, outline) {
+  const own = (sources ?? []).filter(source => source.materialId === materialId)
+  const picked = new Map()
+  for (const { first, last } of own) for (let index = first - 1; index < Math.min(last, chunks.length); index += 1) picked.set(index, chunks[index])
+  for (const { last } of own) for (const [index, chunk] of restAfter(last, chunks, outline)) if (!picked.has(index)) picked.set(index, chunk)
+  return [...picked].sort(([a], [b]) => a - b).map(([, chunk]) => chunk)
 }

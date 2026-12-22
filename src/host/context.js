@@ -158,7 +158,7 @@ export function sourcePassages(materials, sources, maxChars) {
   const share = Math.floor(maxChars / Math.max(1, sources.length))
   const picked = sources.map(source => {
     const material = materials.find(({ meta }) => meta.id === source.materialId)
-    const chunks = boundChunks([source], source.materialId, material?.chunks ?? [])
+    const chunks = boundChunks([source], source.materialId, material?.chunks ?? [], material?.meta.outline)
     return { title: material?.meta.title, passages: fitPassages(spreadPassages(chunks, { maxChars: share, samples: Math.max(2, Math.floor(share / 600)) }), share) }
   }).filter(item => item.passages.length)
   return { text: picked.map(item => formatPassages(item.passages, item.title)).join('\n\n'), passages: picked.flatMap(item => item.passages) }
@@ -191,13 +191,19 @@ export function materialPassages(materials, { query = '', maxChars = 9000, aroun
   const keyOf = chunk => `${chunk.materialId}:${chunk.id}`
   const sizeOf = list => list.reduce((sum, chunk) => sum + chunk.text.length, 0)
   const picked = own.map(() => [])
-  const taken = new Set()
+  // The passages taken, and how far: a page a section ends on only up to the
+  // next title (`until`, see boundChunks), so the rest can still be found.
+  const taken = new Map()
+  const untaken = list => list.flatMap(chunk => {
+    const until = taken.get(keyOf(chunk)) ?? 0
+    return until < chunk.text.length ? [until ? { ...chunk, text: chunk.text.slice(until).trim() } : chunk] : []
+  })
   let left = maxChars
   const take = (list, room) => {
-    const fitted = fitPassages(list.filter(chunk => !taken.has(keyOf(chunk))), Math.min(room, left))
+    const fitted = fitPassages(list, Math.min(room, left))
     for (const chunk of fitted) {
       picked[own.findIndex(material => material.meta.id === chunk.materialId)].push(chunk)
-      taken.add(keyOf(chunk))
+      taken.set(keyOf(chunk), chunk.until ?? Infinity)
     }
     left -= sizeOf(fitted)
   }
@@ -206,9 +212,9 @@ export function materialPassages(materials, { query = '', maxChars = 9000, aroun
     for (const material of own) if (sizeOf(material.chunks) <= share) take(material.chunks, share)
   }
   const named = new Set(pages.map(String))
-  if (named.size) take(own.flatMap(material => material.chunks.filter(chunk => named.has(pageOf(chunk)))), Math.floor(maxChars * 0.4))
+  if (named.size) take(untaken(own.flatMap(material => material.chunks.filter(chunk => named.has(pageOf(chunk))))), Math.floor(maxChars * 0.4))
   if (sources?.length) {
-    const bound = own.flatMap(material => boundChunks(sources, material.meta.id, material.chunks)).filter(chunk => !taken.has(keyOf(chunk)))
+    const bound = untaken(own.flatMap(material => boundChunks(sources, material.meta.id, material.chunks, material.meta.outline)))
     const room = Math.floor(maxChars * 0.6)
     if (sizeOf(bound) <= room || !query) {
       take(bound, room)
@@ -223,13 +229,13 @@ export function materialPassages(materials, { query = '', maxChars = 9000, aroun
     if (query && left / own.length < MIN_SHARE) {
       // Too many materials for each to get a share worth reading: the
       // passages that match best, whichever material they are in.
-      const rest = own.flatMap(material => material.chunks.filter(chunk => !taken.has(keyOf(chunk))))
+      const rest = untaken(own.flatMap(material => material.chunks))
       take(selectPassages(rest, query, { maxChars: left, limit: Math.ceil(left / 400), fallback: 'none' }), left)
     } else {
       const share = Math.max(MIN_SHARE, Math.floor(left / own.length))
       for (const material of own) {
         if (!query && !nothingYet) break
-        take(selectPassages(material.chunks.filter(chunk => !taken.has(keyOf(chunk))), query, { maxChars: share, fallback: 'none' }), share)
+        take(selectPassages(untaken(material.chunks), query, { maxChars: share, fallback: 'none' }), share)
       }
     }
   }

@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Fixed
+
+- **Revising a course keeps what you have mastered.** Changing a 系统课 or a large course in a sentence gave every concept in the rewritten units a new id, so their mastery and reviews no longer counted even for lessons the change kept. A kept lesson's concepts now keep their ids, by name, in every kind of revision. Courses already revised this way do not get the lost mastery back.
+
 ## 1.22.2 - 2026-12-22
 
 ### Changed

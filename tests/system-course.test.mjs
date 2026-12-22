@@ -204,6 +204,8 @@ test('a large course is changed unit by unit, and the rest is kept as it is', as
     const now = units[2].lectures.flatMap(lecture => lecture.lessons).map(lesson => lesson.id)
     assert.deepEqual(now.slice(0, kept.length), kept, 'lessons kept keep their ids (and progress)')
     assert.equal(now.length, kept.length + 1)
+    const concepts = unit => unit.lectures.flatMap(lecture => lecture.lessons).slice(0, kept.length).map(lesson => lesson.concepts)
+    assert.deepEqual(concepts(units[2]), concepts(course.units[1]), 'and their concepts keep theirs, so what is mastered stays mastered')
     assert.equal(proposal.blueprint.scope, 'system')
     // One call to plan the change, one for each unit written: two units.
     assert.equal(llm.calls.length - asked, 3)

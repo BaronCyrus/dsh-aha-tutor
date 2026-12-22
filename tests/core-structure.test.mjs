@@ -10,8 +10,10 @@ import {
   diffIsEmpty,
   courseProgress,
   findLesson,
+  flattenLessons,
   insertLesson,
   intakeSummary,
+  keepConcepts,
   lessonAfter,
   nextLesson,
   normalizeBlueprint,
@@ -188,6 +190,18 @@ test('a revision lists added, removed, renamed and changed lessons', () => {
   assert.deepEqual([diff.unitsAdded, diff.unitsRemoved, diff.title], [['二'], [], null])
   assert.equal(diffIsEmpty(diff), false)
   assert.equal(diffIsEmpty(blueprintDiff(before, before)), true)
+})
+
+test('a revision keeps the ids of the concepts a lesson still teaches', () => {
+  const units = (...lessons) => ({ units: [{ title: '导数', lectures: [{ title: '定义', lessons }] }] })
+  const before = normalizeBlueprint(units({ title: '导数是什么', concepts: ['变化率', '极限'] }, { title: '求导法则', concepts: ['乘积法则'] }))
+  const [first, second] = flattenLessons(before).map(row => row.lesson)
+  // The model names concepts; one is new, and one moved to another lesson.
+  const after = keepConcepts(before, normalizeBlueprint(units({ id: first.id, title: '导数的含义', concepts: ['极限', '切线', '变化率'] }, { title: '新的一讲', concepts: ['乘积法则'] })))
+  const [kept, added] = flattenLessons(after).map(row => row.lesson)
+  assert.deepEqual([kept.concepts[0], kept.concepts[2]], [first.concepts[1], first.concepts[0]])
+  assert.equal(kept.concepts[1].name, '切线')
+  assert.notEqual(added.concepts[0].id, second.concepts[0].id)
 })
 
 test('a board keeps one written-working check and asks later ones for the answer only', () => {

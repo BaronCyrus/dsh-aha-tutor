@@ -569,6 +569,17 @@ export function flattenLessons(course) {
   return rows
 }
 
+// A revision keeps the concepts its lessons still teach, by name, with the
+// ids they had: mastery and reviews are kept by them. before, after: courses
+// or blueprints; lessons are matched by id.
+export function keepConcepts(before, after) {
+  const old = new Map(flattenLessons(before).map(({ lesson }) => [lesson.id, lesson.concepts ?? []]))
+  for (const { lesson } of flattenLessons(after)) {
+    lesson.concepts = lesson.concepts.map(concept => old.get(lesson.id)?.find(was => was.name === concept.name) ?? concept)
+  }
+  return after
+}
+
 // What a revision changes, lesson by lesson: lessons the teacher left alone
 // keep their ids, so anything without a match was added or removed.
 export function blueprintDiff(before, after) {

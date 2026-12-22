@@ -13,6 +13,7 @@ import {
   findLesson,
   flattenLessons,
   intakeSummary,
+  keepConcepts,
   LIMITS,
   lessonContext,
   nextLesson,
@@ -562,7 +563,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     const blueprint = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units, projects: course.projects, ...(isSystemCourse(course) ? { scope: 'system', assumed: course.assumed ?? [] } : {}) }
     const overflow = outlineOverflow(units)
     if (overflow?.total) throw new TutorError('outline-too-big', 'The change would make the course bigger than a course can be')
-    const revised = keepSources(course, normalizeBlueprint(blueprint, { language: course.language }))
+    const revised = keepConcepts(course, keepSources(course, normalizeBlueprint(blueprint, { language: course.language })))
     revised.projects = revised.projects.map(project => ({ ...project, unitId: revised.units.some(unit => unit.id === project.unitId) ? project.unitId : revised.units[revised.units.length - 1].id }))
     const proposal = { instruction: request, at: stamp(), blueprint: revised }
     await store.writeJson(store.paths.proposal(course.id), proposal)
@@ -612,7 +613,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       api.progress(0, 0, 'blueprint')
       const summaryText = materialsSummary(materials, { refs: plan.refs })
       const listed = new Set([...mentionedPages(summaryText), ...mentionedPages(JSON.stringify(current))])
-      const revised = keepSources(course, await generateJson(llm, {
+      const revised = keepConcepts(course, keepSources(course, await generateJson(llm, {
         purpose: 'teach',
         prompt: revisePrompt({ blueprint: current, instruction: request, language: course.language, materials: summaryText, sourcing: plan }),
         maxTokens: 16000,
@@ -620,7 +621,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         signal: api.signal,
         onText: streamCounter('"estMinutes"', count => api.progress(count, 0, 'blueprint')),
         normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: true }), index), { language: course.language })), listed),
-      }))
+      })))
       // A revision is only proposed: the learner sees what changes first.
       const proposal = { instruction: request, at: stamp(), blueprint: revised }
       await store.writeJson(store.paths.proposal(courseId), proposal)
@@ -660,7 +661,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       api.progress(0, 0, 'blueprint')
       const summaryText = materialsSummary(added, { refs: plan.refs, offset: before.length })
       const listed = new Set([...mentionedPages(summaryText), ...mentionedPages(passages), ...mentionedPages(JSON.stringify(current))])
-      const revised = keepSources(course, await generateJson(llm, {
+      const revised = keepConcepts(course, keepSources(course, await generateJson(llm, {
         purpose: 'teach',
         prompt: materialsRevisePrompt({ blueprint: current, materials: summaryText, passages, instruction: request, language: course.language, sourcing: plan }),
         images: llm.supportsImages?.('teach') ? await materialImages(store, added) : undefined,
@@ -669,7 +670,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         signal: api.signal,
         onText: streamCounter('"estMinutes"', count => api.progress(count, 0, 'blueprint')),
         normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: true }), index), { language: course.language })), listed),
-      }))
+      })))
       const proposal = { instruction: request, materials: added.map(item => ({ id: item.meta.id, title: item.meta.title })), at: stamp(), blueprint: revised }
       await store.writeJson(store.paths.proposal(courseId), proposal)
       return { course, proposal }

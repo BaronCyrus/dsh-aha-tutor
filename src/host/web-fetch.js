@@ -3,7 +3,6 @@
 // connection is made (so a name cannot resolve to a public address for the
 // check and a private one for the connection), IP literals are checked
 // directly, and redirects are left to the caller so each hop is checked too.
-// A proxy in fake-ip mode is the one exception (see throughFakeIp).
 
 import { lookup as dnsLookup } from 'node:dns'
 import http from 'node:http'
@@ -13,13 +12,12 @@ import { pipeline } from 'node:stream'
 import zlib from 'node:zlib'
 
 export const LOCAL_ADDRESS_MESSAGE = 'Local network addresses are not supported'
-export const FAKE_IP_MESSAGE = 'Behind a fake-ip proxy, only sites on ports 80 and 443 can be read'
 
 export class AddressError extends Error {
-  constructor(message = LOCAL_ADDRESS_MESSAGE, code = 'bad-url') {
+  constructor(message = LOCAL_ADDRESS_MESSAGE) {
     super(message)
     this.name = 'AddressError'
-    this.code = code
+    this.code = 'bad-url'
   }
 }
 
@@ -119,86 +117,19 @@ export function assertPublicHostname(hostname) {
   return false
 }
 
-// ── fake-ip proxies ─────────────────────────────────────────────────────────
-// Clash and mihomo, Surge and sing-box in fake-ip mode answer every name with
-// a stand-in address from the benchmark range 198.18.0.0/15, take the
-// connection on their TUN device and route it by the name behind the stand-in:
-// the address says nothing about where the request goes, so it cannot be
-// checked here. Such answers are used only for a name that looks public, on
-// the web's own ports. A literal 198.18.x.x address stays refused: it may
-// stand in for a local name the proxy has already answered.
-
-const FAKE_IP_RANGE = [v4Number('198.18.0.0'), 15]
-const FAKE_IP_PORTS = new Set([80, 443])
-
-// Suffixes that never name a public site, beyond the ones assertPublicHostname
-// refuses: a fake-ip proxy hands them stand-ins too (router.home.arpa).
-const PRIVATE_SUFFIX = /(^|\.)(localhost|local|internal|arpa|lan|home|corp|intranet|private|localdomain|test|example|invalid)$/u
-
-const inV4Range = (address, [base, bits]) => (v4Number(address) >>> (32 - bits)) === (base >>> (32 - bits))
-
-export function isFakeIpAddress(address) {
-  const value = String(address ?? '')
-  return isIP(value) === 4 && inV4Range(value, FAKE_IP_RANGE)
-}
-
-// This host, private networks, link-local, shared and fake-ip addresses: what
-// a name spelling out an address may not point at.
-const V4_LOCAL = [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.168.0.0', 16], ['198.18.0.0', 15],
-].map(([base, bits]) => [v4Number(base), bits])
-
-const dotted = parts => (parts.length === 4 && parts.every(part => /^\d{1,3}$/u.test(part) && Number(part) <= 255) ? parts.join('.') : '')
-
-// The IPv4 addresses a name spells out, as wildcard DNS services read them:
-// 127.0.0.1.nip.io, 10-0-0-1.sslip.io, app-10-0-0-1.nip.io, 7f000001.nip.io.
-export function spelledAddresses(hostname) {
-  const labels = String(hostname ?? '').toLowerCase().split('.')
-  const found = []
-  for (let at = 0; at + 4 <= labels.length; at += 1) found.push(dotted(labels.slice(at, at + 4)))
-  for (const label of labels) {
-    for (const match of label.matchAll(/(?<!\d)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?!\d)/gu)) found.push(dotted(match.slice(1, 5)))
-    for (const part of label.split('-')) {
-      if (/^[0-9a-f]{8}$/u.test(part)) found.push(dotted(part.match(/../gu).map(pair => String(Number.parseInt(pair, 16)))))
-    }
-  }
-  return [...new Set(found.filter(Boolean))]
-}
-
-// The answers to connect to when every IPv4 answer is a fake-ip stand-in:
-// those stand-ins, never the IPv6 answers, so the proxy routes the request by
-// name. Throws for a name that may be local and for other ports.
-function throughFakeIp(hostname, list, port) {
-  const v4 = list.filter(entry => entry.family === 4)
-  if (!v4.length || !v4.every(entry => isFakeIpAddress(entry.address))) throw new AddressError()
-  const host = String(hostname ?? '').replace(/\.+$/u, '').toLowerCase()
-  if (!host.includes('.') || isIP(host) || PRIVATE_SUFFIX.test(host)) throw new AddressError()
-  if (spelledAddresses(host).some(address => V4_LOCAL.some(range => inV4Range(address, range)))) throw new AddressError()
-  if (!FAKE_IP_PORTS.has(port)) throw new AddressError(FAKE_IP_MESSAGE, 'fake-ip')
-  return v4
-}
-
 // A dns.lookup replacement for sockets: resolves every address, refuses the
 // connection if any of them is local, and connects only to checked ones.
-// port: the port being connected to, which a fake-ip stand-in needs.
-export function createGuardedLookup({ resolve = dnsLookup, allowed = isPublicAddress, port } = {}) {
+export function createGuardedLookup({ resolve = dnsLookup, allowed = isPublicAddress } = {}) {
   return function guardedLookup(hostname, options, callback) {
     const done = typeof options === 'function' ? options : callback
     const wanted = typeof options === 'object' && options ? options : {}
     resolve(hostname, { all: true }, (error, addresses) => {
       if (error) return done(error)
-      let list = (Array.isArray(addresses) ? addresses : [])
+      const list = (Array.isArray(addresses) ? addresses : [])
         .map(entry => (typeof entry === 'string' ? { address: entry, family: isIP(entry) } : entry))
         .filter(entry => entry?.address)
       if (!list.length) return done(Object.assign(new Error(`No address for ${hostname}`), { code: 'ENOTFOUND' }))
-      if (list.some(entry => !allowed(entry.address))) {
-        try {
-          list = throughFakeIp(hostname, list, port)
-        } catch (refusal) {
-          return done(refusal)
-        }
-      }
+      if (list.some(entry => !allowed(entry.address))) return done(new AddressError())
       const family = wanted.family === 4 || wanted.family === 6 ? wanted.family : 0
       const usable = family ? list.filter(entry => entry.family === family) : list
       const chosen = usable.length ? usable : list
@@ -238,6 +169,7 @@ function toHeaders(raw) {
 // One GET without following redirects; resolves with a WHATWG Response whose
 // body is already read (and decompressed), capped at maxBytes.
 export function createGuardedFetch({ resolve, allowed = isPublicAddress, maxBytes = 64 * 1024 * 1024 } = {}) {
+  const lookup = createGuardedLookup({ resolve, allowed })
   return function guardedFetch(input, { headers = {}, signal } = {}) {
     return new Promise((fulfil, reject) => {
       let target
@@ -251,8 +183,6 @@ export function createGuardedFetch({ resolve, allowed = isPublicAddress, maxByte
         return
       }
       const transport = target.protocol === 'https:' ? https : http
-      const port = Number(target.port) || (target.protocol === 'https:' ? 443 : 80)
-      const lookup = createGuardedLookup({ resolve, allowed, port })
       let settled = false
       const fail = error => {
         if (settled) return

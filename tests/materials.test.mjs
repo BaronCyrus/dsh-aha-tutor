@@ -8,7 +8,7 @@ import JSZip from 'jszip'
 
 import { documentParts, formatPassages, passageRange, search, buildIndex, selectPassages, spreadPassages, tokenize } from '../src/core/retrieval.js'
 import { checkPublicUrl, chunkText, decodeText, detectKind, ingestFile, ingestUrl, MaterialError, pdfjsAssetUrls } from '../src/host/materials.js'
-import { createGuardedFetch, createGuardedLookup, FAKE_IP_MESSAGE, isFakeIpAddress, isPublicAddress, spelledAddresses } from '../src/host/web-fetch.js'
+import { createGuardedFetch, createGuardedLookup, isPublicAddress } from '../src/host/web-fetch.js'
 
 const fixture = name => readFile(new URL(`./fixtures/${name}`, import.meta.url))
 
@@ -155,55 +155,6 @@ test('web import checks every resolved address when it connects', async () => {
   } finally {
     await new Promise(done => server.close(done))
   }
-})
-
-test('behind a fake-ip proxy a public name is read through its stand-in, on the web ports only', async () => {
-  // Clash, Surge and sing-box in fake-ip mode answer every name from
-  // 198.18.0.0/15 and route the connection by name.
-  const answers = {
-    'mixed.example.com': [{ address: '198.18.0.7', family: 4 }, { address: '10.0.0.7', family: 4 }],
-    'half.example.com': [{ address: '198.18.0.8', family: 4 }, { address: '93.184.216.34', family: 4 }],
-    'dual.example.com': [{ address: '198.18.0.9', family: 4 }, { address: 'fc00::9', family: 6 }],
-    'v6only.example.com': [{ address: 'fc00::10', family: 6 }],
-  }
-  const fakeIp = (host, options, callback) => callback(null, answers[host] ?? [{ address: '198.18.4.183', family: 4 }])
-  const ask = (host, port, options = {}) => new Promise((done, fail) => createGuardedLookup({ resolve: fakeIp, port })(host, options, (error, ...rest) => (error ? fail(error) : done(rest))))
-  assert.deepEqual(await ask('example.com', 443), ['198.18.4.183', 4])
-  assert.deepEqual(await ask('www.moe.gov.cn.', 80), ['198.18.4.183', 4])
-  // Only the stand-in is used, never an IPv6 answer beside it.
-  assert.deepEqual(await ask('dual.example.com', 443, { all: true }), [[{ address: '198.18.0.9', family: 4 }]])
-  assert.deepEqual(await ask('dual.example.com', 443, { family: 6 }), ['198.18.0.9', 4])
-  // Other ports are refused, saying why…
-  for (const port of [8080, 22, 11434, undefined]) {
-    await assert.rejects(ask('example.com', port), error => error.code === 'fake-ip' && error.message === FAKE_IP_MESSAGE, String(port))
-  }
-  // …and so are names that are or spell out local addresses, and answers that
-  // are not all stand-ins.
-  const local = ['127.0.0.1.nip.io', 'app.192.168.1.1.nip.io', '10-0-0-1.sslip.io', 'app-172-16-0-1.nip.io', '7f000001.nip.io', 'c0a80101.nip.io', '198-18-0-1.sslip.io',
-    'router.home.arpa', 'nas.lan', 'files.home', 'wiki.corp', 'hr.intranet', 'pc.localdomain', 'box.private', 'site.test', 'site.example', 'site.invalid', 'intranet',
-    'mixed.example.com', 'half.example.com', 'v6only.example.com']
-  for (const host of local) await assert.rejects(ask(host, 443), error => error.code === 'bad-url' && /Local network/u.test(error.message), host)
-  // A spelled-out public address, or hex that spells none of the local ones, is fine.
-  assert.deepEqual(await ask('8.8.8.8.nip.io', 443), ['198.18.4.183', 4])
-  assert.deepEqual(await ask('e1a2b3c4.cdn.example.com', 443), ['198.18.4.183', 4])
-  assert.deepEqual(spelledAddresses('app-10-0-0-1.nip.io'), ['10.0.0.1'])
-  assert.deepEqual(spelledAddresses('x.7f000001.nip.io'), ['127.0.0.1'])
-  assert.deepEqual(spelledAddresses('www.2024-10-01.example.com'), [])
-  assert.equal(isFakeIpAddress('198.19.255.254'), true)
-  assert.equal(isFakeIpAddress('198.20.0.1'), false)
-  assert.equal(isFakeIpAddress('::ffff:198.18.0.1'), false)
-  assert.equal(isPublicAddress('198.18.0.1'), false)
-
-  // A literal stand-in may stand for a local name, and stays refused.
-  const fetchImpl = createGuardedFetch({ resolve: fakeIp })
-  await assert.rejects(fetchImpl('http://198.18.4.191/'), /Local network/)
-  // Web import names the reason, and checks every hop the same way.
-  await assert.rejects(ingestUrl('http://example.com:8080/notes', { fetchImpl }), error => error.name === 'MaterialError' && error.code === 'fake-ip')
-  await assert.rejects(ingestUrl('https://127.0.0.1.nip.io/', { fetchImpl }), error => error.name === 'MaterialError' && error.code === 'bad-url')
-  const hops = async (url, init) => (String(url) === 'https://example.org/start'
-    ? new Response(null, { status: 302, headers: { location: 'http://nas.lan/admin' } })
-    : fetchImpl(url, init))
-  await assert.rejects(ingestUrl('https://example.org/start', { fetchImpl: hops }), error => error.code === 'bad-url')
 })
 
 test('retrieval ranks the passage that matches the query', () => {

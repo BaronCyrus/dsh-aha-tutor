@@ -695,7 +695,7 @@ export async function ingestUrl(address, { fetchImpl = pageFetch, signal, recogn
       })
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error
-      if (error?.name === 'AddressError') throw new MaterialError(error.code === 'fake-ip' ? 'fake-ip' : 'bad-url', error.message)
+      if (error?.name === 'AddressError') throw new MaterialError('bad-url', error.message)
       if (error?.code === 'ETOOLARGE') throw new MaterialError('page-too-large', 'The page is too large')
       throw new MaterialError('network', timeout.aborted ? 'The page took too long to load' : 'The page could not be loaded')
     }

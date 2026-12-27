@@ -42,9 +42,9 @@ Two sample courses ship with the plugin (harmonic motion and Bayesian thinking, 
 
 ## Install
 
-You need the **DeepSeek Harness** desktop app (0.2.x from 0.2.1-rc.1 or 0.3.x from 0.3.0-rc.1) with at least one working model. See the [DSH instructions](https://github.com/deepseek-ai/deepseek-harness#run) if you do not have it yet.
+You need the **DeepSeek Harness** desktop app (0.2.x from 0.2.1-rc.1, 0.3.x from 0.3.0-rc.1 or 0.4.x from 0.4.0-rc.1) with at least one working model. See the [DSH instructions](https://github.com/deepseek-ai/deepseek-harness#run) if you do not have it yet.
 
-1. Open **Plugins** in the desktop app, click **Add plugin** and enter `dsh-aha-tutor` as the package, with the official registry as the source. During the first 24 hours after a release, the package name alone may select an older version. To install the current version directly, enter `dsh-aha-tutor@1.23.0`.
+1. Open **Plugins** in the desktop app, click **Add plugin** and enter `dsh-aha-tutor` as the package, with the official registry as the source. During the first 24 hours after a release, the package name alone may select an older version. To install the current version directly, enter `dsh-aha-tutor@1.23.1`.
 2. **Quit and reopen** the desktop app. Refreshing the page does not load the plugin's host side.
 3. Open **Aha · AI tutor** in the left sidebar (shown as 「开窍 · AI 私人老师」 in Chinese).
 
@@ -75,7 +75,7 @@ Aha uses your DSH default model. In **Aha → Settings** you can pick separate m
 
 - Courses, progress, materials, profile, plan and exam prep stay on this computer under `$DSH_HOME/aha-tutor/` (default `~/.dsh/aha-tutor/`, on Windows `C:\Users\<you>\.dsh\aha-tutor\`).
 - Project folders live under `~/AhaTutor/projects/`; files you changed are never overwritten.
-- DSH’s Voice input transcribes spoken questions. Aha Tutor does not store recordings. In DSH 0.3, Automatic mode may send audio to DeepSeek for cloud transcription. To keep recognition on your computer, choose local SenseVoice in the Voice input settings.
+- DSH’s Voice input transcribes spoken questions. Aha Tutor does not store recordings. From DSH 0.3 on, Automatic mode may send audio to DeepSeek for cloud transcription. To keep recognition on your computer, choose local SenseVoice in the Voice input settings.
 - Models receive only what the current task needs: your request, the course outline, relevant passages from your materials and a short learner profile.
 - Web import fetches public addresses only, never localhost or private networks; every address a name resolves to is checked again when connecting.
 - Model-drawn diagrams pass an allow-list sanitizer; animations run in a sandbox without network access.
@@ -89,6 +89,8 @@ See [SECURITY.md](SECURITY.md).
 **A generation failed or looks weak?** Retry, or choose a stronger model for "course design & teaching".
 
 **No text from a scanned PDF?** Scanned pages are read by the model you chose, which must be able to see images (marked 🖼 in Aha settings, such as DeepSeek-V4.1-Flash). The upload shows how many pages are done and can be cancelled; up to 200 pages of a file are read.
+
+**Aha gone after a DSH update?** DSH stops a plugin version that does not support it, and the Plugins page says "This plugin is incompatible with the current DSH version". Select `dsh-aha-tutor` there, open **Version information**, update to the new version, then quit and reopen DSH. Your courses and learning data are kept.
 
 **Using the tutor in a chat?** Choose the "开窍 · AI 私人老师" preset when starting a session.
 

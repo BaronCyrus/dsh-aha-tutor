@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 1.23.1 - 2026-12-27
+
+### Fixed
+
+- **Installation on DSH 0.4.0-rc.1** now passes the compatibility checks for the tools, credentials and UI packages, and DSH 0.4 runs the plugin and the tutor preset. Support for DSH 0.2.x and 0.3.x is unchanged. If DSH was updated first and stopped 1.23.0, open the plugin on DSH's Plugins page and update it under Version information; courses and learning data are kept.
+- **The whiteboard beside a conversation shows its board.** When the tutor taught on the whiteboard in a chat, the tab in the right sidebar opened with nothing but its title, because the classroom in it was laid out zero pixels wide. The board, captions and controls now fill the tab, on every supported DSH version.
+
 ## 1.23.0 - 2026-12-22
 
 ### Added

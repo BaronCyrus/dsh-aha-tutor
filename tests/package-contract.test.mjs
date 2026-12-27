@@ -35,7 +35,7 @@ test('manifest declares the DSH bundle, client entry and sub-entry for the prese
   }
 })
 
-test('DSH accepts the tested 0.2 and 0.3 runtimes and rejects unsupported versions', () => {
+test('DSH accepts the tested 0.2, 0.3 and 0.4 runtimes and rejects unsupported versions', () => {
   const compatibility = JSON.parse(readFileSync(join(root, 'compatibility.json'), 'utf8'))
   // dsh-app-boot checks every DSH peer with prereleases included, unless
   // engines.dsh overrides all peers. Keep a single range for both sources.
@@ -45,13 +45,15 @@ test('DSH accepts the tested 0.2 and 0.3 runtimes and rejects unsupported versio
     if (name.startsWith('@deepseek-ai/dsh')) assert.equal(peer, range, name)
   }
   assert.ok(compatibility.supported.includes(compatibility.latestTested))
-  for (const version of ['0.2.1-rc.1', '0.2.2', '0.3.0', '0.3.1-rc.1', ...compatibility.supported]) {
+  for (const version of ['0.2.1-rc.1', '0.2.2', '0.3.0', '0.3.1-rc.1', '0.4.0-rc.1', '0.4.0', '0.4.1-rc.1', ...compatibility.supported]) {
     assert.ok(semver.satisfies(version, range, { includePrerelease: true }), `must accept DSH ${version}`)
   }
-  for (const version of ['0.2.0', '0.2.1-alpha.1', '0.3.0-alpha.1', '0.4.0-rc.1', '0.4.0']) {
+  for (const version of ['0.2.0', '0.2.1-alpha.1', '0.3.0-alpha.1', '0.4.0-alpha.3', '0.5.0-rc.1', '0.5.0']) {
     assert.ok(!semver.satisfies(version, range, { includePrerelease: true }), `must reject DSH ${version}`)
   }
-  assert.ok(semver.satisfies('0.3.0-rc.1', range), 'package managers must also accept the 0.3 release candidate')
+  for (const version of ['0.3.0-rc.1', '0.4.0-rc.1']) {
+    assert.ok(semver.satisfies(version, range), `package managers must also accept the release candidate ${version}`)
+  }
 })
 
 test('the client accepts React from both DSH runtime generations', () => {

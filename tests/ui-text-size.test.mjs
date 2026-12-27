@@ -57,3 +57,13 @@ test('the conversation\'s board tab is not dressed as a course tab, and its card
   assert.match(source, /className="aha aha-boardTab" data-text=\{textSize\}/u)
   assert.match(source, /className="aha aha-card" data-text="dsh"/u)
 })
+
+test('the whiteboard fills the conversation\'s board tab', () => {
+  // `.aha` lays out the whole page as a row. In the tab, that row gave the
+  // classroom its content's width, which is none for a size container: the
+  // board was there, zero pixels wide.
+  assert.match(STYLE, /^\.aha\{[^}]*;display:flex;/mu)
+  assert.match(rule('.aha-class'), /container-type:inline-size/u)
+  assert.equal(rule('.aha-boardTab'), '.aha-boardTab{display:block}')
+  assert.ok(STYLE.indexOf('.aha-boardTab{') > STYLE.indexOf('.aha{'), 'the tab\'s rule wins over the page\'s')
+})

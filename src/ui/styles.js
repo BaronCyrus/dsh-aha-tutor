@@ -32,6 +32,9 @@ export const STYLE = `${FONT_FACES}
   position:relative;display:flex;flex:1 1 auto;height:100%;min-height:0;overflow:hidden;background:var(--aha-bg);color:var(--aha-text);font-size:${px(15)};line-height:1.6;box-sizing:border-box}
 .aha[data-text=large]{--aha-text-scale:1.15}
 .aha[data-text=larger]{--aha-text-scale:1.3}
+/* The board tab beside a conversation holds one thing: in the page's row, the
+   classroom, a size container, would get no width at all. */
+.aha-boardTab{display:block}
 /* Cards in a conversation match DSH's own text there: body text at DSH's size. */
 .aha[data-text=dsh]{--aha-text-scale:calc(14/15)}
 [data-platform=darwin] .aha{padding-top:var(--dsh-frame-top-clearance,0px)}

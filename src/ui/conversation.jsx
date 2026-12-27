@@ -131,8 +131,9 @@ function QuizCard({ items, topic, inputActions }) {
   const report = useMemo(() => quizReport(t, { topic, items, results }), [t, topic, items, results])
   if (!item) {
     const correct = results.filter(result => result.correct).length
+    const unscored = results.filter(result => result.unscored).length
     return <div className="aha-col">
-      <b>{t('practiceDone', { correct, total: items.length })}</b>
+      <b>{t('practiceDone', { correct, total: items.length })}{unscored ? t('practiceUnscored', { count: unscored }) : ''}</b>
       {inputActions?.setDraft ? <div><button type="button" className="aha-btn" data-kind="primary" data-size="sm" onClick={() => inputActions.setDraft(report)}>{t('submit')}</button></div> : null}
     </div>
   }

@@ -15,7 +15,7 @@ import { OBJECTIVE_KINDS } from '../core/grading.js'
 import { assertId, isId, newId } from '../core/ids.js'
 import { cleanResponse, earlierGrade, fixItem, itemForCheck, normalizeGrade, normalizeItemVerdict, regrade, responseText } from '../core/item-fix.js'
 import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
-import { createConceptState, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
+import { createConceptState, masteryNeeds, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
 import { createCard, isDue, review } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
@@ -483,8 +483,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const noted = key ? await noteMistake(courseId, { source: item.source, ...answer, conceptIds: ids, id: evidenceId, at, evidence, lessonId: placeLesson }) : false
     const states = ids.map(id => next.concepts[id]).filter(Boolean)
     return {
-      mastery: Object.fromEntries(states.map(state => [state.id, masteryPercent(state)])),
-      recommendation: recommendNext(states),
+      ...standing(states, at),
       // Also the id of an answer only the mistake book keeps, so a check of its question finds it there.
       evidenceId: ids.length || answer?.pictures || noted ? evidenceId : null,
     }
@@ -528,11 +527,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       return value
     })
     if (!changed?.conceptIds.length) return null
-    const states = changed.conceptIds.map(id => next.concepts[id]).filter(Boolean)
-    return {
-      mastery: Object.fromEntries(states.map(state => [state.id, masteryPercent(state)])),
-      recommendation: recommendNext(states),
-    }
+    return standing(changed.conceptIds.map(id => next.concepts[id]).filter(Boolean), now().getTime())
   }
 
   // Where a question the learner challenged is kept (see keptPlace). sig
@@ -672,17 +667,18 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         pictureIds: entry.item.pictures?.map(ref => ref.id),
         owner: { courseId: course.id, key, evidenceId: entry.id },
       }).catch(error => { if (signal?.aborted) throw error; return null }) : null
-      if (open && !again) return null
+      // One the grader is not sure about keeps its grade too.
+      if (open && (!again || again.unsure)) return null
       return { id: entry.id, at: entry.at, response: entry.item.response, pictures: entry.item.pictures, next: earlierGrade(item, entry.item.response, { verdict, score: entry.evidence.score, grade: again }) }
     }))
     let found = null
     const regraded = []
     for (const { id, at, response, pictures, next } of graded.filter(entry => entry?.next)) {
       regraded.push({ id, at, response, pictures, score: next.score, correct: next.correct })
-      const corrected = await regradeEvidence(course, id, { score: next.score, errorTag: next.errorTag, correct: next.correct })
-      if (corrected) found = { count: (found?.count ?? 0) + 1, mastery: { ...found?.mastery, ...corrected.mastery }, recommendation: corrected.recommendation }
+      const corrected = await regradeEvidence(course, id, { score: next.score, errorTag: next.errorTag, correct: next.correct, partial: next.partial })
+      if (corrected) found = { count: (found?.count ?? 0) + 1, mastery: { ...found?.mastery, ...corrected.mastery }, needs: { ...found?.needs, ...corrected.needs }, recommendation: corrected.recommendation }
     }
-    return found || regraded.length ? { count: found?.count ?? 0, mastery: found?.mastery ?? null, recommendation: found?.recommendation ?? null, answers: regraded } : null
+    return found || regraded.length ? { count: found?.count ?? 0, mastery: found?.mastery ?? null, needs: found?.needs ?? null, recommendation: found?.recommendation ?? null, answers: regraded } : null
   }
 
   // The learner says a practice or quiz question, or the grading of their
@@ -692,7 +688,10 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // mastery and review schedule, as if it had been graded right the first
   // time, and so are earlier answers to the question. shown: the grade the
   // learner saw; sig: which question they answered (see itemPlace). The
-  // mistake book follows the fix and the new grades.
+  // mistake book follows the fix and the new grades. An answer its graders
+  // were not sure about (shown.unscored, shown.doubt: what they asked) gets
+  // its first grade here; it was never recorded, so whoever asked records
+  // it, and a mock paper keeps it itself.
   function challengeItem({ source, response, pictureIds, shown = {}, evidenceId, note, sig = null }) {
     const doubt = text(note, 800)
     return jobs.start('item/challenge', async api => {
@@ -703,7 +702,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const answer = cleanResponse(place.item, logged?.item?.response ?? response)
       const photos = logged?.item ? logged.item.pictures?.map(ref => ref.id) : pictureIds
       const input = await answerInput(photos, answer, { purpose: 'teach', courseId: place.course?.id, key, evidenceId, examId: source.examId, signal: api.signal })
-      const told = place.item.kind === 'short' || place.item.kind === 'work'
+      const written = place.item.kind === 'short' || place.item.kind === 'work'
+      const ungraded = written && shown.unscored === true && !evidenceId
+      const told = ungraded ? `No grade was settled. The graders were not sure and asked the learner: ${shown.doubt || '(no reason kept)'}` : written
         ? [`A grader gave this answer a score of ${shown.score} (${shown.correct ? 'correct' : shown.partial ? 'partial' : 'incorrect'}).`, shown.feedback ? `Feedback shown: ${shown.feedback}` : '', shown.wrongStep ? `First wrong line found: ${shown.wrongStep}` : '', shown.fix ? `Fix shown: ${shown.fix}` : ''].filter(Boolean).join('\n')
         : `The answer key marked this answer ${shown.correct ? 'correct' : shown.partial ? 'partly correct' : 'incorrect'}.`
       api.preview({ phase: 'checking' })
@@ -711,21 +712,21 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         purpose: 'teach',
         effort: 'low',
         ...input.attachments,
-        prompt: verifyItemPrompt({ scope: place.scope, language: place.language, item: itemForCheck(place.item), kind: place.item.kind, response: responseText(place.item, answer), grading: told, note: doubt, views: input.views }),
+        prompt: verifyItemPrompt({ scope: place.scope, language: place.language, item: itemForCheck(place.item), kind: place.item.kind, response: responseText(place.item, answer), grading: told, note: doubt, views: input.views, ungraded }),
         maxTokens: 5000,
         signal: api.signal,
         // The check saw no material: it names only pages the question named.
         normalize: raw => {
-          const verdict = normalizeItemVerdict(raw, place.item)
+          const verdict = normalizeItemVerdict(raw, place.item, { ungraded })
           const allowed = new Set(mentionedPages(JSON.stringify(place.item)))
           return { ...verdict, summary: scrubPages(verdict.summary, allowed), explanation: scrubPages(verdict.explanation, allowed), item: verdict.item ? scrubItem(verdict.item, allowed) : verdict.item }
         },
       })
       const item = checked.item ? await place.save(stored => fixItem(stored, checked.item, { at: stamp() })) : place.item
       const result = regrade(item, answer, checked)
-      const changed = Boolean(result) && (result.correct !== Boolean(shown.correct) || Math.abs(result.score - (Number(shown.score) || 0)) > 1e-6)
+      const changed = Boolean(result) && (ungraded || result.correct !== Boolean(shown.correct) || Math.abs(result.score - (Number(shown.score) || 0)) > 1e-6)
       const corrected = changed && evidenceId && place.course
-        ? await regradeEvidence(place.course, evidenceId, { score: result.score, correct: result.correct, ...(result.correct ? { errorTag: '' } : result.errorTag ? { errorTag: result.errorTag } : {}) })
+        ? await regradeEvidence(place.course, evidenceId, { score: result.score, correct: result.correct, partial: result.partial, ...(result.correct ? { errorTag: '' } : result.errorTag ? { errorTag: result.errorTag } : {}) })
         : null
       const earlier = checked.item && place.course
         ? await regradeEarlier({ course: place.course, key: itemKey(source), item, verdict: checked.verdict, except: evidenceId, language: place.language, signal: api.signal, version: { sig: itemSig(place.item), strict: Boolean(place.book) } })
@@ -737,9 +738,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       if (place.course) await logEvent(place.course.id, { type: 'item-challenge', lessonId: place.lessonId, verdict: checked.verdict, changed, earlier: earlier?.count ?? 0 })
       // A question of a mock paper: the paper's grade of the answer follows.
       const paper = source.kind === 'paper' && !place.book && (checked.item || changed)
-        ? await papers.checked(source, { before: place.item, item, verdict: checked.verdict, fixed: Boolean(checked.item), result: changed ? result : null, response: answer, evidenceId, at: logged?.at ?? stamp() })
+        ? await papers.checked(source, { before: place.item, item, verdict: checked.verdict, fixed: Boolean(checked.item), result: changed ? result : null, response: answer, evidenceId, at: logged?.at ?? stamp(), record, course: place.course })
         : null
-      const mastery = corrected?.mastery || earlier?.mastery ? { ...corrected?.mastery, ...earlier?.mastery } : null
+      const both = field => (corrected?.[field] || earlier?.[field] ? { ...corrected?.[field], ...earlier?.[field] } : null)
       return {
         verdict: checked.verdict,
         summary: checked.summary,
@@ -747,7 +748,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         item: checked.item ? item : null,
         result: changed ? result : null,
         earlier: earlier?.count ?? 0,
-        mastery,
+        mastery: both('mastery'),
+        needs: both('needs'),
         recommendation: earlier?.recommendation ?? corrected?.recommendation ?? null,
         ...(paper ? { paper } : {}),
       }
@@ -795,7 +797,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       })
       const allowed = pagesFor(readPages(found.passages), JSON.stringify(item))
       const open = item.kind === 'short' || item.kind === 'work'
-      const told = open ? [graded.feedback ? `Feedback shown: ${graded.feedback}` : '', graded.wrongStep ? `First wrong line found: ${graded.wrongStep}` : '', graded.fix ? `Fix shown: ${graded.fix}` : ''].filter(Boolean).join('\n') : ''
+      const told = open ? [graded.unscored ? `Not settled. The graders asked: ${graded.doubt || '(no reason kept)'}` : '', graded.feedback ? `Feedback shown: ${graded.feedback}` : '', graded.wrongStep ? `First wrong line found: ${graded.wrongStep}` : '', graded.fix ? `Fix shown: ${graded.fix}` : ''].filter(Boolean).join('\n') : ''
       const input = await answerInput(photos, answer, { purpose: 'teach', courseId: course?.id, key: itemKey(source), examId: source.examId, signal: api.signal })
       const written = await generateSteps(llm, {
         purpose: 'teach',
@@ -806,7 +808,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           scope: place.scope,
           item: itemForCheck(item),
           response: responseText(item, answer),
-          verdict: graded.correct ? 'correct' : graded.partial ? 'partial' : 'incorrect',
+          verdict: open && graded.unscored ? 'unsure' : graded.correct ? 'correct' : graded.partial ? 'partial' : 'incorrect',
           grading: told,
           concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '),
           misconceptions,
@@ -838,24 +840,32 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
 
   // Open answers. A "work" item (a written-out working) also gets the first
   // wrong line and its fix, for the correction at the board.
-  async function grade({ item, response, pictureIds, language = 'zh-CN', signal, owner }) {
+  //
+  // unsure: what the grader would have to ask the learner before it could
+  // settle the grade; such an answer counts for nothing. doubt takes the
+  // second look at one: the teach model, thinking, settles it or asks too.
+  async function grade({ item, response, pictureIds, language = 'zh-CN', signal, owner, doubt = '' }) {
     if (!item?.prompt) throw new TutorError('invalid', 'Missing question')
     const work = item.kind === 'work'
     const answer = text(response, 4000)
     if (pictureIds?.length && !work && item.kind !== 'short') throw new TutorError('invalid', 'Invalid question type')
-    const input = await answerInput(pictureIds, answer, { purpose: 'quick', signal, ...owner })
+    const asked = text(doubt, 300)
+    const purpose = asked ? 'teach' : 'quick'
+    const input = await answerInput(pictureIds, answer, { purpose, signal, ...owner })
     if (!answer && !input.refs) return { score: 0, verdict: 'incorrect', feedback: '', errorTag: '', misconception: false, ...(work ? { wrongStep: '', why: '', fix: '' } : {}) }
     const result = await generateJson(llm, {
-      purpose: 'quick',
+      purpose,
+      ...(asked ? { effort: 'low' } : {}),
       ...input.attachments,
-      prompt: gradePrompt({ item: { kind: work ? 'work' : 'short', prompt: text(item.prompt, 2000), answer: text(item.answer, 3000), rubric: Array.isArray(item.rubric) ? item.rubric.map(entry => text(entry, 300)) : [] }, response: answer, language, views: input.views }),
-      maxTokens: work ? 1800 : 1200,
+      prompt: gradePrompt({ item: { kind: work ? 'work' : 'short', prompt: text(item.prompt, 2000), answer: text(item.answer, 3000), rubric: Array.isArray(item.rubric) ? item.rubric.map(entry => text(entry, 300)) : [] }, response: answer, language, views: input.views, doubt: asked }),
+      maxTokens: work ? 2000 : 1400,
       signal,
       normalize: raw => {
         if (input.refs && raw?.unreadable === true) return { unreadable: true }
-        const graded = normalizeGrade(raw, item.kind)
-        if (!graded || raw.score == null) throw new Error('Return a numeric score for this answer.')
-        return { ...graded, misconception: raw.misconception === true }
+        const unsure = text(raw?.unsure, 300)
+        const graded = normalizeGrade(unsure && raw?.score == null ? { ...raw, score: 0 } : raw, item.kind)
+        if (!graded || (raw.score == null && !unsure)) throw new Error('Return a numeric score for this answer.')
+        return { ...graded, misconception: raw.misconception === true, ...(unsure ? { unsure } : {}) }
       },
     })
     if (result.unreadable) throw new TutorError('answer-unread', 'Add your answer in words or use a clearer photo.')
@@ -952,8 +962,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }
     learner.noteLesson({ course, lesson: row.lesson, states }).catch(() => undefined)
     // The lesson after this one (a remedial lesson just added, if any) is
-    // written now, knowing how this one went. deeper: it goes deeper, as a
-    // mastered lesson's end says.
+    // written now, knowing how this one went. deeper: it goes deeper, as the
+    // end of a lesson that went well says.
     const following = await prefetchNext(course, lessonId).catch(() => null)
     const deeper = recommendation.action === 'challenge' && following === 'challenge'
     return { recommendation, inserted, deeper, next: lessonAfter(course, lessonId)?.lesson ?? null }
@@ -1271,6 +1281,16 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   return Object.freeze({ get, prepare, ask, reexplain, challenge, challengeItem, explainItem, handout, record, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
 }
 
+// How the concepts of an answer stand after it: their mastery, what each
+// still needs to be mastered (see masteryNeeds), and what to do next.
+function standing(states, at) {
+  return {
+    mastery: Object.fromEntries(states.map(state => [state.id, masteryPercent(state)])),
+    needs: Object.fromEntries(states.map(state => [state.id, masteryNeeds(state, at)])),
+    recommendation: recommendNext(states),
+  }
+}
+
 // The title of a lesson inserted to revisit weak concepts, in the course's
 // language; the lesson's own title when no concept is named.
 export function remedialTitle(language, names, fallback) {
@@ -1281,9 +1301,9 @@ export function remedialTitle(language, names, fallback) {
 }
 
 // How a lesson is taught: a remedial, review or challenge lesson as its kind
-// says. Any other lesson goes briskly and deeper when the learner has
-// mastered every concept of the lesson before it (see recommendNext), which
-// is what the end of that lesson tells them; otherwise it is taught the
+// says. Any other lesson goes briskly and deeper when the learner did well on
+// every concept of the lesson before it (see recommendNext), which is what
+// the end of that lesson tells them; otherwise it is taught the
 // usual way (undefined).
 export function directiveFor(course, progress, row) {
   const kind = KIND_DIRECTIVES[row.lesson.kind]

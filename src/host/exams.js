@@ -36,7 +36,6 @@ import {
 } from '../core/exam.js'
 import { isId, newId } from '../core/ids.js'
 import { correctedItem, itemForCheck } from '../core/item-fix.js'
-import { itemSig } from '../core/mistakes.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { toDay } from '../core/planner.js'
 import { materialPassages, outlineText, readMaterials } from './context.js'
@@ -535,31 +534,45 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   async function gradeOpen(paper, found, answer, { examId, signal }) {
     const { item } = found
     const key = itemKey({ kind: 'paper', paperId: paper.id, itemId: item.id })
-    try {
+    // doubt: what the first look was not sure about. The second one is taken
+    // by the teach model, thinking.
+    const look = async (doubt = '') => {
+      const purpose = doubt ? 'teach' : 'quick'
       let input = {}
       if (answer.pictures?.length) {
-        const { views, images, refs } = await pictures.forAnswer(answer.pictures, { purpose: 'quick', key, examId, signal })
+        const { views, images, refs } = await pictures.forAnswer(answer.pictures, { purpose, key, examId, signal })
         input = { views, refs, attachments: images.length ? { images, requireImages: true } : {} }
-        if (!answer.response && refs.every(ref => ref.seen === 'none')) return gradeOf(item, 0, { unreadable: true, pictures: refs })
+        if (!answer.response && refs.every(ref => ref.seen === 'none')) return { input, marked: { unreadable: true } }
       }
       const marked = await generateJson(llm, {
-        purpose: 'quick',
+        purpose,
+        ...(doubt ? { effort: 'low' } : {}),
         ...input.attachments,
-        prompt: gradePaperPrompt({ item: askedItem(found), response: answer.response ?? '', views: input.views, language: paper.language }),
+        prompt: gradePaperPrompt({ item: askedItem(found), response: answer.response ?? '', views: input.views, language: paper.language, doubt }),
         maxTokens: 3000,
         signal,
         normalize: raw => {
           if (raw?.unreadable === true) return { unreadable: true }
           if (!Array.isArray(raw?.awarded)) throw new Error('give "awarded": the points earned on each scoring point, in order')
+          const unsure = text(raw.unsure, 300)
           return {
             awarded: item.scoring.map((row, index) => Math.min(row.points, Math.max(0, Math.round((Number(raw.awarded[index]) || 0) * 2) / 2))),
             feedback: text(raw.feedback, 1200),
             errorTag: text(raw.errorTag, 80),
             misconception: raw.misconception === true,
             ...(item.kind === 'work' ? { wrongStep: text(raw.wrongStep, 400), why: text(raw.why, 400), fix: text(raw.fix, 400) } : {}),
+            ...(unsure ? { unsure } : {}),
           }
         },
       })
+      return { input, marked }
+    }
+    try {
+      let { input, marked } = await look()
+      if (marked.unsure) {
+        const first = { input, marked }
+        ;({ input, marked } = await look(marked.unsure).then(again => (again.marked.unreadable ? first : again), error => { if (signal?.aborted) throw error; return first }))
+      }
       for (const ref of input.refs ?? []) await pictures.remember(ref.id, { graded: ref.seen })
       const shown = input.refs ? { pictures: input.refs } : {}
       if (marked.unreadable) return gradeOf(item, 0, { unreadable: true, ...shown })
@@ -578,26 +591,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
     return gradeOpen(paper, found, answer, options)
   }
 
-  // A marked answer goes where its exam keeps answers: toward the linked
-  // course's mastery and mistake book, or the exam's own book.
-  async function keep(exam, course, paper, found, answer, grade) {
-    if (grade.unreadable || grade.failed || grade.evidenceId) return grade
-    const source = { kind: 'paper', examId: exam.id, paperId: paper.id, itemId: found.item.id }
-    const asked = askedItem(found)
-    const score = grade.max ? grade.points / grade.max : 0
-    if (course) {
-      const recorded = await lessons.record({
-        courseId: course.id,
-        conceptIds: found.item.conceptIds ?? [],
-        evidence: { kind: 'quiz', score, correct: grade.correct, ...(grade.errorTag ? { errorTag: grade.errorTag } : {}) },
-        item: { source: { ...source, courseId: course.id }, response: answer?.response ?? '', sig: itemSig(asked), pictureIds: answer?.pictures ?? [] },
-      }).catch(() => null)
-      return recorded?.evidenceId ? { ...grade, evidenceId: recorded.evidenceId } : grade
-    }
-    const id = newId('evd')
-    await papers.bookNote(exam.id, { source, response: answer?.response ?? '', ...(grade.pictures?.length ? { pictures: grade.pictures } : {}), id, at: stamp(), score, correct: grade.correct, conceptIds: found.item.conceptIds ?? [] }, asked)
-    return { ...grade, evidenceId: id }
-  }
+  const keep = (exam, course, paper, found, answer, grade) => papers.keep({ record: lessons.record, exam, course, paperId: paper.id, found, answer, grade, at: stamp() })
 
   // Hand the paper in and mark it: questions with a key at once, open ones
   // by the model, a few at a time. With time up before it was handed in,

@@ -54,10 +54,14 @@ const between = (user, tag) => new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`,
 
 // A model for exam prep (and the course it may belong to): it keeps every
 // prompt, and writes sections, checks and marks the way a test can follow.
-function examLlm({ unified = false, concept = () => null } = {}) {
+// marks and settle, when given, take over marking an open answer and
+// grading one its markers were not sure about.
+function examLlm({ unified = false, concept = () => null, marks, settle } = {}) {
   const prompts = []
-  const answer = ({ system, user }) => {
+  const answer = request => {
+    const { system, user } = request
     prompts.push(user)
+    if (settle && system?.includes('were not sure how to grade')) return JSON.stringify(settle(request))
     if (user.includes('multiple-choice questions whose answers')) return JSON.stringify({ questions: [{ prompt: '基础？', options: ['零基础', '学过'] }] })
     if (user.includes('Design the course blueprint')) return JSON.stringify(blueprint)
     if (user.includes('For EACH lesson write')) return JSON.stringify({ lessons: {} })
@@ -71,8 +75,10 @@ function examLlm({ unified = false, concept = () => null } = {}) {
       if (section(user, '选择题')) return JSON.stringify({ fixes: [{ id: 'c1', problem: '答案标错了', item: { kind: 'choice', prompt: '$1+1=$？', options: ['1', '2', '3', '4'], answer: 1, explanation: '$1+1=2$。' } }, { id: 'c9', item: {} }] })
       return JSON.stringify({ fixes: [] })
     }
-    if (user.includes('Return {"awarded"')) {
+    if (user.includes('"awarded":[')) {
       const given = between(user, 'learner_working') || between(user, 'learner_answer')
+      const own = marks?.({ ...request, given, again: user.includes('<first_grader>') })
+      if (own) return JSON.stringify(own)
       if (user.includes('<question>\n证明')) return JSON.stringify({ awarded: given.includes('交换律') ? [6, 4] : [0, 0], feedback: '看过了。', errorTag: given.includes('交换律') ? '' : '没有思路' })
       return JSON.stringify({ awarded: given.includes('小明') ? [1, 1] : [0, 0], feedback: '看过了。' })
     }
@@ -84,7 +90,7 @@ function examLlm({ unified = false, concept = () => null } = {}) {
       if (section(user, '选择题')) return JSON.stringify({ items: [{ kind: 'choice', prompt: '第 2 题', options: ['1', '2', '3', '4'], answer: 1, difficulty: 2, topic: 't1', conceptIds: ids }, { kind: 'choice', prompt: '$1+1=$？', options: ['1', '2', '3', '4'], answer: 0, difficulty: 1, topic: 't1', conceptIds: ids }] })
       if (section(user, '多选题')) return JSON.stringify({ items: [{ kind: 'multi', prompt: '选出所有偶数（可多选）', options: ['2', '4', '6', '7'], answer: [0, 1, 2], topic: 't1', conceptIds: ids }] })
       if (section(user, '阅读材料')) return JSON.stringify({ items: [{ kind: 'group', stem: '材料：小明有 3 个苹果。', topic: 't1', parts: [{ kind: 'choice', prompt: '小明有几个苹果？', options: ['3', '4'], answer: 0 }, { kind: 'short', prompt: '概括材料。', answer: '小明有苹果。', scoring: [{ text: '说出小明', points: 1 }, { text: '说出苹果', points: 1 }] }] }] })
-      if (section(user, '解答题')) return JSON.stringify({ items: [{ kind: 'work', prompt: '证明 $a+b=b+a$。', answer: '由交换律，证毕。', scoring: [{ text: '用交换律', points: 6 }, { text: '结论', points: 4 }], topic: 't2' }] })
+      if (section(user, '解答题')) return JSON.stringify({ items: [{ kind: 'work', prompt: '证明 $a+b=b+a$。', answer: '由交换律，证毕。', scoring: [{ text: '用交换律', points: 6 }, { text: '结论', points: 4 }], topic: 't2', conceptIds: ids }] })
     }
     return '{}'
   }
@@ -115,13 +121,13 @@ async function finish(jobs, started) {
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82])
 
-async function withExam({ unified = false, course: withCourse = false, web, fetchImpl, examIn = 10, model } = {}, run) {
+async function withExam({ unified = false, course: withCourse = false, web, fetchImpl, examIn = 10, model, marks, settle } = {}, run) {
   const root = await mkdtemp(join(tmpdir(), 'aha-exam-'))
   const jobs = createJobs()
   try {
     const store = createStore({ root: join(root, 'data') })
     let conceptId = null
-    const llm = model ?? examLlm({ unified, concept: () => conceptId })
+    const llm = model ?? examLlm({ unified, concept: () => conceptId, marks, settle })
     const mistakes = createMistakes({ store })
     let exams = null
     const learner = createLearner({ store, llm, mistakes, examInfo: () => exams.planInfo(), examRemoved: change => exams.removed(change) })
@@ -213,7 +219,7 @@ test('an exam without a course: requirements, a structure, a checked paper, a ti
     assert.equal(attempt.score.max, 26)
     assert.equal(attempt.withinTime.score.points, 11, 'the working written after time was up does not count within time')
     assert.deepEqual(['q1', 'q2', 'q3', 'q4', 'q5', 'q6'].map(id => attempt.grades[id].points), [3, 0, 4, 2, 2, 10])
-    assert.equal(llm.asked('Return {"awarded"').length, 3, 'two open answers, and the one changed after time was up marked again')
+    assert.equal(llm.asked('"awarded":[').length, 3, 'two open answers, and the one changed after time was up marked again')
     await assert.rejects(exams.saveAttempt({ examId, paperId, answers: {} }), { code: 'handed-in' })
 
     const view = await exams.get({ examId })
@@ -269,6 +275,72 @@ test('answer photos belong to the exam: kept while an answer uses them, removed 
   })
 })
 
+// The proof question's marker cannot tell what 「交换一下」 means.
+const ASKS = '你说的“交换一下”是交换什么？'
+const askingMarks = looks => ({ purpose, effort, user, given, again }) => {
+  if (!given.includes('交换一下')) return null
+  looks.push({ purpose, effort: effort ?? null, again, told: between(user, 'first_grader') })
+  if (again && given.includes('第二遍')) return { reading: '交换 a 和 b', unsure: '', awarded: [6, 4], feedback: '说清楚了。' }
+  if (again && given.includes('出错')) throw new Error('model down')
+  return { reading: '两种读法', unsure: ASKS, awarded: [6, 0], feedback: '应该写出交换律。', errorTag: '没说清' }
+}
+
+test('an open answer the marker is not sure about counts toward the total, and nowhere else until the teacher checks it', async () => {
+  for (const [course, score] of [[true, 1], [true, 0.4], [false, 0.4]]) {
+    const looks = []
+    const settled = []
+    const settle = request => { settled.push(request); return { verdict: 'right', summary: '题目没有错。', explanation: '你说的是交换加数。', grade: { score, verdict: score === 1 ? 'correct' : 'partial', feedback: '按交换加数来判。' } } }
+    await withExam({ course, marks: askingMarks(looks), settle }, async ({ store, jobs, exams, lessons, mistakes, course: linked, examId }) => {
+      await exams.saveRequirements({ examId, text: '期末考试', pictureIds: [], materialIds: [], sampleIds: [] })
+      await finish(jobs, exams.structure({ examId }))
+      const { paperId, paper, q } = await sitPaper({ exams, jobs, examId })
+      const proof = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'].find(id => q(id).kind === 'work')
+      const key = `paper:${paperId}:${proof}`
+      const kept = async () => (linked
+        ? { logged: (await store.readJson(store.paths.progress(linked.id), null))?.evidenceLog?.filter(entry => entry.item?.key === key) ?? [], book: (await mistakes.read(linked.id)).filter(entry => entry.key === key) }
+        : { logged: [], book: ((await store.readJson(store.paths.examMistakes(examId), null))?.items ?? []).filter(entry => entry.key === key) })
+
+      await exams.saveAttempt({ examId, paperId, answers: { [proof]: { response: '把它们交换一下就行' } } })
+      const { attempt } = await finish(jobs, exams.handIn({ examId, paperId }))
+      const grade = attempt.grades[proof]
+      assert.deepEqual([grade.points, grade.max, grade.unsure, grade.evidenceId], [6, 10, ASKS, undefined])
+      assert.equal(attempt.score.points, 6, 'its points count for now')
+      assert.deepEqual(looks, [{ purpose: 'quick', effort: null, again: false, told: '' }, { purpose: 'teach', effort: 'low', again: true, told: ASKS }], 'a second look, thinking')
+      assert.deepEqual(await kept(), { logged: [], book: [] })
+
+      const source = { kind: 'paper', examId, paperId, itemId: proof, ...(linked ? { courseId: linked.id } : {}) }
+      const result = await finish(jobs, lessons.challengeItem({ source, response: '把它们交换一下就行', shown: { score: 0.6, correct: false, partial: true, unscored: true, doubt: ASKS }, note: '交换两个加数' }))
+      assert.match(between(settled[0].user, 'grading'), new RegExp(`No grade was settled.*${ASKS}`, 'u'))
+      assert.equal(between(settled[0].user, 'learner_says'), '交换两个加数')
+      assert.doesNotMatch(settled[0].user, /misgraded/u)
+      assert.deepEqual([result.paper.grade.points, 'unsure' in result.paper.grade, typeof result.paper.grade.evidenceId], [score * 10, false, 'string'])
+      const { attempt: after } = await exams.getPaper({ examId, paperId })
+      assert.deepEqual(after.grades[proof], result.paper.grade, 'saved with the paper')
+      assert.equal(after.score.points, score * 10)
+      const { logged, book } = await kept()
+      if (linked) assert.deepEqual(logged.map(entry => [entry.evidence.score, entry.evidence.correct, entry.evidence.partial]), [[score, score === 1, score < 1]])
+      assert.equal(book.length, score === 1 ? 0 : 1, 'the mistake book takes it when it is not fully right')
+      assert.ok(paper.id)
+    })
+  }
+})
+
+test('the second look settles a mark when it can, and the first one stands when it fails', async () => {
+  const looks = []
+  await withExam({ marks: askingMarks(looks) }, async ({ jobs, exams, examId }) => {
+    await exams.saveRequirements({ examId, text: '期末考试', pictureIds: [], materialIds: [], sampleIds: [] })
+    await finish(jobs, exams.structure({ examId }))
+    for (const [response, expected] of [['交换一下，第二遍能看懂', [10, undefined, 'string']], ['交换一下，出错', [6, ASKS, 'undefined']]]) {
+      const { paperId, q } = await sitPaper({ exams, jobs, examId })
+      const proof = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'].find(id => q(id).kind === 'work')
+      await exams.saveAttempt({ examId, paperId, answers: { [proof]: { response } } })
+      const { attempt } = await finish(jobs, exams.handIn({ examId, paperId }))
+      const grade = attempt.grades[proof]
+      assert.deepEqual([grade.points, grade.unsure, typeof grade.evidenceId], expected, response)
+    }
+  })
+})
+
 test('an exam of a course: marks count toward mastery and the course mistake book, and a check of a question fixes the paper\'s marks', async () => {
   await withExam({ course: true }, async ({ store, llm, jobs, exams, lessons, mistakes, course, conceptId, examId }) => {
     await exams.saveRequirements({ examId, text: '期末考试', pictureIds: [], materialIds: [], sampleIds: [] })
@@ -284,7 +356,9 @@ test('an exam of a course: marks count toward mastery and the course mistake boo
 
     const progress = await store.readJson(store.paths.progress(course.id), null)
     assert.ok(progress.concepts[conceptId], 'the course concept took the answers')
-    assert.ok(progress.evidenceLog.some(entry => entry.item?.key === `paper:${paperId}:q2`))
+    const logged = progress.evidenceLog.find(entry => entry.item?.key === `paper:${paperId}:q2`)
+    assert.ok(logged)
+    assert.equal(logged.evidence.question, logged.item.sig, 'with which question it was')
     const book = await mistakes.list(await courses(store, course.id))
     assert.deepEqual(book.filter(row => row.source?.kind === 'paper').map(row => row.source.itemId).sort(), ['q2', 'q3', 'q4', 'q5', 'q6'])
     const view = await exams.get({ examId })

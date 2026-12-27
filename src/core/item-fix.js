@@ -98,8 +98,9 @@ function changedParts(old, next) {
 // raw: { verdict, summary, explanation, item, credit, grade } from the
 // model; item: the question as stored. A fix must change something, and an
 // open answer the model grades needs its new grade (unless an unclear
-// question gives the learner the credit).
-export function normalizeItemVerdict(raw, item) {
+// question gives the learner the credit). ungraded: the answer has no grade
+// yet (the grader was not sure), so it needs one whatever the verdict.
+export function normalizeItemVerdict(raw, item, { ungraded = false } = {}) {
   const verdict = ITEM_VERDICTS.includes(raw?.verdict) ? raw.verdict : null
   if (!verdict) throw new Error('the check names no verdict')
   if (verdict === 'misgraded' && !modelGraded(item)) throw new Error('a choice, multi, blank, number or order question is graded by its answer key: when the key misjudged the answer, the verdict is "wrong" with the key corrected in "item"')
@@ -112,8 +113,9 @@ export function normalizeItemVerdict(raw, item) {
     if (!fixed) throw new Error(`a "${verdict}" verdict needs the whole corrected question in "item": the same kind, the same number of options`)
     if (!Object.keys(changedParts(item, fixed)).length) throw new Error('the corrected question in "item" changes nothing')
   }
-  const grade = modelGraded(item) && verdict !== 'right' && !credit ? normalizeGrade(raw?.grade, item.kind) : null
-  if (modelGraded(item) && verdict !== 'right' && !credit && !grade) throw new Error('give the new "grade" of the learner\'s answer against the corrected question')
+  const graded = modelGraded(item) && (ungraded || verdict !== 'right') && !credit
+  const grade = graded ? normalizeGrade(raw?.grade, item.kind) : null
+  if (graded && !grade) throw new Error('give the new "grade" of the learner\'s answer against the corrected question')
   return { verdict, summary, explanation, item: fixed, credit, grade }
 }
 
@@ -130,10 +132,10 @@ export function fixItem(stored, next, { at = new Date().toISOString() } = {}) {
 // The answer graded again after a check: against the fixed question, or
 // with the model's new grade for an open answer; an answer that is right
 // under another reasonable reading of an unclear question counts as right.
-// Null when nothing about the grade changes (a "right" verdict, or an open
-// answer the model did not grade again).
+// Null when nothing about the grade changes (a "right" verdict on an answer
+// that had a grade, or an open answer the model did not grade again).
 export function regrade(item, response, checked) {
-  if (checked.verdict === 'right') return null
+  if (checked.verdict === 'right' && !checked.grade) return null
   if (checked.credit) return { score: 1, correct: true, partial: false, errorTag: '' }
   if (OBJECTIVE_KINDS.includes(item.kind)) {
     const graded = gradeObjective(item, response)
@@ -149,7 +151,7 @@ export function regrade(item, response, checked) {
 // answer. score: what it was given. A wrong question's answers take the new
 // grade either way; an unclear one's only gain (an answer marked wrong may
 // have been right under the reading the question allowed then). Returns
-// { score, correct, errorTag }, or null when the grade stays.
+// { score, correct, partial, errorTag }, or null when the grade stays.
 export function earlierGrade(item, response, { verdict, score, grade = null }) {
   if (verdict !== 'wrong' && verdict !== 'unclear') return null
   let next
@@ -157,12 +159,12 @@ export function earlierGrade(item, response, { verdict, score, grade = null }) {
     const answer = cleanResponse(item, response)
     const graded = gradeObjective(item, answer)
     if (!graded.gradable) return null
-    next = { score: graded.score, correct: graded.correct, errorTag: graded.correct ? '' : wrongLabel(item, answer) }
+    next = { score: graded.score, correct: graded.correct, partial: !graded.correct && graded.score > 0, errorTag: graded.correct ? '' : wrongLabel(item, answer) }
   } else {
     if (!grade || !Number.isFinite(Number(grade.score))) return null
     const value = Math.min(1, Math.max(0, Number(grade.score)))
     const correct = grade.verdict ? grade.verdict === 'correct' : value >= 0.8
-    next = { score: value, correct, errorTag: correct ? '' : text(grade.errorTag, 80) }
+    next = { score: value, correct, partial: grade.verdict ? grade.verdict === 'partial' : !correct && value >= 0.4, errorTag: correct ? '' : text(grade.errorTag, 80) }
   }
   const before = Math.min(1, Math.max(0, Number(score) || 0))
   if ((verdict === 'unclear' && next.score <= before) || Math.abs(next.score - before) < 1e-6) return null

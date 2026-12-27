@@ -157,7 +157,7 @@ function answeredItem(payload, courseId) {
 function shownGrade(value) {
   const grade = value && typeof value === 'object' ? value : {}
   const words = (key, max) => (typeof grade[key] === 'string' ? grade[key].slice(0, max) : '')
-  return { score: Math.min(1, Math.max(0, Number(grade.score) || 0)), correct: grade.correct === true, partial: grade.partial === true, feedback: words('feedback', 1200), wrongStep: words('wrongStep', 400), fix: words('fix', 400) }
+  return { score: Math.min(1, Math.max(0, Number(grade.score) || 0)), correct: grade.correct === true, partial: grade.partial === true, feedback: words('feedback', 1200), wrongStep: words('wrongStep', 400), fix: words('fix', 400), ...(grade.unscored === true ? { unscored: true, doubt: words('doubt', 300) } : {}) }
 }
 
 // What the learner has put down on a mock paper so far: by question, the
@@ -252,9 +252,12 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
         rating: payload.evidence?.rating,
         // Whether the learner was told the answer is right.
         correct: typeof payload.evidence?.correct === 'boolean' ? payload.evidence.correct : undefined,
+        partial: typeof payload.evidence?.partial === 'boolean' ? payload.evidence.partial : undefined,
+        // Which question it was, so that one counts once a day toward mastery.
+        question: sigOf(payload).sig,
       },
     }),
-    'lesson/grade': payload => lessons.grade({ item: payload.item, response: answerOf(payload.response), ...answerPictures(payload), language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined }),
+    'lesson/grade': payload => lessons.grade({ item: payload.item, response: answerOf(payload.response), ...answerPictures(payload), language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined, doubt: typeof payload.doubt === 'string' ? payload.doubt.slice(0, 300) : '' }),
     'item/challenge': payload => ({ job: lessons.challengeItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), evidenceId: optional(payload, 'evidenceId', 'evd'), note: typeof payload.note === 'string' ? payload.note : '', ...sigOf(payload) }) }),
     'item/explain': payload => ({ job: lessons.explainItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), book: payload.book === true, newThreadId: optional(payload, 'newThreadId', 'thd'), ...sigOf(payload) }) }),
     'lesson/correct': payload => ({ job: lessons.correct({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, item: payload.item, response: payload.response, ...answerPictures(payload), grade: payload.grade }) }),

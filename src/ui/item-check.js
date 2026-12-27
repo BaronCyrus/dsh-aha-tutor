@@ -6,7 +6,7 @@
 import { itemSig } from '../core/mistakes.js'
 
 // The i18n key of each verdict a check of a question can reach.
-export const ITEM_VERDICT_KEYS = Object.freeze({ wrong: 'itemCheck_wrong', unclear: 'itemCheck_unclear', misgraded: 'itemCheck_misgraded', right: 'itemCheck_right' })
+export const ITEM_VERDICT_KEYS = Object.freeze({ wrong: 'itemCheck_wrong', unclear: 'itemCheck_unclear', misgraded: 'itemCheck_misgraded', right: 'itemCheck_right', graded: 'itemCheck_graded' })
 
 // Where the practice screen's question is kept: a review question names
 // its own place; otherwise the deck, unit quiz, set on a concept or lesson
@@ -71,7 +71,8 @@ export function givenAnswer(result) {
 // many were right, then each question with their answer, the key when they
 // missed it and the grading of an open answer, so the teacher can correct
 // each mistake. results: the answers, each with the index of its question;
-// a question without one was skipped.
+// a question without one was skipped, and one the teacher was not sure
+// about has no mark.
 export function quizReport(t, { topic = '', items = [], results = [] } = {}) {
   const byIndex = new Map(results.map(result => [result.index, result]))
   const correct = results.filter(result => result.correct).length
@@ -84,11 +85,12 @@ export function quizReport(t, { topic = '', items = [], results = [] } = {}) {
       lines.push(`   ${t('quizReportSkipped')}`)
       return
     }
-    const mark = result.correct ? '✔' : result.partial ? '◐' : '✘'
+    const mark = result.unscored ? '？' : result.correct ? '✔' : result.partial ? '◐' : '✘'
     lines.push(`   ${mark} ${t('quizReportGiven', { answer: spelledAnswer(item, result.given ?? result.response, true) || '—' })}`)
     const key = result.correct ? '' : spelledAnswer(item)
     if (key) lines.push(`   ${t(OPEN_KINDS.includes(item.kind) ? 'quizReportModel' : 'quizReportKey', { answer: key })}`)
-    if (result.feedback) lines.push(`   ${t('quizReportFeedback', { text: clip(result.feedback, 240) })}`)
+    if (result.unscored) lines.push(`   ${t('quizReportUnsure', { text: clip(result.doubt, 240) })}`)
+    else if (result.feedback) lines.push(`   ${t('quizReportFeedback', { text: clip(result.feedback, 240) })}`)
   })
   return lines.join('\n')
 }
@@ -139,7 +141,21 @@ export function shownGrade(result) {
     feedback: result?.feedback ?? '',
     wrongStep: result?.wrongStep ?? '',
     fix: result?.fix ?? '',
+    ...(result?.unscored ? { unscored: true, doubt: result.doubt ?? '' } : {}),
   }
+}
+
+// An answer with the grade a check gave it: a new one, or the first one of
+// an answer the teacher was not sure about.
+export function regradedResult(result, grade) {
+  const { unscored, doubt, ...rest } = result ?? {}
+  return { ...rest, ...grade, ...(unscored ? {} : { regraded: true }) }
+}
+
+// What a check found, as it is shown: a question that is right, whose answer
+// the teacher was not sure about before, is one now graded.
+export function verdictOf(value, result) {
+  return result?.unscored && value?.result && value.verdict === 'right' ? 'graded' : value?.verdict ?? 'right'
 }
 
 // A question's check once the host answers. It keeps what earlier checks of
@@ -150,11 +166,11 @@ export function checkDone(previous, value, result) {
   return {
     status: 'done',
     note: previous?.note ?? '',
-    verdict: value?.verdict ?? 'right',
+    verdict: verdictOf(value, result),
     summary: value?.summary ?? '',
     explanation: value?.explanation ?? '',
     item: value?.item ?? previous?.item ?? null,
-    result: value?.result ? { ...result, ...value.result, regraded: true } : previous?.result ?? null,
+    result: value?.result ? regradedResult(result, value.result) : previous?.result ?? null,
     earlier: (previous?.earlier ?? 0) + (Number(value?.earlier) || 0),
   }
 }
@@ -162,7 +178,7 @@ export function checkDone(previous, value, result) {
 // The round's results with one answer graded again (results are listed in
 // the order answered, each with the index of its question).
 export function regradeResults(results, index, regraded) {
-  return results.map(entry => (entry.index === index ? { ...entry, ...regraded, index, regraded: true } : entry))
+  return results.map(entry => (entry.index === index ? { ...regradedResult(entry, regraded), index } : entry))
 }
 
 // The line at the top of the page when a question the learner has left

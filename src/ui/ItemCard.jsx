@@ -27,6 +27,11 @@ const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'c
 // summary, explanation, item, result, error, note }). A check that fixed the
 // question or graded the answer again shows the fixed question and the new
 // grade.
+//
+// An open answer the teacher cannot grade without asking back stays open:
+// the learner sees what it asks and adds to the answer, or sees the model
+// answer with nothing counted (a result with unscored: true and the
+// question as doubt).
 export function ItemCard({ item: asked, language, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, check = null, allowPictures = false }) {
   const { api, t } = useApp()
   const item = check?.item ?? asked
@@ -34,13 +39,21 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
   const [confidence, setConfidence] = useState(null)
   const [hints, setHints] = useState(0)
   const [ownResult, setResult] = useState(null)
+  // false, 'first', or 'again' while the teacher looks more closely.
   const [grading, setGrading] = useState(false)
+  // What the teacher asked back: { question, grade, given }, given being the
+  // answer it was about.
+  const [asking, setAsking] = useState(null)
   const [error, setError] = useState(null)
   const [nudge, setNudge] = useState(false)
   // The note of "Something wrong with this question?" while its box is open.
   const [doubt, setDoubt] = useState(null)
   const started = useRef(Date.now())
   const result = ownResult && check?.result ? check.result : ownResult
+  // In a card that scrolls (a check in class) what the teacher asks, or the
+  // answer shown instead, would be out of sight below.
+  const said = useRef(null)
+  useEffect(() => { if (asking || result?.unscored) said.current?.scrollIntoView?.({ block: 'nearest' }) }, [asking, result?.unscored])
   const written = item.kind === 'short' || item.kind === 'work'
   const uploads = usePictureUploads([], { answer: true })
   const picker = useRef(null)
@@ -66,6 +79,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     setError(null)
     setNudge(false)
     setDoubt(null)
+    setAsking(null)
     uploads.clear()
     started.current = Date.now()
   }, [asked])
@@ -73,20 +87,48 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
   const photos = canAttach && uploads.ready.length > 0
   const readable = photos && !unusableAlone(uploads.ready)
   const answered = item.kind === 'multi' ? response.length > 0 : item.kind === 'order' ? true : String(response).trim() !== '' || readable
-  const ready = answered && !uploads.busy && !uploads.items.some(entry => entry.status === 'failed') && (!askConfidence || confidence)
+  const given = JSON.stringify([response, uploads.ready.map(picture => picture.id)])
+  // Asked back, the same answer again would only be asked about again.
+  const ready = answered && !uploads.busy && !uploads.items.some(entry => entry.status === 'failed') && (!askConfidence || confidence) && asking?.given !== given
+
+  function finish(outcome, timeMs) {
+    const full = { ...outcome, response: typeof response === 'string' ? response : undefined, given: response, confidence: confidence ?? undefined, timeMs, hintsUsed: hints }
+    setAsking(null)
+    setResult(full)
+    onResult?.(full)
+  }
+
+  // The model answer now, with nothing counted.
+  function reveal() {
+    if (!asking || grading || result) return
+    finish({ score: 0, correct: false, partial: false, unscored: true, doubt: asking.question, feedback: asking.grade.feedback, ...(asking.grade.pictures?.length ? { pictures: asking.grade.pictures } : {}) }, asking.timeMs)
+  }
 
   async function submit() {
     if (!ready || result || grading) return
-    const timeMs = Date.now() - started.current
+    // Answering what the teacher asked back is no hesitation.
+    const timeMs = asking?.timeMs ?? Date.now() - started.current
     let outcome
     if (written) {
-      setGrading(true)
+      setGrading('first')
       setError(null)
       try {
-        const graded = await api.call('lesson/grade', {
+        const payload = {
           item: { kind: item.kind, prompt: item.prompt, answer: item.answer, rubric: item.rubric }, response, language,
           ...(photos ? { pictureIds: uploads.ready.map(picture => picture.id) } : {}),
-        })
+        }
+        let graded = await api.call('lesson/grade', payload)
+        if (graded.unsure) {
+          // Not sure: a closer look first. If that fails, the question stands.
+          setGrading('again')
+          const first = graded
+          graded = await api.call('lesson/grade', { ...payload, doubt: first.unsure }).catch(() => first)
+        }
+        if (graded.unsure) {
+          setAsking({ question: graded.unsure, grade: graded, given, timeMs })
+          setGrading(false)
+          return
+        }
         outcome = { score: graded.score, correct: graded.verdict === 'correct', partial: graded.verdict === 'partial', feedback: graded.feedback, errorTag: graded.errorTag, misconception: graded.misconception }
         if (graded.pictures?.length) outcome.pictures = graded.pictures
         if (item.kind === 'work') Object.assign(outcome, { wrongStep: graded.wrongStep ?? '', why: graded.why ?? '', fix: graded.fix ?? '' })
@@ -100,9 +142,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       const graded = gradeObjective(item, response)
       outcome = { score: graded.score, correct: graded.correct, partial: !graded.correct && graded.score > 0, errorTag: graded.correct ? '' : wrongLabel(item, response) }
     }
-    const full = { ...outcome, response: typeof response === 'string' ? response : undefined, given: response, confidence: confidence ?? undefined, timeMs, hintsUsed: hints }
-    setResult(full)
-    onResult?.(full)
+    finish(outcome, timeMs)
   }
 
   function sendDoubt(event) {
@@ -239,9 +279,15 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     </div> : null}
 
     <ErrorLine error={error} />
-    {result ? <div className="aha-feedback" data-ok={result.correct ? 'true' : result.partial ? undefined : 'false'}>
-      <b>{result.correct ? t('correct') : result.partial ? t('partial') : t('incorrect')}{result.regraded ? t('regraded') : ''}</b>
+    {asking && !result ? <div ref={said} className="aha-feedback aha-askBack" role="status">
+      <b>{t('unsureTitle')}</b>
+      <RichText text={asking.question} compact />
+      <span className="aha-hint">{t('unsureHint')}</span>
+    </div> : null}
+    {result ? <div ref={said} className="aha-feedback" data-ok={result.unscored ? undefined : result.correct ? 'true' : result.partial ? undefined : 'false'}>
+      <b>{result.unscored ? t('unsureResult') : result.correct ? t('correct') : result.partial ? t('partial') : t('incorrect')}{result.regraded ? t('regraded') : ''}</b>
       {result.feedback ? <RichText text={result.feedback} compact /> : null}
+      {result.unscored && item.answer ? <div className="aha-modelAnswer"><span className="aha-hint">{t('reportModelAnswer')}</span><RichText text={String(item.answer)} compact /></div> : null}
       {item.explanation ? <RichText text={item.explanation} compact /> : null}
       {result.wrongStep ? <div className="aha-wrongStep">
         <span className="aha-hint">{t('wrongStep')}</span>
@@ -251,14 +297,14 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       </div> : null}
       {item.kind !== 'short' && item.kind !== 'work' && !result.correct ? <RichText text={answerLabel(item)} compact className="aha-hint" /> : null}
       {onExplain || (onChallenge && doubt === null && check?.status !== 'checking') ? <div className="aha-feedbackActions">
-        {onExplain ? <button type="button" className="aha-itemFlag aha-explainFlag" data-strong={result.correct ? undefined : 'true'} onClick={() => onExplain()}>👩‍🏫 {t('explainThis')}</button> : null}
-        {onChallenge && doubt === null && check?.status !== 'checking' ? <button type="button" className="aha-itemFlag" onClick={() => setDoubt('')}>🧐 {t('itemChallenge')}</button> : null}
+        {onExplain ? <button type="button" className="aha-itemFlag aha-explainFlag" data-strong={result.correct || result.unscored ? undefined : 'true'} onClick={() => onExplain()}>👩‍🏫 {t('explainThis')}</button> : null}
+        {onChallenge && doubt === null && check?.status !== 'checking' ? <button type="button" className="aha-itemFlag" data-strong={result.unscored ? 'true' : undefined} onClick={() => setDoubt('')}>🧐 {t(result.unscored ? 'unsureCheck' : 'itemChallenge')}</button> : null}
       </div> : null}
     </div> : null}
 
     {result && doubt !== null ? <form className="aha-challengeBox aha-itemChallenge" onSubmit={sendDoubt}>
-      <b>{t('itemChallengeTitle')}</b>
-      <textarea className="aha-textarea" rows={2} autoFocus value={doubt} placeholder={t('itemChallengePlaceholder')}
+      <b>{t(result.unscored ? 'unsureCheckTitle' : 'itemChallengeTitle')}</b>
+      <textarea className="aha-textarea" rows={2} autoFocus value={doubt} placeholder={t(result.unscored ? 'unsureCheckPlaceholder' : 'itemChallengePlaceholder')}
         onChange={event => { const note = event.currentTarget.value; setDoubt(current => (current === null ? current : note)) }}
         onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) sendDoubt(event); if (event.key === 'Escape') setDoubt(null) }} />
       <div className="aha-challengeActions">
@@ -285,9 +331,10 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     </div> : null}
 
     <div className="aha-row aha-itemActions">
-      {!result ? <button type="button" className="aha-btn" data-kind="primary" disabled={!ready || grading} onClick={submit}>{grading ? <><span className="aha-spinner" />{t('grading')}</> : t('submit')}</button> : null}
+      {!result ? <button type="button" className="aha-btn" data-kind="primary" disabled={!ready || Boolean(grading)} onClick={submit}>{grading ? <><span className="aha-spinner" />{t(grading === 'again' ? 'gradingAgain' : 'grading')}</> : t(asking ? 'unsureResubmit' : 'submit')}</button> : null}
+      {!result && asking ? <button type="button" className="aha-btn" disabled={Boolean(grading)} onClick={reveal}>{t('unsureReveal')}</button> : null}
       {result && onContinue ? <button type="button" className="aha-btn" data-kind="primary" onClick={onContinue}>{continueLabel ?? t('continue')}</button> : null}
-      {!result && onContinue ? <button type="button" className="aha-btn" data-kind="ghost" disabled={grading} onClick={onContinue}>{t('skip')}</button> : null}
+      {!result && !asking && onContinue ? <button type="button" className="aha-btn" data-kind="ghost" disabled={Boolean(grading)} onClick={onContinue}>{t('skip')}</button> : null}
     </div>
   </div>
 }

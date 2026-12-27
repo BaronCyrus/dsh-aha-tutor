@@ -483,15 +483,18 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
     setCheckResult({ checkId: check?.id, result })
     const lesson = scope.kind === 'lesson'
     const target = lesson ? { courseId: scope.courseId, lessonId: scope.lessonId } : checkRecord
-    if (!recordChecks || !target?.courseId) return
+    // An answer the teacher was not sure about counts for nothing.
+    if (!recordChecks || !target?.courseId || result.unscored) return
     api.call('lesson/record', {
       courseId: target.courseId,
       ...(target.lessonId ? { lessonId: target.lessonId } : {}),
       conceptIds: check?.conceptIds?.length ? check.conceptIds : target.conceptIds ?? [],
-      evidence: { kind: 'check', score: result.score, correct: result.correct === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 40_000, errorTag: result.errorTag },
+      evidence: { kind: 'check', score: result.score, correct: result.correct === true, partial: result.partial === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 40_000, errorTag: result.errorTag },
+      // Which question it is: answered again the same day, it counts once.
+      sig: itemSig(check),
       // A check on the board itself is kept there, so a later fix of it grades
       // this answer again, and a wrong answer goes to the mistake book.
-      ...(lesson && current?.id && !current.aside ? { source: { kind: 'check', courseId: scope.courseId, lessonId: scope.lessonId, stepId: current.id }, ...givenAnswer(result), sig: itemSig(check) } : {}),
+      ...(lesson && current?.id && !current.aside ? { source: { kind: 'check', courseId: scope.courseId, lessonId: scope.lessonId, stepId: current.id }, ...givenAnswer(result) } : {}),
     }).catch(() => { if (result.pictures?.length) setError({ code: 'answer-save-failed' }) })
   }
 
@@ -512,7 +515,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   const doneGoals = goals ? goals.filter(state => state === 'done').length : 0
   const writingAside = Boolean(writing) || Boolean(asking)
 
-  const needsCorrection = check?.kind === 'work' && checkResult?.checkId === check.id && !checkResult.result.correct && Boolean(checkResult.result.response?.trim() || checkResult.result.pictures?.length)
+  const needsCorrection = check?.kind === 'work' && checkResult?.checkId === check.id && !checkResult.result.correct && !checkResult.result.unscored && Boolean(checkResult.result.response?.trim() || checkResult.result.pictures?.length)
   function continueCheck() {
     if (!check) return
     if (needsCorrection) {

@@ -3,15 +3,16 @@
 // so it can be tested without a browser.
 
 import { conceptIndex, nextLesson } from '../core/course-model.js'
-import { masteryPercent, masteryStage, stageForPercent } from '../core/mastery.js'
+import { MASTERED_PERCENT, masteryPercent, masteryStage, stageForPercent } from '../core/mastery.js'
 import { addDays, parseDay, toDay } from '../core/planner.js'
 
 // The i18n key of each mastery stage.
 export const STAGE_LABELS = Object.freeze({ none: 'stageNone', weak: 'stageWeak', learning: 'stageLearning', proficient: 'stageProficient', mastered: 'stageMastered' })
 
-// results: what each answered item reported ({ score, correct }).
+// results: what each answered item reported ({ score, correct }); one the
+// teacher was not sure about (unscored) counts for nothing.
 export function sessionStats(results) {
-  const answered = results.filter(Boolean)
+  const answered = results.filter(result => result && !result.unscored)
   const accuracy = answered.length ? answered.reduce((sum, result) => sum + (Number(result.score) || 0), 0) / answered.length : 0
   let run = 0
   let best = 0
@@ -26,6 +27,7 @@ export function sessionStats(results) {
     stars: accuracy >= 0.9 ? 3 : accuracy >= 0.6 ? 2 : 1,
     streak: run,
     bestStreak: best,
+    unscored: results.filter(result => result?.unscored).length,
   }
 }
 
@@ -40,12 +42,22 @@ export function nextStepFor(recommendation, { lessonId, unitId, nextLessonId } =
   return nextLessonId ? { kind: 'next', lessonId: nextLessonId } : { kind: 'course' }
 }
 
+// What a concept still needs to be mastered (see core/mastery.js
+// masteryNeeds), in words; '' when nothing is to be said.
+export function needsText(t, needs) {
+  if (!needs) return ''
+  if (needs.answers === 1) return t(needs.laterDay ? 'masteryTomorrow' : needs.other ? 'masteryOther' : 'masteryOnce')
+  return t(needs.laterDay ? 'masteryLater' : 'masteryMore', { count: needs.answers })
+}
+
 // A lesson's stage: "none" until any of its concepts has evidence, then the
-// mean over its concepts (an untouched one at its starting estimate).
+// mean over its concepts (an untouched one at its starting estimate), below
+// "mastered" until every one of them is.
 export function lessonStage(lesson, progress) {
   const states = (lesson.concepts ?? []).map(concept => progress?.concepts?.[concept.id])
   if (!states.some(state => masteryStage(state) !== 'none')) return { stage: 'none', percent: 0 }
-  const percent = Math.round(states.reduce((sum, state) => sum + masteryPercent(state ?? { pKnown: 0.2 }), 0) / states.length)
+  const mean = Math.round(states.reduce((sum, state) => sum + masteryPercent(state ?? { pKnown: 0.2 }), 0) / states.length)
+  const percent = states.every(state => masteryStage(state) === 'mastered') ? mean : Math.min(mean, MASTERED_PERCENT - 1)
   return { stage: stageForPercent(percent), percent }
 }
 

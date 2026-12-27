@@ -13,7 +13,7 @@ import { answerLines, answerSheet, clockText, clockView, daysLeft, groupRange, r
 import { ExplainLayer } from '../ExplainLayer.jsx'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { Icon } from '../icons.jsx'
-import { ITEM_VERDICT_KEYS, spelledAnswer } from '../item-check.js'
+import { ITEM_VERDICT_KEYS, spelledAnswer, verdictOf } from '../item-check.js'
 import { ItemFigure } from '../ItemCard.jsx'
 import { RichText } from '../markdown.jsx'
 import { PictureChips, TurnPictures, useFileDrop, usePictureUploads } from '../pictures.jsx'
@@ -409,12 +409,14 @@ function Report({ data, back, onPrint, onChanged }) {
   const { exam, course, paper, attempt } = data
   const report = reportView(paper, attempt)
   const left = daysLeft(exam.day, toDay(new Date()))
-  const [filter, setFilter] = useState(report.missed.length ? 'missed' : 'all')
+  // What needs a look: not fully right, not sure, or not marked yet.
+  const attention = [...report.missed, ...report.unsure, ...report.pending]
+  const [filter, setFilter] = useState(report.missed.length || report.unsure.length ? 'missed' : 'all')
   const [explaining, setExplaining] = useState(null)
   const explained = useRef(new Map())
   const pictures = useMemo(() => new Map((data.pictures ?? []).map(picture => [picture.id, picture])), [data.pictures])
   const questions = paperQuestions(paper)
-  const shown = questions.filter(({ item }) => filter === 'all' || report.missed.includes(item.id) || report.pending.includes(item.id))
+  const shown = questions.filter(({ item }) => filter === 'all' || attention.includes(item.id))
   const source = item => ({ kind: 'paper', examId: exam.id, paperId: paper.id, itemId: item.id, ...(course ? { courseId: course.id } : {}) })
   const request = found => {
     const grade = attempt.grades[found.item.id]
@@ -423,7 +425,7 @@ function Report({ data, back, onPrint, onChanged }) {
       source: source(found.item),
       response: given.response ?? '',
       ...(given.pictures?.length ? { pictureIds: given.pictures } : {}),
-      shown: { score: grade.max ? grade.points / grade.max : 0, correct: grade.correct, partial: grade.partial, feedback: grade.feedback ?? '', wrongStep: grade.wrongStep ?? '', fix: grade.fix ?? '' },
+      shown: { score: grade.max ? grade.points / grade.max : 0, correct: grade.correct, partial: grade.partial, feedback: grade.feedback ?? '', wrongStep: grade.wrongStep ?? '', fix: grade.fix ?? '', ...(grade.unsure ? { unscored: true, doubt: grade.unsure } : {}) },
       sig: itemSig(askedItem(found)),
     }
   }
@@ -463,8 +465,9 @@ function Report({ data, back, onPrint, onChanged }) {
       <b>{t('reportPending', { count: report.pending.length })}</b>
       {report.pending.map(id => <Regrade key={id} data={data} itemId={id} pictures={pictures} onDone={onChanged} />)}
     </section> : null}
+    {report.unsure.length ? <section className="aha-card" data-warn="true"><p>{t('reportUnsureCount', { count: report.unsure.length })}</p></section> : null}
     <div className="aha-tabs">
-      <button type="button" className="aha-tab" data-active={filter === 'missed'} onClick={() => setFilter('missed')}>{t('reportMissed', { count: report.missed.length + report.pending.length })}</button>
+      <button type="button" className="aha-tab" data-active={filter === 'missed'} onClick={() => setFilter('missed')}>{t('reportMissed', { count: attention.length })}</button>
       <button type="button" className="aha-tab" data-active={filter === 'all'} onClick={() => setFilter('all')}>{t('reportAll', { count: questions.length })}</button>
     </div>
     {shown.map(found => <ReviewQuestion key={found.item.id} found={found} grade={attempt.grades[found.item.id]} given={attempt.answers?.[found.item.id] ?? {}} pictures={pictures}
@@ -484,14 +487,14 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, on
   const open = isOpenItem(item)
   const [doubt, setDoubt] = useState(null)
   const [check, setCheck] = useState(null)
-  const state = grade?.unreadable || grade?.failed ? 'pending' : grade?.correct ? 'right' : grade?.partial ? 'partial' : 'wrong'
+  const state = grade?.unreadable || grade?.failed || grade?.unsure ? 'pending' : grade?.correct ? 'right' : grade?.partial ? 'partial' : 'wrong'
   async function challenge() {
     const note = doubt ?? ''
     setDoubt(null)
     setCheck({ status: 'checking' })
     try {
       const value = await api.run('item/challenge', { ...request(), ...(evidenceId ? { evidenceId } : {}), note })
-      setCheck({ status: 'done', verdict: value?.verdict ?? 'right', summary: value?.summary ?? '', explanation: value?.explanation ?? '' })
+      setCheck({ status: 'done', verdict: verdictOf(value, { unscored: Boolean(grade?.unsure) }), summary: value?.summary ?? '', explanation: value?.explanation ?? '' })
       if (value?.paper || value?.item) onChanged()
     } catch (failure) {
       setCheck({ status: 'failed', error: failure })
@@ -501,7 +504,10 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, on
   return <article className="aha-card aha-reviewQuestion" data-state={state}>
     <div className="aha-spread">
       <b>{item.number}.</b>
-      <span className="aha-tag aha-pointsTag" data-state={state}>{grade?.unreadable ? t('reportUnreadable') : grade?.failed ? t('reportFailed') : t('reportPoints', { points: grade?.points ?? 0, max: item.points })}</span>
+      <span className="aha-row" style={{ gap: 6 }}>
+        {grade?.unsure ? <span className="aha-tag aha-pointsTag" data-state="pending">{t('reportUnsure')}</span> : null}
+        <span className="aha-tag aha-pointsTag" data-state={state}>{grade?.unreadable ? t('reportUnreadable') : grade?.failed ? t('reportFailed') : t('reportPoints', { points: grade?.points ?? 0, max: item.points })}</span>
+      </span>
     </div>
     {group ? <details className="aha-passageFold"><summary className="aha-hint">{t('passageShow', { range: groupRange(group) })}</summary><RichText text={group.stem} /></details> : null}
     {item.fixed ? <span className="aha-itemFixed">✎ {t('fixed')}</span> : null}
@@ -521,7 +527,8 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, on
       <RichText text={row.text || t('scoringWhole')} compact />
       <span className="aha-hint">{grade?.awarded ? `${grade.awarded[index] ?? 0}/${row.points}` : t('pointsN', { points: row.points })}</span>
     </li>)}</ol> : null}
-    {grade?.feedback ? <div className="aha-feedback" data-ok={grade.correct ? 'true' : 'false'}><RichText text={grade.feedback} compact /></div> : null}
+    {grade?.unsure ? <div className="aha-feedback aha-askBack"><b>{t('reportUnsure')}</b><RichText text={grade.unsure} compact /><span className="aha-hint">{t('reportUnsureHint', { points: grade.points })}</span></div> : null}
+    {grade?.feedback ? <div className="aha-feedback" data-ok={grade.unsure ? undefined : grade.correct ? 'true' : 'false'}><RichText text={grade.feedback} compact /></div> : null}
     {grade?.wrongStep ? <div className="aha-col" style={{ gap: 2 }}>
       <span className="aha-hint">{t('wrongStep')}</span><RichText text={grade.wrongStep} compact />
       {grade.why ? <RichText text={grade.why} compact className="aha-hint" /> : null}
@@ -532,12 +539,12 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, on
     {check?.status === 'done' ? <div className="aha-itemCheck"><b>{t(ITEM_VERDICT_KEYS[check.verdict] ?? 'itemCheck_right')}</b>{check.summary ? <RichText text={check.summary} compact /> : null}{check.explanation ? <RichText text={check.explanation} compact className="aha-hint" /> : null}</div> : null}
     {check?.status === 'failed' ? <p className="aha-error">{errorText(t, check.error)}</p> : null}
     {doubt !== null ? <div className="aha-col" style={{ gap: 6 }}>
-      <textarea className="aha-textarea" rows={2} value={doubt} placeholder={t('itemChallengePlaceholder')} onChange={event => setDoubt(event.currentTarget.value)} />
+      <textarea className="aha-textarea" rows={2} value={doubt} placeholder={t(grade?.unsure ? 'unsureCheckPlaceholder' : 'itemChallengePlaceholder')} onChange={event => setDoubt(event.currentTarget.value)} />
       <div className="aha-row"><button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={challenge}>{t('challengeSend')}</button><button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setDoubt(null)}>{t('cancel')}</button></div>
     </div> : null}
     <div className="aha-row">
       <button type="button" className="aha-btn" data-size="sm" data-kind={state === 'right' ? 'ghost' : undefined} onClick={onExplain}>{t('explainThis')}</button>
-      {doubt === null && check?.status !== 'checking' && !grade?.unreadable && !grade?.failed ? <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setDoubt('')}>🧐 {t('itemChallenge')}</button> : null}
+      {doubt === null && check?.status !== 'checking' && !grade?.unreadable && !grade?.failed ? <button type="button" className="aha-btn" data-size="sm" data-kind={grade?.unsure ? 'primary' : 'ghost'} onClick={() => setDoubt('')}>🧐 {t(grade?.unsure ? 'unsureCheck' : 'itemChallenge')}</button> : null}
     </div>
   </article>
 }

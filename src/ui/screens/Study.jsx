@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { Empty, ErrorLine, errorText, JobProgress, pageWords, Spinner } from '../components.jsx'
+import { Empty, ErrorLine, errorText, JobProgress, MasteryNeeds, pageWords, Spinner } from '../components.jsx'
 import { ApiError } from '../api.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
-import { checkDone, checkNotice, explainRequest, givenAnswer, itemSource, regradeResults, shownGrade } from '../item-check.js'
+import { checkDone, checkNotice, explainRequest, givenAnswer, itemSource, regradedResult, regradeResults, shownGrade, verdictOf } from '../item-check.js'
 import { ItemCard } from '../ItemCard.jsx'
 import { RichText } from '../markdown.jsx'
 import { TurnPictures } from '../pictures.jsx'
@@ -28,9 +28,11 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
   const [results, setResults] = useState([])
   const [attempt, setAttempt] = useState(0)
   // The course before this round (for "before → after" and the next step),
-  // and what each recorded answer did to mastery.
+  // what each recorded answer did to mastery, and what each concept still
+  // needs to be mastered.
   const [context, setContext] = useState(null)
   const [after, setAfter] = useState({})
+  const [needs, setNeeds] = useState({})
   const [recommendation, setRecommendation] = useState(null)
   // "Something wrong with this question?": each question's check by its
   // index, the evidence each answer was recorded as (so a check can correct
@@ -100,8 +102,13 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
 
   const item = set?.items[index]
   const record = result => {
-    const at = index
-    setResults(current => [...current, { ...result, index: at }])
+    setResults(current => [...current, { ...result, index }])
+    if (!result.unscored) save(index, item, result)
+  }
+
+  // Keep an answer where its question belongs. One the teacher was not sure
+  // about is kept once a check has graded it.
+  function save(at, item, result) {
     const targetCourse = item?.context?.courseId ?? courseId
     // An exam's own book takes the answer to one of its questions.
     if (!targetCourse && item?.context?.examId) {
@@ -120,13 +127,12 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       courseId: targetCourse,
       lessonId: item?.context?.lessonId ?? lessonId ?? set?.lessonId,
       conceptIds: item?.conceptIds ?? [],
-      evidence: { kind: unitId ? 'quiz' : 'practice', score: result.score, correct: result.correct === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 60_000, errorTag: result.errorTag },
+      evidence: { kind: unitId ? 'quiz' : 'practice', score: result.score, correct: result.correct === true, partial: result.partial === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 60_000, errorTag: result.errorTag },
       source: itemSource({ courseId, lessonId, unitId, conceptId }, item),
       ...givenAnswer(result),
       sig: itemSig(item),
     }).then(response => {
-      if (response?.mastery) setAfter(current => ({ ...current, ...response.mastery }))
-      if (response?.recommendation) setRecommendation(response.recommendation)
+      moved(response)
       return response?.evidenceId ?? null
     }).catch(() => {
       if (result.pictures?.length) notify(t('err_answer-save-failed'))
@@ -134,6 +140,13 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     }))
   }
   const stats = useMemo(() => sessionStats(results), [results])
+
+  // An answer was recorded, or graded again: where its concepts stand now.
+  function moved(value) {
+    if (value?.mastery) setAfter(current => ({ ...current, ...value.mastery }))
+    if (value?.needs) setNeeds(current => ({ ...current, ...value.needs }))
+    if (value?.recommendation) setRecommendation(value.recommendation)
+  }
 
   function notify(text, retry) {
     noticeCount.current += 1
@@ -165,9 +178,9 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       }
       setChecks(current => ({ ...current, [at]: checkDone(current[at], value, latest.current.results.find(result => result.index === at)) }))
       if (value?.result) setResults(current => regradeResults(current, at, value.result))
-      if (value?.mastery) setAfter(current => ({ ...current, ...value.mastery }))
-      if (value?.recommendation) setRecommendation(value.recommendation)
-      if (latest.current.index !== at) notify(checkNotice(t, { index: at, verdict: value?.verdict, regraded: Boolean(value?.result), earlier: value?.earlier ?? 0 }))
+      if (value?.result && answered.unscored) save(at, keepContext(value.item ?? checks[at]?.item ?? asked, asked), regradedResult(answered, value.result))
+      moved(value)
+      if (latest.current.index !== at) notify(checkNotice(t, { index: at, verdict: verdictOf(value, answered), regraded: Boolean(value?.result) && !answered.unscored, earlier: value?.earlier ?? 0 }))
     } catch (failure) {
       if (round.current !== started) return
       setChecks(current => ({ ...current, [at]: { ...current[at], status: 'failed', note, error: failure } }))
@@ -194,6 +207,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     startOver()
     setSet(null)
     setAfter({})
+    setNeeds({})
     setAttempt(value => value + 1)
   }
 
@@ -203,6 +217,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     startOver()
     setSet(null)
     setAfter({})
+    setNeeds({})
     freshSet.current = true
     setAttempt(value => value + 1)
   }
@@ -243,7 +258,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
         onExplain={itemSource(place, item) ? () => setExplaining(index) : undefined}
         onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null} /></div>
       <p className="aha-hint">{t('keysHint')}</p>
-    </> : <PracticeSummary set={set} stats={stats} context={context} after={after} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
+    </> : <PracticeSummary set={set} stats={stats} context={context} after={after} needs={needs} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
       onRetry={mistakes ? undefined : startOver} onNewSet={(unitId || conceptId) && !review && !deckId ? newSet : undefined} onNextRound={mistakes && set.more ? nextRound : undefined} backTab={mistakes ? 'practice' : undefined} />}
     {explainingNow ? <ExplainLayer key={`${round.current}:${explaining}`} request={explainingNow.request} record={explainingNow.record} title={shownItem(explaining).prompt.slice(0, 80)} language={set.language}
       explained={explained.current.get(explaining) ?? null} onStarted={value => explained.current.set(explaining, value)} onClose={() => setExplaining(null)} /> : null}
@@ -257,10 +272,10 @@ function keepContext(item, entry) {
 }
 
 // The end of a round: stars, accuracy, best streak, how each concept moved
-// (each one of the course can be practised on its own from there), and one
-// next step.
+// and what it still needs to be mastered (each one of the course can be
+// practised on its own from there), and one next step.
 // backTab: the course page's tab to go back to.
-function PracticeSummary({ set, stats, context, after, recommendation, courseId, lessonId, unitId, conceptId, onRetry, onNewSet, onNextRound, backTab }) {
+function PracticeSummary({ set, stats, context, after, needs, recommendation, courseId, lessonId, unitId, conceptId, onRetry, onNewSet, onNextRound, backTab }) {
   const { t, navigate } = useApp()
   const course = context?.course
   const progress = context?.progress
@@ -274,8 +289,9 @@ function PracticeSummary({ set, stats, context, after, recommendation, courseId,
       before: progress ? masteryStage(progress.concepts?.[id]) : null,
       after: stageForPercent(after[id]),
       percent: after[id],
+      needs: needs[id] ?? null,
     }))
-  }, [set, course, progress, after])
+  }, [set, course, progress, after, needs])
   const step = useMemo(() => {
     if (!course) return null
     // After a lesson's practice: the lesson after it, and its unit's quiz for
@@ -301,7 +317,7 @@ function PracticeSummary({ set, stats, context, after, recommendation, courseId,
 
   return <div className="aha-card aha-summary">
     <div className="aha-stars" role="img" aria-label={t('starsLabel', { count: stats.stars })}>{'★'.repeat(stats.stars)}<span>{'★'.repeat(3 - stats.stars)}</span></div>
-    <b>{t('practiceDone', { correct: stats.correct, total: set.items.length })}</b>
+    <b>{t('practiceDone', { correct: stats.correct, total: set.items.length })}{stats.unscored ? t('practiceUnscored', { count: stats.unscored }) : ''}</b>
     <div className="aha-row aha-summaryStats">
       <span><b>{Math.round(stats.accuracy * 100)}%</b>{t('accuracy')}</span>
       <span><b>{stats.bestStreak}</b>{t('bestStreak')}</span>
@@ -309,7 +325,7 @@ function PracticeSummary({ set, stats, context, after, recommendation, courseId,
     {concepts.length ? <div className="aha-col" style={{ gap: 4 }}>
       <span className="aha-hint">{t('masteryChange')}</span>
       {concepts.map(concept => <div key={concept.id} className="aha-row aha-conceptMove">
-        <span style={{ flex: 1, minWidth: 120 }}>{concept.name}</span>
+        <span style={{ flex: 1, minWidth: 120 }}>{concept.name}<MasteryNeeds needs={concept.needs} /></span>
         {concept.before ? <><span className="aha-level" data-level={concept.before}>{t(STAGE_LABELS[concept.before])}</span><span aria-hidden="true">→</span></> : null}
         <span className="aha-level" data-level={concept.after}>{t(STAGE_LABELS[concept.after])}</span>
         <span className="aha-hint">{concept.percent}%</span>

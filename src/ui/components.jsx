@@ -4,8 +4,10 @@ import { ApiError, fileToBase64 } from './api.js'
 import { useApp, useLoad } from './hooks.js'
 import { ALL, FOLDER_FILE_LIMIT, foldersFromInput, inView, knownView, planFolder, readDrop, shortList, UNFILED, UPLOAD_ACCEPT, viewCounts } from './folders.js'
 import { Icon } from './icons.jsx'
+import { needsText } from './practice.js'
 import { LIMITS, shortCourseTitle } from '../core/course-model.js'
 import { pageStretches } from '../core/lesson-sources.js'
+import { MASTERED_ANSWERS } from '../core/mastery.js'
 
 export function Spinner({ label }) {
   return <span className="aha-row" style={{ gap: 8 }}><span className="aha-spinner" />{label ? <span className="aha-hint">{label}</span> : null}</span>
@@ -587,6 +589,13 @@ export function MasteryMeter({ value, stage, label }) {
   const filled = stage === 'none' ? 0 : Math.round((Number(value) || 0) / 20)
   const title = label ? (stage === 'none' ? label : `${label} · ${Math.round(value ?? 0)}%`) : `${Math.round(value ?? 0)}%`
   return <span className="aha-meter" title={title} aria-label={title} role="img" data-stage={stage}>{[0, 1, 2, 3, 4].map(index => <i key={index} data-on={index < filled} />)}</span>
+}
+
+// The line under a concept that is close to mastered: what it still needs
+// (see core/mastery.js masteryNeeds). The whole rule shows on hover.
+export function MasteryNeeds({ needs }) {
+  const { t } = useApp()
+  return needs ? <span className="aha-hint aha-needs" title={t('masteryRule', { count: MASTERED_ANSWERS })}>{needsText(t, needs)}</span> : null
 }
 
 export function copyText(textValue) {

@@ -55,9 +55,13 @@ test('hints and hesitation weaken the evidence of a correct answer', () => {
   assert.ok(clean.pKnown > hinted.pKnown)
 })
 
-test('repeated success reaches mastered and recommends a challenge', () => {
+test('repeated success recommends a challenge the same day, and is mastered once a later day confirms it', () => {
   let state = createConceptState('cpt_d', 'y')
-  for (let index = 0; index < 8; index += 1) state = applyEvidence(state, { score: 1, confidence: 'sure' })
+  const day = new Date(2026, 9, 18, 9).getTime()
+  for (let index = 0; index < 8; index += 1) state = applyEvidence(state, { score: 1, confidence: 'sure' }, day + index * MINUTE)
+  assert.equal(recommendNext([state]).action, 'challenge')
+  assert.deepEqual([masteryLevel(state), masteryPercent(state)], ['proficient', 89])
+  state = applyEvidence(state, { score: 1, confidence: 'sure' }, day + DAY)
   assert.equal(masteryLevel(state), 'mastered')
   assert.ok(masteryPercent(state) >= 90)
   assert.equal(recommendNext([state]).action, 'challenge')

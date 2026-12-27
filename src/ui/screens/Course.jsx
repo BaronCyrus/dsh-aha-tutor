@@ -1,13 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
 
 import { downloadText } from '../api.js'
-import { Confirm, Empty, ErrorLine, errorText, LessonSources, MasteryMeter, Modal, Progress, SourceList, Spinner } from '../components.jsx'
+import { Confirm, Empty, ErrorLine, errorText, LessonSources, MasteryMeter, MasteryNeeds, Modal, Progress, SourceList, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
 import { TocLine } from '../TocCheck.jsx'
 import { Icon } from '../icons.jsx'
 import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } from '../../core/course-model.js'
-import { masteryPercent, masteryStage } from '../../core/mastery.js'
+import { masteryNeeds, masteryPercent, masteryStage } from '../../core/mastery.js'
 import { RichText } from '../markdown.jsx'
 import { TurnPictures } from '../pictures.jsx'
 import { courseNextStep, dayName, lessonStage, mistakesDue, mistakeWhen, STAGE_LABELS } from '../practice.js'
@@ -147,7 +147,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
           const state = progress?.concepts?.[concept.id]
           const stage = masteryStage(state)
           return <div key={concept.id} className="aha-spread" style={{ padding: '3px 0', borderBottom: '1px solid var(--aha-border)' }}>
-            <span>{concept.name} <span className="aha-hint">· {lesson.title}</span></span>
+            <span className="aha-conceptName">{concept.name} <span className="aha-hint">· {lesson.title}</span><MasteryNeeds needs={masteryNeeds(state)} /></span>
             <span className="aha-row" style={{ gap: 8 }}>
               {state?.misconceptions?.length ? <span className="aha-tag" title={state.misconceptions.join('\n')}>⚠ {state.misconceptions.length}</span> : null}
               <span className="aha-level" data-level={stage}>{t(STAGE_LABELS[stage])}</span>

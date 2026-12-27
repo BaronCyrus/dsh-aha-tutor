@@ -184,22 +184,22 @@ test('earlier answers to a fixed question are found by where it is kept and grad
 
   const fixed = { ...PRIME, answer: 'b' }
   // A wrong question: its answers take the fixed key's grade either way.
-  assert.deepEqual(earlierGrade(fixed, 'b', { verdict: 'wrong', score: 0 }), { score: 1, correct: true, errorTag: '' })
-  assert.deepEqual(earlierGrade(fixed, 'a', { verdict: 'wrong', score: 1 }), { score: 0, correct: false, errorTag: 'chose A: 21' })
+  assert.deepEqual(earlierGrade(fixed, 'b', { verdict: 'wrong', score: 0 }), { score: 1, correct: true, partial: false, errorTag: '' })
+  assert.deepEqual(earlierGrade(fixed, 'a', { verdict: 'wrong', score: 1 }), { score: 0, correct: false, partial: false, errorTag: 'chose A: 21' })
   assert.equal(earlierGrade(fixed, 'b', { verdict: 'wrong', score: 1 }), null, 'a grade that stays')
-  assert.deepEqual(earlierGrade(fixed, 'z', { verdict: 'wrong', score: 1 }), { score: 0, correct: false, errorTag: 'chose : ' }, 'an option the question no longer has')
+  assert.deepEqual(earlierGrade(fixed, 'z', { verdict: 'wrong', score: 1 }), { score: 0, correct: false, partial: false, errorTag: 'chose : ' }, 'an option the question no longer has')
   // An unclear one: answers only gain.
-  assert.deepEqual(earlierGrade(fixed, 'b', { verdict: 'unclear', score: 0 }), { score: 1, correct: true, errorTag: '' })
+  assert.deepEqual(earlierGrade(fixed, 'b', { verdict: 'unclear', score: 0 }), { score: 1, correct: true, partial: false, errorTag: '' })
   assert.equal(earlierGrade(fixed, 'a', { verdict: 'unclear', score: 1 }), null)
   // Neither of the others changed the question.
   assert.equal(earlierGrade(fixed, 'b', { verdict: 'misgraded', score: 0 }), null)
   assert.equal(earlierGrade(fixed, 'b', { verdict: 'right', score: 0 }), null)
   const multi = { kind: 'multi', options: [{ id: 'a', text: '2' }, { id: 'b', text: '3' }, { id: 'c', text: '4' }], answer: ['a', 'c'] }
-  assert.deepEqual(earlierGrade(multi, ['a'], { verdict: 'wrong', score: 1 }), { score: 0.5, correct: false, errorTag: 'wrong' })
+  assert.deepEqual(earlierGrade(multi, ['a'], { verdict: 'wrong', score: 1 }), { score: 0.5, correct: false, partial: true, errorTag: 'wrong' })
   assert.equal(earlierGrade({ ...multi, answer: [] }, ['a'], { verdict: 'wrong', score: 1 }), null, 'a key it cannot grade by')
   // Open answers take the grader's new grade, when there is one.
-  assert.deepEqual(earlierGrade(SHORT, '质量约掉了', { verdict: 'wrong', score: 0.2, grade: { score: 0.9, verdict: 'correct', errorTag: '' } }), { score: 0.9, correct: true, errorTag: '' })
-  assert.deepEqual(earlierGrade(SHORT, '不知道', { verdict: 'wrong', score: 0.9, grade: { score: 0.1, verdict: 'incorrect', errorTag: '没说抵消' } }), { score: 0.1, correct: false, errorTag: '没说抵消' })
+  assert.deepEqual(earlierGrade(SHORT, '质量约掉了', { verdict: 'wrong', score: 0.2, grade: { score: 0.9, verdict: 'correct', errorTag: '' } }), { score: 0.9, correct: true, partial: false, errorTag: '' })
+  assert.deepEqual(earlierGrade(SHORT, '不知道', { verdict: 'wrong', score: 0.9, grade: { score: 0.1, verdict: 'incorrect', errorTag: '没说抵消' } }), { score: 0.1, correct: false, partial: false, errorTag: '没说抵消' })
   assert.equal(earlierGrade(SHORT, '不知道', { verdict: 'unclear', score: 0.9, grade: { score: 0.1, verdict: 'incorrect' } }), null)
   assert.equal(earlierGrade(SHORT, '质量约掉了', { verdict: 'wrong', score: 0.2 }), null, 'not graded again')
 })
@@ -545,6 +545,10 @@ test('a recorded answer names its question only when its course keeps it', async
   assert.deepEqual(seen[0].item, { source: { kind: 'practice', courseId, lessonId, itemId: 'i1' }, response: ['b'] })
   assert.deepEqual(seen[1].item, { source: { kind: 'check', courseId, lessonId, stepId: 's3' }, response: '12' })
   assert.deepEqual(seen.slice(2).map(request => request.item), [null, null, null, null, null], 'recorded without it')
+  // Which question it was is kept either way, so that it counts once a day.
+  await routes['lesson/record']({ courseId, evidence, sig: '1x9zk3' })
+  await routes['lesson/record']({ courseId, evidence, sig: '../evil' })
+  assert.deepEqual(seen.slice(-3).map(request => request.evidence.question), [undefined, '1x9zk3', undefined])
 })
 
 test('the item challenge endpoint checks what it is given', async () => {

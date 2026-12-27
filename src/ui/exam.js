@@ -139,8 +139,9 @@ export function settled(structure, key, patch) {
 
 // A handed-in paper as its report shows it: the score (and within time),
 // the time used, each section's rate, the topics that lost most, the
-// questions not fully right, and those still to be marked (photos too
-// blurry, a marking that failed).
+// questions not fully right, those the marker was not sure about (their
+// points count, but they are kept nowhere until the teacher checks them),
+// and those still to be marked (photos too blurry, a marking that failed).
 export function reportView(paper, attempt) {
   const grades = attempt?.grades ?? {}
   const score = attempt?.score ?? { points: 0, max: paper.total, sections: [], topics: [] }
@@ -158,7 +159,8 @@ export function reportView(paper, attempt) {
     mode: attempt?.mode ?? 'screen',
     sections: score.sections.map(section => ({ ...section, rate: section.max ? section.points / section.max : 0 })),
     topics: score.topics.filter(topic => topic.lost > 0).slice(0, 3),
-    missed: questions.filter(({ item }) => grades[item.id] && !grades[item.id].correct && !grades[item.id].unreadable && !grades[item.id].failed).map(({ item }) => item.id),
+    missed: questions.filter(({ item }) => grades[item.id] && !grades[item.id].correct && !grades[item.id].unreadable && !grades[item.id].failed && !grades[item.id].unsure).map(({ item }) => item.id),
+    unsure: questions.filter(({ item }) => grades[item.id]?.unsure).map(({ item }) => item.id),
     pending: questions.filter(({ item }) => grades[item.id]?.unreadable || grades[item.id]?.failed).map(({ item }) => item.id),
   }
 }

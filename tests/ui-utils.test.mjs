@@ -19,7 +19,9 @@ import { captionSentences, figureText, inlinePlain, parseInline, sliceInline, sp
 
 test('a practice round is summed up in stars, accuracy and streaks, with one next step', () => {
   const round = sessionStats([{ score: 1, correct: true }, { score: 1, correct: true }, { score: 0.5, correct: false }, { score: 1, correct: true }])
-  assert.deepEqual(round, { answered: 4, correct: 3, accuracy: 0.875, stars: 2, streak: 1, bestStreak: 2 })
+  assert.deepEqual(round, { answered: 4, correct: 3, accuracy: 0.875, stars: 2, streak: 1, bestStreak: 2, unscored: 0 })
+  // One the teacher was not sure about changes nothing but its own count.
+  assert.deepEqual(sessionStats([{ score: 1, correct: true }, { score: 0, correct: false, unscored: true }, { score: 1, correct: true }]), { answered: 2, correct: 2, accuracy: 1, stars: 3, streak: 2, bestStreak: 2, unscored: 1 })
   assert.equal(sessionStats([{ score: 1, correct: true }]).stars, 3)
   assert.equal(sessionStats([]).stars, 1, 'finishing earns a star')
   assert.deepEqual(nextStepFor({ action: 'remediate' }, { lessonId: 'les_a' }), { kind: 'relearn', lessonId: 'les_a' })

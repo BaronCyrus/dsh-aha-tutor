@@ -6,6 +6,7 @@
 import { normalizeBoard } from './board-script.js'
 import { COURSE_SCHEMA_VERSION, normalizeBlueprint, normalizeCards, normalizeCheatsheet, normalizePractice, text } from './course-model.js'
 import { newId } from './ids.js'
+import { proofOf } from './mastery.js'
 
 export const COURSEPACK_FORMAT = 'aha-tutor.coursepack'
 export const COURSEPACK_VERSION = 1
@@ -209,7 +210,7 @@ function remapProgress(progress, lessonIdMap, conceptIdMap) {
   const concepts = {}
   for (const [id, value] of Object.entries(progress.concepts ?? {})) {
     const mapped = conceptIdMap.get(id)
-    if (mapped && value && typeof value === 'object') concepts[mapped] = { ...value, id: mapped, history: [] }
+    if (mapped && value && typeof value === 'object') concepts[mapped] = { ...value, id: mapped, proof: proofOf(value), history: [] }
   }
   return { lessons, concepts, cards: {}, projects: {}, events: [] }
 }

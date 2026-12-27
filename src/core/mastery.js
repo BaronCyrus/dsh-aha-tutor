@@ -2,7 +2,10 @@
 // parameters are adjusted by how the learner answered (confidence, hints,
 // hesitation), so a lucky guess counts for little and a confident mistake
 // is flagged as a likely misconception, until two right answers in a row
-// (the second not a guess) show it is overcome.
+// (the second not a guess) show it is overcome. A high estimate alone is not
+// "mastered" yet: that also takes MASTERED_ANSWERS and a later day.
+
+import { toDay } from './planner.js'
 
 export const BKT_DEFAULTS = Object.freeze({
   pInit: 0.2,
@@ -24,6 +27,16 @@ const HISTORY_LIMIT = 50
 const MISCONCEPTION_LIMIT = 10
 const MISCONCEPTION_CLEARED_AFTER = 2
 
+// What shows that a concept is mastered, besides a high estimate: this many
+// right answers in a row, each without a hint and not a guess, at least one
+// of them on a later day than the first; a question counts once a day. Days
+// are the learner's own calendar days, as in the mistake book.
+export const MASTERED_ANSWERS = 3
+export const MASTERED_PERCENT = 90
+const NO_PROOF = Object.freeze({ count: 0, first: null, last: null, questions: Object.freeze([]) })
+// Questions remembered for the day, far more than MASTERED_ANSWERS needs.
+const QUESTIONS_KEPT = 20
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 const round4 = (value) => Math.round(value * 10000) / 10000
 
@@ -39,6 +52,7 @@ export function createConceptState(id, name = '', params = {}) {
     streak: 0,
     fragile: 0,
     reexplains: 0,
+    proof: NO_PROOF,
     lastSeenAt: null,
     misconceptions: [],
     history: [],
@@ -48,18 +62,23 @@ export function createConceptState(id, name = '', params = {}) {
 // Evidence shape:
 //   kind:       one of EVIDENCE_KINDS (default 'practice')
 //   score:      0..1 (partial credit allowed); required except for 'reexplain'
+//   correct, partial: whether it was right or partly right, when the grader
+//               said so
 //   confidence: 'sure' | 'unsure' | 'guess' (optional)
 //   hintsUsed:  number of hints shown before answering
 //   timeMs / expectedMs: answer time vs. expected time, for hesitation
 //   errorTag:   short label of the mistake type, recorded for confident errors
+//   question:   a fingerprint of the question answered (itemSig), when known
 //   rating:     1..5 self-rating, only for kind 'self'
 export function applyEvidence(state, evidence, now = Date.now()) {
   const kind = EVIDENCE_KINDS.has(evidence?.kind) ? evidence.kind : 'practice'
+  const at = new Date(now).toISOString()
   const next = {
     ...state,
+    proof: proofAfter(proofOf(state), { ...evidence, kind }, at),
     misconceptions: [...state.misconceptions],
     history: [...state.history],
-    lastSeenAt: new Date(now).toISOString(),
+    lastSeenAt: at,
   }
 
   if (kind === 'reexplain') {
@@ -136,13 +155,60 @@ function adjustedParams(evidence, confidence) {
   return { pSlip: clamp(pSlip, 0.01, 0.4), pGuess: clamp(pGuess, 0.05, 0.65) }
 }
 
+const laterDay = (at, than) => Boolean(at && than) && toDay(at) > toDay(than)
+const sameDay = (at, as) => Boolean(at && as) && toDay(at) === toDay(as)
+
+// The right answers in a row behind "mastered": how many, when the first and
+// the last were given, and the questions counted on the day of the last. A
+// miss starts them again; a partly right answer, a guess, one with a hint or
+// one to a question counted that day neither counts nor starts them again.
+function proofAfter(proof, { kind, score, correct, partial, confidence, hintsUsed, question }, at) {
+  if (kind === 'self' || kind === 'reexplain' || partial === true) return proof
+  if (!(Number(score) >= 0.6)) return NO_PROOF
+  const right = typeof correct === 'boolean' ? correct : Number(score) >= 0.8
+  if (!right || confidence === 'guess' || Number(hintsUsed) > 0) return proof
+  const counted = sameDay(proof.last, at) ? proof.questions ?? [] : []
+  if (question && counted.includes(question)) return proof
+  return { count: proof.count + 1, first: proof.first ?? at, last: at, questions: question ? [...counted, question].slice(-QUESTIONS_KEPT) : counted }
+}
+
+// A state saved by 1.23 or earlier has none: its history tells (all but the
+// hints and the questions, which it did not keep).
+export function proofOf(state) {
+  return state?.proof ?? (state?.history ?? []).reduce((proof, line) => proofAfter(proof, line, line.at), NO_PROOF)
+}
+
+function isProven(state) {
+  const { count, first, last } = proofOf(state)
+  return count >= MASTERED_ANSWERS && laterDay(last, first)
+}
+
 function pushHistory(state, entry) {
   state.history.push(entry)
   if (state.history.length > HISTORY_LIMIT) state.history.splice(0, state.history.length - HISTORY_LIMIT)
 }
 
+const estimate = state => Math.round(clamp(Number(state?.pKnown) || 0, 0, 1) * 100)
+
+// The estimate, held just below "mastered" until the answers show it.
 export function masteryPercent(state) {
-  return Math.round(clamp(Number(state?.pKnown) || 0, 0, 1) * 100)
+  const percent = estimate(state)
+  return percent >= MASTERED_PERCENT && !isProven(state) ? MASTERED_PERCENT - 1 : percent
+}
+
+// What a concept with a high enough estimate still needs to be mastered: how
+// many more right answers in a row, whether one of them has to wait for a
+// later day than today (laterDay), and whether today only questions other
+// than those already counted help (other). Null when it is mastered, or not
+// close yet.
+export function masteryNeeds(state, now = Date.now()) {
+  if (estimate(state) < MASTERED_PERCENT || isProven(state)) return null
+  const { count, first, last, questions } = proofOf(state)
+  return {
+    answers: Math.max(1, MASTERED_ANSWERS - count),
+    laterDay: !laterDay(last, first) && !laterDay(now, first),
+    other: Boolean(questions?.length) && sameDay(last, now),
+  }
 }
 
 // Five stages for display: "none" until there is any evidence at all, then
@@ -157,11 +223,11 @@ export function masteryStage(state) {
 export function stageForPercent(percent) {
   const value = Number(percent)
   if (!Number.isFinite(value)) return 'none'
-  return value >= 90 ? 'mastered' : value >= 70 ? 'proficient' : value >= 40 ? 'learning' : 'weak'
+  return value >= MASTERED_PERCENT ? 'mastered' : value >= 70 ? 'proficient' : value >= 40 ? 'learning' : 'weak'
 }
 
 export function masteryLevel(state) {
-  const p = clamp(Number(state?.pKnown) || 0, 0, 1)
+  const p = masteryPercent(state) / 100
   let level = MASTERY_LEVELS[0].id
   for (const item of MASTERY_LEVELS) if (p >= item.min) level = item.id
   return level
@@ -170,7 +236,8 @@ export function masteryLevel(state) {
 // Decide what the tutor should do after a lesson or practice round.
 //   remediate: a misconception or very low mastery needs a different explanation
 //   review:    knowledge is there but fragile, revisit with fresh practice
-//   challenge: everything is solid and fast, go deeper or skip ahead
+//   challenge: everything is solid and fast, go deeper or skip ahead (how
+//              well it went so far; "mastered" would take a later day)
 //   advance:   continue with the next lesson
 export function recommendNext(states, { passThreshold = 0.7 } = {}) {
   const list = (states || []).filter(Boolean)
@@ -186,13 +253,14 @@ export function recommendNext(states, { passThreshold = 0.7 } = {}) {
   const shaky = list.filter((state) => state.pKnown < passThreshold || state.fragile > state.correct / 2)
   if (shaky.length) return { action: 'review', conceptIds: shaky.map((state) => state.id), reason: 'fragile' }
 
-  const allMastered = list.every((state) => state.pKnown >= 0.9 && state.reexplains === 0)
-  if (allMastered) return { action: 'challenge', conceptIds: list.map((state) => state.id), reason: 'mastered' }
+  const allSolid = list.every((state) => state.pKnown >= 0.9 && state.reexplains === 0)
+  if (allSolid) return { action: 'challenge', conceptIds: list.map((state) => state.id), reason: 'solid' }
   return { action: 'advance', conceptIds: [], reason: 'on-track' }
 }
 
 // Compact projection for prompts: tells the model where the learner stands
-// without leaking the whole event history.
+// without leaking the whole event history. The estimate itself, not held
+// below "mastered": it says how deep to teach, which waits for no later day.
 export function summarizeForPrompt(states, limit = 12) {
   return (states || [])
     .filter(Boolean)
@@ -200,7 +268,7 @@ export function summarizeForPrompt(states, limit = 12) {
     .slice(0, limit)
     .map((state) => ({
       concept: state.name,
-      mastery: masteryPercent(state),
+      mastery: estimate(state),
       level: masteryLevel(state),
       misconceptions: state.misconceptions.slice(0, 3),
       fragile: state.fragile > 0,

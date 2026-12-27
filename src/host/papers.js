@@ -1,11 +1,13 @@
 // Mock papers as their exams keep them (see host/exams.js), for the parts
 // of the tutor that work on one question at a time: where a question of a
 // paper is (for a check of it, an explanation, a mistake book), how a
-// check's outcome reaches the paper's grades, and the mistake book of an
-// exam without a course (the same rules as a course's, core/mistakes.js).
+// check's outcome reaches the paper's grades, where a marked answer is kept,
+// and the mistake book of an exam without a course (the same rules as a
+// course's, core/mistakes.js).
 
 import { itemKey } from '../core/evidence-log.js'
 import { askedItem, findPaperItem, gradeOf, isOpenItem, objectivePoints, paperScore, roundHalf, sameAnswer } from '../core/exam.js'
+import { newId } from '../core/ids.js'
 import { dueMistakes, fixMistakes, itemSig, listMistakes, MISTAKE_ROUND, mistakeState, noteAnswer } from '../core/mistakes.js'
 import { TutorError } from './generate.js'
 
@@ -109,6 +111,7 @@ export function createPapers({ store }) {
     if (!found) return null
     const stored = found.item
     let updated = null
+    let settled = false
     await store.updateJson(store.paths.examAttempt(source.examId, source.paperId), null, attempt => {
       const old = attempt?.grades?.[source.itemId]
       if (!old) return attempt
@@ -117,7 +120,10 @@ export function createPapers({ store }) {
       if (isOpenItem(stored)) {
         // Only a new grade of the answer handed in changes the paper's.
         if (!change.result || (change.evidenceId ?? null) !== (old.evidenceId ?? null)) return attempt
-        grade = gradeOf(stored, roundHalf((Number(change.result.score) || 0) * stored.points), { ...old, feedback: change.result.feedback ?? old.feedback ?? '', checked: change.verdict })
+        // One the marker was not sure about is settled now.
+        const { unsure, ...known } = old
+        settled = Boolean(unsure)
+        grade = gradeOf(stored, roundHalf((Number(change.result.score) || 0) * stored.points), { ...known, feedback: change.result.feedback ?? old.feedback ?? '', checked: change.verdict })
       } else {
         grade = gradeOf(stored, objectivePoints(stored, answer.response, paper.structure?.rules), { ...old, checked: change.verdict })
       }
@@ -130,7 +136,37 @@ export function createPapers({ store }) {
       const answers = change.result && change.evidenceId ? [{ id: change.evidenceId, at: change.at, response: change.response, score: change.result.score, correct: change.result.correct }] : []
       await bookUpdate(source.examId, entries => fixMistakes(entries, { key, before: change.before, item: change.item, fixed: change.fixed, verdict: change.verdict, answers, place: { source: bookSource(source), lessonId: null, unitId: null, conceptIds: change.item.conceptIds ?? [] } }))
     }
+    // It was kept nowhere while nobody was sure; it counts from now on.
+    if (exam && updated && settled) {
+      const kept = await keep({ record: change.record, exam, course: change.course, paperId: source.paperId, found, answer: updated.answers?.[source.itemId], grade: updated.grades[source.itemId], at: change.at })
+      if (kept.evidenceId) await store.updateJson(store.paths.examAttempt(source.examId, source.paperId), null, attempt => (updated = rescored(paper, attempt, source.itemId, { ...attempt.grades[source.itemId], evidenceId: kept.evidenceId })))
+    }
     return updated ? { score: updated.score, grade: updated.grades[source.itemId] } : null
+  }
+
+  // A marked answer goes where its exam keeps answers: toward the linked
+  // course's mastery and mistake book (record: lessons.record), or the
+  // exam's own book. One without a settled grade (photos nobody could read,
+  // a marking that failed or that the marker was not sure about) waits.
+  async function keep({ record, exam, course, paperId, found, answer, grade, at }) {
+    if (grade.unreadable || grade.failed || grade.unsure || grade.evidenceId) return grade
+    const source = { kind: 'paper', examId: exam.id, paperId, itemId: found.item.id }
+    const asked = askedItem(found)
+    const sig = itemSig(asked)
+    const conceptIds = found.item.conceptIds ?? []
+    const score = grade.max ? grade.points / grade.max : 0
+    if (course) {
+      const recorded = await record({
+        courseId: course.id,
+        conceptIds,
+        evidence: { kind: 'quiz', score, correct: grade.correct, partial: grade.partial, question: sig, ...(grade.errorTag ? { errorTag: grade.errorTag } : {}) },
+        item: { source: { ...source, courseId: course.id }, response: answer?.response ?? '', sig, pictureIds: answer?.pictures ?? [] },
+      }).catch(() => null)
+      return recorded?.evidenceId ? { ...grade, evidenceId: recorded.evidenceId } : grade
+    }
+    const id = newId('evd')
+    await bookNote(exam.id, { source, response: answer?.response ?? '', ...(grade.pictures?.length ? { pictures: grade.pictures } : {}), id, at, score, correct: grade.correct, conceptIds }, asked)
+    return { ...grade, evidenceId: id }
   }
 
   // ── the mistake book of an exam without a course ──────────────────────────
@@ -196,5 +232,5 @@ export function createPapers({ store }) {
     return { item: entry.item, save }
   }
 
-  return Object.freeze({ place, checked, examEntry, bookRead, bookNote, bookList, bookRound, bookPlace, bookUpdate })
+  return Object.freeze({ place, checked, keep, examEntry, bookRead, bookNote, bookList, bookRound, bookPlace, bookUpdate })
 }

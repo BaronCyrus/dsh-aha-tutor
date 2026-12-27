@@ -264,6 +264,7 @@ a.aha-btn{text-decoration:none}
 .aha-checkCard{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:min(600px,calc(100% - 28px));border-radius:14px;background:var(--aha-surface);border:1px solid var(--aha-border);box-shadow:0 14px 40px rgba(0,0,0,.22);padding:12px 14px 0;display:flex;flex-direction:column;gap:8px;z-index:5;max-height:62%;overflow:auto}
 .aha-checkCard .aha-itemActions{position:sticky;bottom:0;background:var(--aha-surface);padding:8px 0 12px;margin-top:2px}
 .aha-options[data-grid=true]{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.aha-checkCard .aha-feedback{scroll-margin-bottom:66px}
 .aha-checkCard .aha-option{padding:7px 10px}
 .aha-askBox{display:flex;gap:8px;align-items:flex-end}
 .aha-askActions{display:flex;gap:6px;align-items:center}
@@ -395,6 +396,8 @@ a.aha-btn{text-decoration:none}
 .aha-summaryStats{gap:24px}
 .aha-summaryStats span{display:flex;flex-direction:column;font-size:${px(13.5)};color:var(--aha-muted)}
 .aha-summaryStats b{font-size:${px(23.5)};color:var(--aha-text)}
+.aha-conceptName{flex:1 1 160px;min-width:0}
+.aha-needs{display:block}
 .aha-conceptMove{gap:8px;font-size:${px(14.5)};flex-wrap:wrap}
 .aha-level{padding:0 8px;border-radius:999px;font-size:${px(13)};line-height:${px(21.5)};background:var(--aha-soft);color:var(--aha-muted)}
 .aha-level[data-level=weak]{background:color-mix(in srgb,var(--aha-bad) 14%,transparent);color:var(--aha-bad)}
@@ -443,7 +446,9 @@ a.aha-btn{text-decoration:none}
 @container calendar (max-width:560px){.aha-calDay{min-height:54px}.aha-calItem{font-size:0;height:5px;padding:0}.aha-calMore{font-size:${px(10.5)}}}
 .aha-workPreview{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px dashed var(--aha-border);border-radius:10px;background:var(--aha-soft);font-size:${px(14.5)}}
 .aha-wrongStep{display:flex;flex-direction:column;gap:2px;margin-top:6px;padding:6px 10px;border-left:3px solid var(--aha-bad);border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--aha-bad) 6%,transparent)}
+.aha-modelAnswer{display:flex;flex-direction:column;gap:2px;margin-top:6px;padding:6px 10px;border-left:3px solid var(--aha-border);border-radius:0 8px 8px 0}
 .aha-feedback{padding:8px 12px;border-radius:10px;background:var(--aha-soft);font-size:${px(14.5)}}
+.aha-askBack{display:flex;flex-direction:column;gap:4px;border:1px solid color-mix(in srgb,#e08a1e 45%,transparent);background:color-mix(in srgb,#e08a1e 9%,var(--aha-surface))}
 .aha-feedback[data-ok=true]{background:color-mix(in srgb,var(--aha-ok) 12%,var(--aha-surface))}
 .aha-feedback[data-ok=false]{background:color-mix(in srgb,var(--aha-bad) 10%,var(--aha-surface))}
 /* "Something wrong with this question?", the teacher's check of it, and a question it fixed. */

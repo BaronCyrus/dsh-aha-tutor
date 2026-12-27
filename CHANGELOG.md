@@ -2,6 +2,18 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 1.24.0 - 2026-12-27
+
+### Added
+
+- **Your tutor says when it is not sure how to grade.** A short answer or a written working that can be read in two ways, one right and one wrong, or that points to something the tutor cannot see, no longer gets a guessed grade. The tutor takes a second look with the lesson model, thinking first, and if that does not settle it either, asks you one question. Add to your answer and submit it again, or see the model answer with nothing counted: not toward mastery, reviews, the mistake notebook or the round's accuracy. You can still ask the teacher to check it afterwards, and the grade it gives then counts. Short, vague or wrong answers lose marks as before. In a mock paper the points given count toward the total for now, marked 老师拿不准, and reach mastery and the mistake notebook once the teacher has checked the question.
+
+### Changed
+
+- **掌握 takes three right answers and a later day.** A concept showed 掌握 as soon as its estimate reached 90%, which took no more than two confident right answers in a row. It now also takes three right answers in a row, without a hint or a guess, with at least one of them on a later day than the first, as the mistake notebook asks before a mistake counts as resolved. The same question counts once a day, so doing a set again does not add up, a partly right answer neither counts nor starts the count again, and a wrong one starts it again. Until then a concept stays at 熟练 and 89%, and the course page and the end of a practice round say what is missing, such as 「明天再答对 1 次就算掌握」. A lesson shows 掌握 once every concept in it does.
+- **Concepts you have already studied follow the same rule.** They are judged again from the answers on record, so some go back from 掌握 to 熟练. Those answers do not say which question they were given to, so each of them counts. The answers themselves and the review schedule do not change.
+- **A lesson that goes well still makes the next one go deeper**, on the same day too. The note at its end now says 学得很好 instead of 掌握得很好, so that it does not contradict the new rule.
+
 ## 1.23.1 - 2026-12-27
 
 ### Fixed

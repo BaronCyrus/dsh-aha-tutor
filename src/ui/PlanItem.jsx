@@ -14,7 +14,7 @@ export function PlanItem({ item, day, today, onToggle }) {
     {tickable ? <input type="checkbox" className="aha-check" checked={Boolean(item.checked)} disabled={automatic}
       title={automatic ? t('checkedAuto') : undefined} aria-label={item.checked ? t('unmarkDone') : t('markDone')}
       onChange={() => onToggle?.(item, day)} /> : null}
-    <span className="aha-tag" data-kind={item.kind}>{item.kind === 'lesson' ? t('lessonItem') : item.kind === 'review' ? t('reviewItem') : item.kind === 'mock' ? t('mockItem', { n: item.n ?? 1 }) : t('examItem')}</span>
+    <span className="aha-tag" data-kind={item.kind} data-exam={item.kind === 'review' && item.examId ? 'true' : undefined}>{item.kind === 'lesson' ? t('lessonItem') : item.kind === 'review' ? t(item.examId ? 'examReviewItem' : 'reviewItem') : item.kind === 'mock' ? t('mockItem', { n: item.n ?? 1 }) : t('examItem')}</span>
     <span className="aha-planTitle">{item.title}<CourseLabel title={item.courseTitle} emoji={item.courseEmoji} /></span>
     {item.minutes ? <span className="aha-hint">{t('minutesUnit', { minutes: item.minutes })}</span> : null}
     {item.kind === 'lesson' && !item.checked ? <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('lesson', { courseId: item.courseId, lessonId: item.refId })}>{t('learn')}</button> : null}

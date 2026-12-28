@@ -440,6 +440,7 @@ a.aha-btn{text-decoration:none}
 .aha-calDay[data-today=true] .aha-calNum{color:var(--aha-brand)}
 .aha-calItem{font-size:${px(12.5)};line-height:${px(17)};padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--aha-brand) 12%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .aha-calItem[data-kind=review]{background:color-mix(in srgb,var(--aha-ok) 14%,transparent)}
+.aha-calItem[data-exam]{box-shadow:inset 3px 0 0 color-mix(in srgb,var(--aha-bad) 45%,transparent);padding-left:7px}
 .aha-calItem[data-kind=exam]{background:color-mix(in srgb,var(--aha-bad) 16%,transparent)}
 .aha-calItem[data-checked=true]{opacity:.55;text-decoration:line-through}
 .aha-calMore{font-size:${px(12)};color:var(--aha-muted)}
@@ -599,6 +600,7 @@ a.aha-btn{text-decoration:none}
 .aha-flashBack{transform:rotateY(180deg)}
 /* ── exam prep (备考) and mock papers ── */
 .aha-calItem[data-kind=mock]{background:color-mix(in srgb,var(--aha-brand) 16%,transparent)}
+.aha-tag[data-exam]{background:color-mix(in srgb,var(--aha-bad) 12%,transparent);color:var(--aha-text)}
 .aha-tag[data-kind=mock]{background:color-mix(in srgb,var(--aha-brand) 14%,transparent);color:var(--aha-text)}
 .aha-examRow{gap:8px}
 .aha-examCard{border-color:color-mix(in srgb,var(--aha-bad) 35%,var(--aha-border))}

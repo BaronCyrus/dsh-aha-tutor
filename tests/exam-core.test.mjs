@@ -24,6 +24,7 @@ import {
   structureTotals,
   writtenSection,
 } from '../src/core/exam.js'
+import { conceptIndex, normalizeBlueprint, numberedOutline, partConcepts } from '../src/core/course-model.js'
 import { buildPlan, planCalendar } from '../src/core/planner.js'
 
 // Exam prep: a school's paper as a structure, mock papers written to it,
@@ -69,6 +70,45 @@ test('a structure keeps its sections, points and topics, and says what it guesse
     questions: 8,
     unwritten: [{ id: 's5', title: '作文', kind: 'essay', points: 40 }],
   })
+})
+
+test('a topic points at the parts of the course it covers, however many concepts they hold', () => {
+  const lesson = (name, count) => ({ title: name, concepts: Array.from({ length: count }, (_, index) => `${name}${index + 1}`) })
+  const course = normalizeBlueprint({ title: '代数', units: [
+    { title: '数与式', lectures: [{ title: '有理数', lessons: [lesson('正负数', 3), lesson('绝对值', 3)] }, { title: '整式', lessons: [lesson('单项式', 2)] }] },
+    { title: '方程', lectures: [{ title: '一元一次方程', lessons: [lesson('移项', 2), { title: '去分母', concepts: ['去分母'] }] }] },
+    { title: '函数', lectures: [{ title: '一次函数', lessons: [lesson('斜率', 2)] }] },
+  ] })
+  const outline = numberedOutline(course)
+  assert.deepEqual(outline.split('\n').slice(0, 5), ['1 数与式', '1.1 有理数', '1.1.1 正负数 (正负数1; 正负数2; 正负数3)', '1.1.2 绝对值 (绝对值1; 绝对值2; 绝对值3)', '1.2 整式'])
+  assert.match(outline, /\n2\.1\.2 去分母\n/u, 'a concept named like its lesson is not said twice')
+  assert.equal(numberedOutline(course, { maxChars: 100 }).includes('('), false, 'too long, it leaves out the concepts')
+  assert.equal(numberedOutline(course, { maxChars: 60 }).includes('1.1.1'), false, 'then the lessons')
+  assert.equal(numberedOutline(null), '')
+
+  const parts = partConcepts(course)
+  const concepts = [...conceptIndex(course).values()]
+  const names = topic => topic.conceptIds.map(id => concepts.find(concept => concept.id === id).name)
+  const sections = [{ kind: 'choice', count: 2, points: 5 }]
+  const { topics, mapped } = normalizeStructure({ sections, topics: [
+    { name: '第一章', covers: ['1'] },
+    { name: '绝对值和移项', covers: ['1.1.2', '2.1.1', '第 2.1.1 节', '9.9'] },
+    { name: '后两章', covers: ['2-3'] },
+    { name: '前三章', covers: ['第1章到第3章'] },
+    { name: '有理数两课', covers: ['1.1.1-1.1.2'] },
+    { name: '不相邻', covers: ['1.2~3'] },
+    { name: '方程', covers: '2' },
+    { name: '没说范围' },
+  ] }, { concepts, parts })
+  assert.deepEqual(topics.map(topic => topic.conceptIds.length), [8, 5, 5, 13, 6, 4, 3, 0])
+  assert.deepEqual(names(topics[1]), ['绝对值1', '绝对值2', '绝对值3', '移项1', '移项2'])
+  assert.equal(mapped, true)
+  // Without a course, or with ids only, nothing says that whole parts are covered.
+  assert.equal(normalizeStructure({ sections, topics: [{ name: '第一章', covers: ['1'] }] }).mapped, undefined)
+  assert.equal(normalizeStructure({ sections, topics: [{ name: '第一章', conceptIds: [concepts[0].id] }] }, { concepts, parts }).mapped, undefined)
+  // The page sends the structure back as it got it.
+  const again = normalizeStructure({ sections, topics, mapped }, { concepts })
+  assert.deepEqual([again.topics.map(topic => topic.conceptIds.length), again.mapped], [[8, 5, 5, 13, 6, 4, 3, 0], true])
 })
 
 test('a structure fills gaps: kinds from titles, points from subtotals, sane defaults', () => {

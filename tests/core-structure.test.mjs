@@ -388,7 +388,7 @@ test('the plan calendar keeps past days as planned and ticks what was done', () 
     plan: { days: [{ day: '2026-10-20', items: [lesson('stale')] }, { day: today, items: [lesson('c')] }, { day: '2026-10-22', items: [lesson('d'), { kind: 'exam', refId: 'e1', title: 'exam', minutes: 0 }] }] },
     done: {
       lessons: new Map([['a', { day: '2026-10-19', item: lesson('a') }], ['z', { day: '2026-10-20', item: lesson('z') }], ['later', { day: '2026-10-30', item: lesson('later') }]]),
-      reviews: new Map([['crs_aaaaaa:k1', '2026-10-19'], ['crs_aaaaaa:k2', '2026-10-21']]),
+      reviews: new Map([['crs_aaaaaa:k1', new Set(['2026-10-19', '2026-10-21'])], ['crs_aaaaaa:k2', new Set(['2026-10-21'])]]),
     },
     checks: [{ refId: 'b', day: '2026-10-20', item: lesson('b') }, { refId: 'x', day: '2026-10-22', item: lesson('x') }],
   })

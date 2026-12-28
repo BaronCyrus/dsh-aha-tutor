@@ -181,12 +181,15 @@ test('the browser says which question was answered and whether it was right', as
   await routes['lesson/record']({ courseId, lessonId, evidence: { kind: 'practice', score: 1, correct: 'yes' }, source, response: 'b', sig: '../x' })
   await routes['item/challenge']({ source, response: 'b', sig: 'k9' })
   await routes['item/challenge']({ source, response: 'b', sig: 7 })
+  const examId = newId('exm')
   await routes['review/session']({ courseId, mistakes: true })
   await routes['review/session']({ mistakes: 'yes' })
+  await routes['review/session']({ examId, today: '2026-12-27' })
+  assert.throws(() => routes['review/session']({ examId: '../x' }), { code: 'invalid' })
   assert.deepEqual([seen[0][1].item, seen[0][1].evidence.correct], [{ source, response: 'b', sig: '1x2y3z' }, false])
   assert.deepEqual([seen[1][1].item, seen[1][1].evidence.correct], [{ source, response: 'b' }, undefined], 'a sig or a verdict it cannot read is left out')
   assert.deepEqual([seen[2][1].sig, 'sig' in seen[3][1]], ['k9', false])
-  assert.deepEqual(seen.slice(4).map(([, request]) => request), [{ courseId, mistakes: true }, { courseId: undefined, mistakes: false }])
+  assert.deepEqual(seen.slice(4).map(([, request]) => JSON.parse(JSON.stringify(request))), [{ courseId, mistakes: true }, { mistakes: false }, { examId, mistakes: false, today: '2026-12-27' }])
 })
 
 // ── on the host ─────────────────────────────────────────────────────────────

@@ -165,9 +165,36 @@ export function reportView(paper, attempt) {
   }
 }
 
+// The concept to practise for a topic that lost points: the one most of its
+// missed questions test, else the topic's first.
+export function topicToPractise(paper, attempt, topicId) {
+  const missed = new Map()
+  for (const { item, group } of paperQuestions(paper)) {
+    const grade = attempt?.grades?.[item.id]
+    if ((item.topic ?? group?.topic) !== topicId || !grade || grade.correct) continue
+    for (const id of item.conceptIds ?? []) missed.set(id, (missed.get(id) ?? 0) + 1)
+  }
+  return [...missed].sort((a, b) => b[1] - a[1])[0]?.[0] ?? paper.structure?.topics?.find(topic => topic.id === topicId)?.conceptIds?.[0] ?? null
+}
+
 // Days from today to the exam (0 on the day, negative after it).
 export function daysLeft(examDay, today) {
   return examDay && today ? daysBetween(today, examDay) : null
+}
+
+// Where the review round before an exam stands (see host/learner.js
+// roundView): nothing of it learned yet (none), all reviewed (done), not
+// started (before) or under way (now).
+export function roundPhase(round, today) {
+  if (!round?.total) return 'none'
+  if (round.done >= round.total) return 'done'
+  return round.start > today ? 'before' : 'now'
+}
+
+// What does not fit before the exam, and the study time that would do.
+export function roundShort(t, round) {
+  if (round?.fits === undefined) return ''
+  return `${t('examRoundShort', { fits: round.fits })}${round.neededWeeklyMinutes ? t('examRoundMinutes', { minutes: round.neededWeeklyMinutes }) : ''}`
 }
 
 // What a proposed structure changes, line by line: the time, the level,

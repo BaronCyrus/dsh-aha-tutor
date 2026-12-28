@@ -159,7 +159,7 @@ export function createPapers({ store }) {
       const recorded = await record({
         courseId: course.id,
         conceptIds,
-        evidence: { kind: 'quiz', score, correct: grade.correct, partial: grade.partial, question: sig, ...(grade.errorTag ? { errorTag: grade.errorTag } : {}) },
+        evidence: { kind: 'quiz', score, correct: grade.correct, partial: grade.partial, question: sig, itemKind: found.item.kind, ...(grade.errorTag ? { errorTag: grade.errorTag } : {}) },
         item: { source: { ...source, courseId: course.id }, response: answer?.response ?? '', sig, pictureIds: answer?.pictures ?? [] },
       }).catch(() => null)
       return recorded?.evidenceId ? { ...grade, evidenceId: recorded.evidenceId } : grade

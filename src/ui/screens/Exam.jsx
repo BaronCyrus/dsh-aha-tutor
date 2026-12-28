@@ -1,6 +1,7 @@
 // 备考: one exam of the plan. What the school said about it (text, photos,
 // past papers, the textbook), the structure of its paper as a table to
-// check and change, its mock papers, and the questions it got wrong.
+// check and change, the review round before it, its mock papers, and the
+// questions it got wrong.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -8,8 +9,8 @@ import { LIMITS } from '../../core/course-model.js'
 import { effectiveMix, LEVELS, MULTI_RULES, SECTION_KINDS, UNWRITTEN_KINDS } from '../../core/exam.js'
 import { isPictureFile, QUESTION_PICTURES } from '../../core/pictures.js'
 import { parseDay, toDay } from '../../core/planner.js'
-import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Modal, SourceList, Spinner, UploadZone } from '../components.jsx'
-import { addSection, daysLeft, editSection, moveSection, removeSection, settled, structureDiff, structureRows } from '../exam.js'
+import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Modal, Progress, SourceList, Spinner, UploadZone } from '../components.jsx'
+import { addSection, daysLeft, editSection, moveSection, removeSection, roundPhase, roundShort, settled, structureDiff, structureRows } from '../exam.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { Icon } from '../icons.jsx'
 import { RichText } from '../markdown.jsx'
@@ -74,6 +75,7 @@ export function ExamScreen({ examId }) {
     {view.structure ? <StructureCard examId={examId} view={view} busy={Boolean(working)} revising={working === 'revise' ? job : null}
       onSaved={value => { detail.setValue(value); plan.reload() }}
       onRevise={instruction => follow('revise', 'exam/revise', { examId, instruction })} /> : null}
+    <ReviewRound examId={examId} round={plan.value?.rounds?.find(entry => entry.examId === examId)} today={today} />
     <PapersCard examId={examId} view={view} slots={slots} creating={working === 'paper' ? job : null} busy={Boolean(working)}
       onCreate={async () => {
         const made = await follow('paper', 'exam/paper', { examId })
@@ -362,6 +364,52 @@ function diffText(t, line) {
 }
 
 // ── the papers ─────────────────────────────────────────────────────────────
+
+// ── the review round ───────────────────────────────────────────────────────
+
+const UNREADY_SHOWN = 8
+const OUTSIDE_SHOWN = 12
+
+// The concepts learned for the exam, each asked once more in the last days
+// before it: how far the round is, a way in that does not wait for the days
+// the plan gives them, and what it cannot ask yet.
+function ReviewRound({ examId, round, today }) {
+  const { t, navigate } = useApp()
+  const [all, setAll] = useState(false)
+  if (!round) return null
+  const phase = roundPhase(round, today)
+  const start = parseDay(round.start)
+  const text = {
+    none: () => t('examRoundNone'),
+    before: () => t('examRoundBefore', { day: t('monthDay', { month: start.getMonth() + 1, day: start.getDate() }), total: round.total }),
+    now: () => (round.pending ? `${t('examRoundLeft', { left: round.total - round.done })}${round.today.length ? t('examRoundToday', { count: round.today.length }) : ''}` : t('examRoundWait', { left: round.total - round.done })),
+    done: () => t('examRoundDone', { total: round.total }),
+  }[phase]()
+  const short = roundShort(t, round)
+  const chips = (kind, label, go) => {
+    const entries = round.unready.filter(entry => entry.kind === kind)
+    if (!entries.length) return null
+    return <div className="aha-col" style={{ gap: 6 }}>
+      <span className="aha-hint">{t(label, { count: entries.length })}</span>
+      <div className="aha-attachRow">
+        {(all ? entries : entries.slice(0, UNREADY_SHOWN)).map(entry => <button key={entry.conceptId} type="button" className="aha-chip" onClick={() => go(entry)}>{entry.name}</button>)}
+        {!all && entries.length > UNREADY_SHOWN ? <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => setAll(true)}>{t('examRoundShowAll', { count: entries.length })}</button> : null}
+      </div>
+    </div>
+  }
+  return <section className="aha-card aha-examRound" data-phase={phase}>
+    <div className="aha-spread"><b>{t('examReviewItem')}</b>{phase === 'now' || phase === 'done' ? <span className="aha-hint">{t('examRoundCount', { done: round.done, total: round.total })}</span> : null}</div>
+    {phase === 'now' || phase === 'done' ? <Progress value={(round.done / round.total) * 100} /> : null}
+    <p>{text}</p>
+    {short ? <div className="aha-feedback" data-ok="false">{short}</div> : null}
+    {round.pending ? <div><button type="button" className="aha-btn" data-kind={phase === 'now' ? 'primary' : undefined} onClick={() => navigate('practice', { courseId: round.courseId, examId, review: true })}>{t(phase === 'now' ? 'startReview' : 'examRoundEarly')}</button></div> : null}
+    {chips('lesson', 'examRoundLessons', entry => navigate('lesson', { courseId: round.courseId, lessonId: entry.lessonId }))}
+    {chips('questions', 'examRoundQuestions', entry => navigate('practice', { courseId: round.courseId, conceptId: entry.conceptId }))}
+    {round.whole ? <span className="aha-hint">{t('examRoundWhole')}</span> : null}
+    {round.outside.length ? <span className="aha-hint">{t('examRoundOutside', { count: round.outside.length, names: `${round.outside.slice(0, OUTSIDE_SHOWN).join(t('listJoin'))}${round.outside.length > OUTSIDE_SHOWN ? '…' : ''}` })}{round.partial ? t('examRoundPartial') : ''}</span> : null}
+    {round.unmatched.length ? <span className="aha-hint">{t('examRoundUnmatched', { names: round.unmatched.join(t('listJoin')) })}</span> : null}
+  </section>
+}
 
 function PapersCard({ examId, view, slots, creating, busy, onCreate }) {
   const { t, navigate } = useApp()

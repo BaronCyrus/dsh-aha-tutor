@@ -10,7 +10,7 @@
 
 import { orderOptions } from '../core/choice-order.js'
 import { readPages, scrubItem } from '../core/citations.js'
-import { conceptIndex, LIMITS, outlineForPrompt, text } from '../core/course-model.js'
+import { conceptIndex, LIMITS, numberedOutline, partConcepts, text } from '../core/course-model.js'
 import { itemKey } from '../core/evidence-log.js'
 import {
   assemblePaper,
@@ -56,6 +56,19 @@ async function pool(entries, size, work) {
   await Promise.all(Array.from({ length: Math.min(size, queue.length) }, async () => {
     while (queue.length) await work(queue.shift())
   }))
+}
+
+// The topics of a revised structure. One without "covers" is a topic kept as
+// it was, by its name or, when only its name changed, its id: it keeps its
+// concepts.
+function keepScopes(topics, before) {
+  const list = (Array.isArray(topics) ? topics : []).map(topic => (typeof topic === 'string' ? { name: topic } : topic ?? {}))
+  const names = new Set(list.map(topic => topic.name))
+  return list.map(topic => {
+    if (topic.covers?.length) return topic
+    const old = before.find(entry => entry.name === topic.name) ?? before.find(entry => entry.id === topic.id && !names.has(entry.name))
+    return old ? { weight: old.weight, ...topic, conceptIds: old.conceptIds } : topic
+  })
 }
 
 export function createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers = createPapers({ store }), now = () => new Date(), uiLanguage = () => 'zh-CN' }) {
@@ -196,7 +209,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   async function coverage(course, materialIds) {
     const materials = await readMaterials(store, materialIds)
     return [
-      course ? `Course: ${course.title}\n${outlineForPrompt(course, { maxChars: 4000 })}` : '',
+      course ? `Course: ${course.title}\n${numberedOutline(course)}` : '',
       ...materials.map(({ meta, chunks }) => `Material: ${meta.title}\n${meta.outline ? outlineText(meta.outline, { maxChars: 2500 }) : chunks.slice(0, 2).map(chunk => chunk.text).join('\n').slice(0, 1200)}`),
     ].filter(Boolean).join('\n\n')
   }
@@ -235,13 +248,13 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
           views,
           samples: await samplesText(req.sampleIds),
           outline: await coverage(course, req.materialIds),
-          concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '),
+          numbered: Boolean(course),
           research: found?.sources?.length ? found : null,
           language,
         }),
         maxTokens: 6000,
         signal: api.signal,
-        normalize: raw => normalizeStructure(raw, { concepts }),
+        normalize: raw => normalizeStructure(raw, { concepts, parts: partConcepts(course) }),
       })
       const looked = found ? (found.sources?.length ? { sources: found.sources.map(({ url, title }) => ({ url, title })), at: found.at } : { skipped: found.skipped }) : null
       await store.updateJson(store.paths.exam(examId), null, current => ({ id: examId, ...current, structure: made, language, research: looked, structureAt: stamp() }))
@@ -279,10 +292,10 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
       const revised = await generateJson(llm, {
         purpose: 'teach',
         effort: 'low',
-        prompt: reviseStructurePrompt({ structure: detail.structure, instruction: request, concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '), language: detail.language ?? uiLanguage() }),
+        prompt: reviseStructurePrompt({ structure: { ...detail.structure, topics: detail.structure.topics.map(({ conceptIds: _ids, ...topic }) => topic) }, instruction: request, outline: course ? numberedOutline(course) : '', language: detail.language ?? uiLanguage() }),
         maxTokens: 6000,
         signal: api.signal,
-        normalize: raw => normalizeStructure(raw, { concepts }),
+        normalize: raw => normalizeStructure({ ...raw, topics: keepScopes(raw?.topics, detail.structure.topics), mapped: detail.structure.mapped === true }, { concepts, parts: partConcepts(course) }),
       })
       const proposal = { instruction: request, structure: revised, at: stamp() }
       await store.writeJson(store.paths.examProposal(examId), proposal)
@@ -701,8 +714,8 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
     return { exams: out }
   }
 
-  // What the plan needs of each exam with a structure: its time allowed and
-  // the days its papers were handed in.
+  // What the plan needs of each exam with a structure: its time allowed, its
+  // topics and the days its papers were handed in.
   async function planInfo() {
     const plan = await store.readJson(store.paths.plan(), null)
     const out = []
@@ -714,7 +727,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
         const attempt = await readAttempt(exam.id, paperId)
         if (attempt?.handedInAt) handedIn.push(toDay(new Date(attempt.handedInAt)))
       }
-      out.push({ id: exam.id, title: exam.title, day: exam.day, courseId: exam.courseId ?? null, minutes: detail.structure.minutes, handedIn: handedIn.sort() })
+      out.push({ id: exam.id, title: exam.title, day: exam.day, courseId: exam.courseId ?? null, minutes: detail.structure.minutes, topics: detail.structure.topics ?? [], mapped: detail.structure.mapped === true, handedIn: handedIn.sort() })
     }
     return out
   }

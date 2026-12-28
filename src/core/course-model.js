@@ -333,7 +333,7 @@ export function blueprintOutline(raw) {
 // ── practice, checks, cards, sheets ─────────────────────────────────────────
 
 // "short" and "work" (a written-out working) are graded by the model.
-const ITEM_KINDS = ['choice', 'multi', 'blank', 'number', 'short', 'work', 'order']
+export const ITEM_KINDS = ['choice', 'multi', 'blank', 'number', 'short', 'work', 'order']
 // A question with several right options takes several answers, whatever
 // the model called it: a kind like "multi-select" or 多选, a choice whose key
 // lists two or more options, or a prompt that asks for several. Kept as a
@@ -690,6 +690,20 @@ export function thinEvenly(entries, max) {
   return Array.from({ length: Math.max(0, max) }, (_, index) => entries[Math.floor(((index + 0.5) * entries.length) / max)])
 }
 
+// The same, keeping at least `min` of the entries that pass `test` as far as
+// there are any: they take the places of the last others.
+export function thinKeeping(entries, max, test, min) {
+  const kept = thinEvenly(entries, max)
+  const spare = entries.filter(entry => test(entry) && !kept.includes(entry))
+  const next = [...kept]
+  for (let missing = min - kept.filter(test).length; missing > 0 && spare.length; missing -= 1) {
+    const place = next.findLastIndex(entry => !test(entry))
+    if (place < 0) break
+    next[place] = spare.shift()
+  }
+  return entries.filter(entry => next.includes(entry))
+}
+
 // At most `max` entries of several lists, shared out in turns so that every
 // list keeps its share, each thinned evenly; the lists keep their order.
 export function takeEvenly(lists, max) {
@@ -797,6 +811,28 @@ export function outlineForPrompt(course, { withIds = false, maxChars = 6000 } = 
   })
   const outline = lines.join('\n')
   return outline.length > maxChars ? `${outline.slice(0, maxChars)}\n…` : outline
+}
+
+// A course's outline with its parts numbered ("3" a unit, "3.2" a chapter,
+// "3.2.1" a lesson) and what each lesson teaches, for a prompt whose answer
+// points at parts of it (see partConcepts). Longer than maxChars, it leaves
+// out the concepts, then the lessons.
+export function numberedOutline(course, { maxChars = 14_000 } = {}) {
+  const teaches = lesson => (lesson.concepts ?? []).map(concept => concept.name).filter(name => name !== lesson.title)
+  const outline = detail => (course?.units ?? []).flatMap((unit, u) => [`${u + 1} ${unit.title}`, ...unit.lectures.flatMap((lecture, l) => [
+    `${u + 1}.${l + 1} ${lecture.title}`,
+    ...(detail ? lecture.lessons.map((lesson, s) => `${u + 1}.${l + 1}.${s + 1} ${lesson.title}${detail > 1 && teaches(lesson).length ? ` (${teaches(lesson).join('; ')})` : ''}`) : []),
+  ])]).join('\n')
+  return [2, 1].map(outline).find(lines => lines.length <= maxChars) ?? outline(0).slice(0, maxChars)
+}
+
+// The concepts of each numbered part of a course's outline.
+export function partConcepts(course) {
+  const parts = new Map()
+  ;(course?.units ?? []).forEach((unit, u) => unit.lectures.forEach((lecture, l) => lecture.lessons.forEach((lesson, s) => {
+    for (const number of [`${u + 1}`, `${u + 1}.${l + 1}`, `${u + 1}.${l + 1}.${s + 1}`]) parts.set(number, [...(parts.get(number) ?? []), ...(lesson.concepts ?? []).map(concept => concept.id)])
+  })))
+  return parts
 }
 
 // What the board of a lesson may build on, and what it should leave for

@@ -3,7 +3,7 @@
 // { ok: true, value } or { ok: false, error: { code, message, details } }.
 // Only messages written for users leave the host.
 
-import { LIMITS } from '../core/course-model.js'
+import { ITEM_KINDS as QUESTION_KINDS, LIMITS } from '../core/course-model.js'
 import { EXAM_LIMITS } from '../core/exam.js'
 import { MATERIAL_REMOVE_BATCH } from '../core/library.js'
 import { OUTLINE_LIMITS } from '../core/outline.js'
@@ -255,6 +255,8 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
         partial: typeof payload.evidence?.partial === 'boolean' ? payload.evidence.partial : undefined,
         // Which question it was, so that one counts once a day toward mastery.
         question: sigOf(payload).sig,
+        // Its kind: 掌握 takes one the learner answers without options.
+        itemKind: QUESTION_KINDS.includes(payload.evidence?.itemKind) ? payload.evidence.itemKind : undefined,
       },
     }),
     'lesson/grade': payload => lessons.grade({ item: payload.item, response: answerOf(payload.response), ...answerPictures(payload), language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined, doubt: typeof payload.doubt === 'string' ? payload.doubt.slice(0, 300) : '' }),
@@ -283,7 +285,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'plan/settings': payload => learner.savePlanSettings({ weeklyMinutes: payload.weeklyMinutes, studyDays: payload.studyDays }),
     'plan/add-exam': payload => learner.addExam({ title: payload.title, day: payload.day, courseId: payload.courseId }),
     'plan/remove-exam': payload => learner.removeExam({ id: need(payload, 'id', 'exm') }),
-    'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), mistakes: payload.mistakes === true }),
+    'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), examId: optional(payload, 'examId', 'exm'), mistakes: payload.mistakes === true, today: payload.today }),
 
     // Exam prep: an exam's requirements and paper structure, its mock
     // papers, the learner's attempt at each and its marking.
@@ -303,7 +305,11 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'exam/paper': payload => ({ job: exams.createPaper({ examId: need(payload, 'examId', 'exm') }) }),
     'exam/mistake-round': payload => exams.mistakeRound({ examId: need(payload, 'examId', 'exm') }),
     'exam/mistake-answer': payload => exams.mistakeAnswer({ examId: need(payload, 'examId', 'exm'), source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), score: payload.score, correct: payload.correct === true, ...sigOf(payload) }),
-    'exam/for-course': payload => exams.forCourse({ courseId: need(payload, 'courseId', 'crs'), today: payload.today }),
+    'exam/for-course': async payload => {
+      const { exams: ahead } = await exams.forCourse({ courseId: need(payload, 'courseId', 'crs'), today: payload.today })
+      const rounds = ahead.length ? (await learner.plan({ today: payload.today })).rounds : []
+      return { exams: ahead.map(exam => ({ ...exam, round: rounds.find(round => round.examId === exam.id) ?? null })) }
+    },
     'paper/get': payload => exams.getPaper({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr') }),
     'paper/save': payload => exams.saveAttempt({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), mode: payload.mode, clockMs: payload.clockMs, running: payload.running === true, answers: paperAnswers(payload.answers), timeUp: payload.timeUp === true }),
     'paper/hand-in': payload => ({ job: exams.handIn({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr') }) }),

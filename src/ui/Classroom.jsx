@@ -489,7 +489,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
       courseId: target.courseId,
       ...(target.lessonId ? { lessonId: target.lessonId } : {}),
       conceptIds: check?.conceptIds?.length ? check.conceptIds : target.conceptIds ?? [],
-      evidence: { kind: 'check', score: result.score, correct: result.correct === true, partial: result.partial === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 40_000, errorTag: result.errorTag },
+      evidence: { kind: 'check', score: result.score, correct: result.correct === true, partial: result.partial === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 40_000, errorTag: result.errorTag, itemKind: check?.kind },
       // Which question it is: answered again the same day, it counts once.
       sig: itemSig(check),
       // A check on the board itself is kept there, so a later fix of it grades

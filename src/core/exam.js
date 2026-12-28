@@ -194,8 +194,10 @@ function normalizeSection(raw, index) {
 
 // The structure of an exam's paper, from the model or from the learner's
 // edits. concepts: the linked course's concepts ({ id, name }), which
-// topics may name. Throws when no section of it can be written.
-export function normalizeStructure(raw, { concepts = [] } = {}) {
+// topics may name; parts: the concepts of each numbered part of its outline
+// (see course-model.js partConcepts), which a topic's "covers" points at.
+// Throws when no section of it can be written.
+export function normalizeStructure(raw, { concepts = [], parts = new Map() } = {}) {
   const known = new Set(concepts.map(concept => concept?.id).filter(Boolean))
   const sections = (Array.isArray(raw?.sections) ? raw.sections : []).slice(0, EXAM_LIMITS.sections).map(normalizeSection)
   if (!sections.some(section => !UNWRITTEN_KINDS.includes(section.kind))) throw new Error('the structure has no section a mock paper can hold: list its sections, each with "kind", "count" and "points"')
@@ -216,8 +218,9 @@ export function normalizeStructure(raw, { concepts = [] } = {}) {
   const topics = (Array.isArray(raw?.topics) ? raw.topics : []).slice(0, EXAM_LIMITS.topics).map((topic, index) => {
     const name = text(typeof topic === 'string' ? topic : topic?.name ?? topic?.title, 60)
     if (!name) return null
-    const ids = (Array.isArray(topic?.conceptIds) ? topic.conceptIds : []).map(id => String(id).split('=')[0].trim()).filter(id => known.has(id))
-    return { id: `t${index + 1}`, name, weight: clampInt(topic?.weight, 1, 3, 1), conceptIds: [...new Set(ids)].slice(0, 4), ...(text(topic?.where ?? topic?.pages, 40) ? { where: text(topic?.where ?? topic?.pages, 40) } : {}) }
+    const ids = (Array.isArray(topic?.conceptIds) ? topic.conceptIds : []).map(id => String(id).split('=')[0].trim())
+    const covered = partNumbers(topic?.covers).flatMap(number => parts.get(number) ?? [])
+    return { id: `t${index + 1}`, name, weight: clampInt(topic?.weight, 1, 3, 1), conceptIds: [...new Set([...covered, ...ids])].filter(id => known.has(id)), ...(text(topic?.where ?? topic?.pages, 40) ? { where: text(topic?.where ?? topic?.pages, 40) } : {}) }
   }).filter(Boolean).map((topic, index) => ({ ...topic, id: `t${index + 1}` }))
   return {
     subject: text(raw?.subject, 40),
@@ -232,12 +235,32 @@ export function normalizeStructure(raw, { concepts = [] } = {}) {
     },
     sections,
     topics,
+    // Its topics point at whole parts of the course. Structures from 1.24 or
+    // earlier name four concepts a topic at most (see exam-round.js).
+    ...(raw?.mapped ?? (parts.size > 0 && topics.length > 0 && raw.topics.some(topic => partNumbers(topic?.covers).length > 0)) ? { mapped: true } : {}),
     style: text(raw?.style, 800),
     // The language the exam's questions are written in, when the model said:
     // an English exam is in English whatever the school's notice is in.
     language: paperLanguage(raw?.language),
     guessed: Object.fromEntries(GUESSABLE.map(key => [key, guessed.has(key)])),
   }
+}
+
+// The parts of an outline a topic covers: "3", "3.2", "3.2.1", and ranges of
+// neighbours such as "1-4" or "3.1-3.3".
+const PART = '\\d+(?:\\.\\d+){0,2}'
+const PART_RANGE = new RegExp(`^\\D*(${PART})[^\\d.]*?(?:[-–—~～]|to|至|到)[^\\d.]*(${PART})\\D*$`, 'u')
+
+function partNumbers(covers) {
+  return (Array.isArray(covers) ? covers : [covers]).flatMap(value => {
+    const said = String(value ?? '')
+    const range = PART_RANGE.exec(said)
+    if (!range) return new RegExp(PART, 'u').exec(said)?.[0] ?? []
+    const [from, to] = [range[1], range[2]].map(number => number.split('.').map(Number))
+    const neighbours = from.length === to.length && from.slice(0, -1).join('.') === to.slice(0, -1).join('.')
+    if (!neighbours) return [range[1], range[2]]
+    return Array.from({ length: Math.max(0, Math.min(99, to.at(-1) - from.at(-1) + 1)) }, (_, index) => [...from.slice(0, -1), from.at(-1) + index].join('.'))
+  })
 }
 
 function paperLanguage(value) {

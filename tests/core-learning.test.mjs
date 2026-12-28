@@ -135,6 +135,26 @@ test('right answers in one sitting schedule the next review once', () => {
   assert.equal(SITTING_MS, 6 * HOUR)
 })
 
+test('a review brought forward counts for the days gone by', () => {
+  const t0 = Date.parse('2026-10-18T08:00:00Z')
+  let card = createCard('c1', t0)
+  for (const day of [0, 1, 7]) card = review(card, 'good', t0 + day * DAY)
+  assert.deepEqual([card.intervalDays, card.ease], [15, 2.5])
+  // The day after, a right answer proves next to nothing: 15 days, not 38.
+  const soon = review(card, 'easy', t0 + 8 * DAY)
+  assert.deepEqual([soon.intervalDays, soon.ease, soon.dueAt], [15, 2.5, new Date(t0 + 23 * DAY).toISOString()])
+  assert.equal(review(card, 'good', t0 + 20 * DAY).intervalDays, 33, '13 of the 15 days have gone by')
+  assert.equal(review(card, 'hard', t0 + 8 * DAY).intervalDays, 12, 'a shaky one comes back a little sooner')
+  assert.equal(review(card, 'again', t0 + 8 * DAY).intervalDays, 0, 'a miss is a miss')
+  // On its day, or hours before it, it is a review like any other.
+  assert.equal(review(card, 'good', t0 + 22 * DAY).intervalDays, 38)
+  assert.equal(review(card, 'good', t0 + 22 * DAY - 20 * HOUR).intervalDays, 38)
+  // Practising every day no longer pushes the next review out by months.
+  let daily = card
+  for (let day = 8; day < 15; day += 1) daily = review(daily, 'easy', t0 + day * DAY)
+  assert.equal(daily.intervalDays, 15)
+})
+
 test('only the first miss of a sitting is a lapse', () => {
   const t0 = Date.parse('2026-10-18T08:00:00Z')
   let card = review(createCard('c1', t0), 'again', t0)

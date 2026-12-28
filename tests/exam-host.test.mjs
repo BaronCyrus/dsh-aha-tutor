@@ -68,9 +68,9 @@ function examLlm({ unified = false, concept = () => null, marks, settle } = {}) 
     if (user.includes('Decide whether this is a unified exam')) return JSON.stringify({ unified, queries: ['2027 北京中考 数学 试卷结构'] })
     if (user.includes("Set out the structure of this exam's paper")) {
       const id = concept()
-      return JSON.stringify({ ...STRUCTURE, topics: STRUCTURE.topics.map(topic => ({ ...topic, conceptIds: id ? [id] : [] })) })
+      return JSON.stringify({ ...STRUCTURE, topics: STRUCTURE.topics.map(({ conceptIds: _ids, ...topic }) => ({ ...topic, ...(id ? { covers: ['1.1.1'] } : {}) })) })
     }
-    if (user.includes('Apply the request to the structure')) return JSON.stringify({ ...STRUCTURE, minutes: 90, guessed: [] })
+    if (user.includes('Apply the request to the structure')) return JSON.stringify(self.revised ?? { ...STRUCTURE, minutes: 90, guessed: [] })
     if (user.includes('Solve each question yourself, then compare with its key')) {
       if (section(user, '选择题')) return JSON.stringify({ fixes: [{ id: 'c1', problem: '答案标错了', item: { kind: 'choice', prompt: '$1+1=$？', options: ['1', '2', '3', '4'], answer: 1, explanation: '$1+1=2$。' } }, { id: 'c9', item: {} }] })
       return JSON.stringify({ fixes: [] })
@@ -94,7 +94,9 @@ function examLlm({ unified = false, concept = () => null, marks, settle } = {}) 
     }
     return '{}'
   }
-  return {
+  const self = {
+    // What a request to change the structure is answered with, when set.
+    revised: null,
     prompts,
     asked: marker => prompts.filter(user => user.includes(marker)),
     supportsImages: () => false,
@@ -105,6 +107,7 @@ function examLlm({ unified = false, concept = () => null, marks, settle } = {}) 
       return full
     },
   }
+  return self
 }
 
 async function finish(jobs, started) {
@@ -345,8 +348,12 @@ test('an exam of a course: marks count toward mastery and the course mistake boo
   await withExam({ course: true }, async ({ store, llm, jobs, exams, lessons, mistakes, course, conceptId, examId }) => {
     await exams.saveRequirements({ examId, text: '期末考试', pictureIds: [], materialIds: [], sampleIds: [] })
     const { structure } = await finish(jobs, exams.structure({ examId }))
-    assert.deepEqual(structure.topics[0].conceptIds, [conceptId])
-    assert.match(llm.asked("Set out the structure of this exam's paper")[0], new RegExp(`${conceptId}=加法`, 'u'))
+    assert.deepEqual([structure.topics[0].conceptIds, structure.mapped], [[conceptId], true])
+    const [asked] = llm.asked("Set out the structure of this exam's paper")
+    assert.match(asked, /<what_it_covers>\nCourse: 加法与证明\n1 加法\n1\.1 加法\n1\.1\.1 认识加法 \(加法\)\n/u, 'topics point at the parts of the course by number')
+    assert.match(asked, /"covers":\["…"\]/u)
+    assert.ok(!asked.includes(conceptId), 'and never copy ids')
+    assert.deepEqual((await exams.planInfo()).map(entry => [entry.topics.length, entry.mapped]), [[2, true]])
     const { paperId, q } = await sitPaper({ exams, jobs, examId })
     assert.deepEqual(q('q1').conceptIds, [conceptId])
     await exams.saveAttempt({ examId, paperId, answers: { q1: { response: optionOf(q('q1'), '2') }, q2: { response: optionOf(q('q2'), '1') } } })
@@ -358,7 +365,7 @@ test('an exam of a course: marks count toward mastery and the course mistake boo
     assert.ok(progress.concepts[conceptId], 'the course concept took the answers')
     const logged = progress.evidenceLog.find(entry => entry.item?.key === `paper:${paperId}:q2`)
     assert.ok(logged)
-    assert.equal(logged.evidence.question, logged.item.sig, 'with which question it was')
+    assert.deepEqual([logged.evidence.question, logged.evidence.itemKind], [logged.item.sig, 'choice'], 'with which question it was, and its kind')
     const book = await mistakes.list(await courses(store, course.id))
     assert.deepEqual(book.filter(row => row.source?.kind === 'paper').map(row => row.source.itemId).sort(), ['q2', 'q3', 'q4', 'q5', 'q6'])
     const view = await exams.get({ examId })
@@ -503,3 +510,24 @@ test('a question repeating one before it is written again knowing the paper; an 
   })
 })
 
+test('changing the structure in words keeps what each topic covers', async () => {
+  await withExam({ course: true }, async ({ store, llm, jobs, exams, conceptId, examId }) => {
+    await exams.saveRequirements({ examId, text: '期末考试', pictureIds: [], materialIds: [], sampleIds: [] })
+    const { structure } = await finish(jobs, exams.structure({ examId }))
+    // Edited by the learner: the page sends the topics back as it got them.
+    await exams.saveStructure({ examId, structure: { ...structure, topics: [...structure.topics, { id: 't3', name: '减法', weight: 1, conceptIds: [] }] } })
+    const saved = (await store.readJson(store.paths.exam(examId), null)).structure
+    assert.deepEqual([saved.mapped, saved.topics.map(topic => topic.conceptIds.length)], [true, [1, 1, 0]])
+    // The model keeps a topic, renames one, drops one and adds one.
+    llm.revised = { ...STRUCTURE, minutes: 90, topics: [{ id: 't1', name: '加法', weight: 3 }, { id: 't2', name: '证明题', weight: 2 }, { name: '加法的应用', weight: 1, covers: ['1'] }, '乘法'] }
+    const { proposal } = await finish(jobs, exams.revise({ examId, instruction: '去掉减法，加上加法的应用和乘法，证明改叫证明题' }))
+    assert.deepEqual(proposal.structure.topics.map(topic => [topic.name, topic.conceptIds]), [['加法', [conceptId]], ['证明题', [conceptId]], ['加法的应用', [conceptId]], ['乘法', []]])
+    assert.equal(proposal.structure.mapped, true)
+    const [asked] = llm.asked('Apply the request to the structure')
+    assert.ok(!asked.includes('conceptIds') && !asked.includes(conceptId), 'the model is not asked to copy ids')
+    assert.match(asked, /<course>\n1 加法\n1\.1 加法\n/u)
+    // A structure from before stays marked as naming only some of its concepts.
+    await store.writeJson(store.paths.exam(examId), { id: examId, structure: { ...saved, mapped: undefined } })
+    assert.equal((await finish(jobs, exams.revise({ examId, instruction: '再改' }))).proposal.structure.mapped, undefined)
+  })
+})

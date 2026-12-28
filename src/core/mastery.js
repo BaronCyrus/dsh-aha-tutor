@@ -29,11 +29,16 @@ const MISCONCEPTION_CLEARED_AFTER = 2
 
 // What shows that a concept is mastered, besides a high estimate: this many
 // right answers in a row, each without a hint and not a guess, at least one
-// of them on a later day than the first; a question counts once a day. Days
-// are the learner's own calendar days, as in the mistake book.
+// of them on a later day than the first, and at least one to a question the
+// learner answers without options to pick from; a question counts once a day.
+// Days are the learner's own calendar days, as in the mistake book.
 export const MASTERED_ANSWERS = 3
 export const MASTERED_PERCENT = 90
-const NO_PROOF = Object.freeze({ count: 0, first: null, last: null, questions: Object.freeze([]) })
+const NO_PROOF = Object.freeze({ count: 0, first: null, last: null, questions: Object.freeze([]), written: false })
+// Answered by picking or arranging what is given; any other kind is typed or
+// worked out.
+const PICKED_KINDS = new Set(['choice', 'multi', 'order'])
+export const isWrittenKind = kind => typeof kind === 'string' && !PICKED_KINDS.has(kind)
 // Questions remembered for the day, far more than MASTERED_ANSWERS needs.
 const QUESTIONS_KEPT = 20
 
@@ -69,6 +74,7 @@ export function createConceptState(id, name = '', params = {}) {
 //   timeMs / expectedMs: answer time vs. expected time, for hesitation
 //   errorTag:   short label of the mistake type, recorded for confident errors
 //   question:   a fingerprint of the question answered (itemSig), when known
+//   itemKind:   its kind (choice, blank, number, …), when known
 //   rating:     1..5 self-rating, only for kind 'self'
 export function applyEvidence(state, evidence, now = Date.now()) {
   const kind = EVIDENCE_KINDS.has(evidence?.kind) ? evidence.kind : 'practice'
@@ -158,18 +164,23 @@ function adjustedParams(evidence, confidence) {
 const laterDay = (at, than) => Boolean(at && than) && toDay(at) > toDay(than)
 const sameDay = (at, as) => Boolean(at && as) && toDay(at) === toDay(as)
 
+// Whether one of the right answers in a row was typed or worked out. Those
+// recorded before 1.25 do not tell their kind, and pass.
+const hasWritten = proof => proof.count > 0 && (proof.written ?? true)
+
 // The right answers in a row behind "mastered": how many, when the first and
-// the last were given, and the questions counted on the day of the last. A
-// miss starts them again; a partly right answer, a guess, one with a hint or
-// one to a question counted that day neither counts nor starts them again.
-function proofAfter(proof, { kind, score, correct, partial, confidence, hintsUsed, question }, at) {
+// the last were given, the questions counted on the day of the last, and
+// whether one was typed or worked out (written). A miss starts them again; a
+// partly right answer, a guess, one with a hint or one to a question counted
+// that day neither counts nor starts them again.
+function proofAfter(proof, { kind, score, correct, partial, confidence, hintsUsed, question, itemKind }, at) {
   if (kind === 'self' || kind === 'reexplain' || partial === true) return proof
   if (!(Number(score) >= 0.6)) return NO_PROOF
   const right = typeof correct === 'boolean' ? correct : Number(score) >= 0.8
   if (!right || confidence === 'guess' || Number(hintsUsed) > 0) return proof
   const counted = sameDay(proof.last, at) ? proof.questions ?? [] : []
   if (question && counted.includes(question)) return proof
-  return { count: proof.count + 1, first: proof.first ?? at, last: at, questions: question ? [...counted, question].slice(-QUESTIONS_KEPT) : counted }
+  return { count: proof.count + 1, first: proof.first ?? at, last: at, questions: question ? [...counted, question].slice(-QUESTIONS_KEPT) : counted, written: hasWritten(proof) || !PICKED_KINDS.has(itemKind) }
 }
 
 // A state saved by 1.23 or earlier has none: its history tells (all but the
@@ -179,9 +190,13 @@ export function proofOf(state) {
 }
 
 function isProven(state) {
-  const { count, first, last } = proofOf(state)
-  return count >= MASTERED_ANSWERS && laterDay(last, first)
+  const proof = proofOf(state)
+  return proof.count >= MASTERED_ANSWERS && laterDay(proof.last, proof.first) && hasWritten(proof)
 }
+
+// The learner has yet to answer a question on it without options to pick
+// from, in the present run of right answers.
+export const lacksWritten = state => !hasWritten(proofOf(state))
 
 function pushHistory(state, entry) {
   state.history.push(entry)
@@ -198,15 +213,16 @@ export function masteryPercent(state) {
 
 // What a concept with a high enough estimate still needs to be mastered: how
 // many more right answers in a row, whether one of them has to wait for a
-// later day than today (laterDay), and whether today only questions other
-// than those already counted help (other). Null when it is mastered, or not
-// close yet.
+// later day than today (laterDay), whether one has to be typed or worked out
+// (written), and whether today only questions other than those already
+// counted help (other). Null when it is mastered, or not close yet.
 export function masteryNeeds(state, now = Date.now()) {
   if (estimate(state) < MASTERED_PERCENT || isProven(state)) return null
   const { count, first, last, questions } = proofOf(state)
   return {
     answers: Math.max(1, MASTERED_ANSWERS - count),
     laterDay: !laterDay(last, first) && !laterDay(now, first),
+    written: lacksWritten(state),
     other: Boolean(questions?.length) && sameDay(last, now),
   }
 }

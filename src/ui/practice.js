@@ -46,8 +46,12 @@ export function nextStepFor(recommendation, { lessonId, unitId, nextLessonId } =
 // masteryNeeds), in words; '' when nothing is to be said.
 export function needsText(t, needs) {
   if (!needs) return ''
-  if (needs.answers === 1) return t(needs.laterDay ? 'masteryTomorrow' : needs.other ? 'masteryOther' : 'masteryOnce')
-  return t(needs.laterDay ? 'masteryLater' : 'masteryMore', { count: needs.answers })
+  if (needs.answers === 1) {
+    if (needs.written) return t(needs.laterDay ? 'masteryWrittenTomorrow' : 'masteryWritten')
+    return t(needs.laterDay ? 'masteryTomorrow' : needs.other ? 'masteryOther' : 'masteryOnce')
+  }
+  const rules = [needs.laterDay && 'masteryRuleDay', needs.written && 'masteryRuleWritten', 'masteryRuleOnce'].filter(Boolean)
+  return t('masteryMore', { count: needs.answers, rules: rules.map(key => t(key)).join(t('clauseJoin')) })
 }
 
 // A lesson's stage: "none" until any of its concepts has evidence, then the
@@ -62,12 +66,14 @@ export function lessonStage(lesson, progress) {
 }
 
 // The one thing a course page suggests: reviews that are due (mistakes:
-// how many of its mistakes are due again), then the weakest concept, then
-// the next lesson.
-export function courseNextStep(course, progress, { now = Date.now(), mistakes = 0 } = {}) {
+// how many of its mistakes are due again; exam: the concepts today's plan
+// brings forward for an exam), then the weakest concept, then the next
+// lesson.
+export function courseNextStep(course, progress, { now = Date.now(), mistakes = 0, exam = [] } = {}) {
   const concepts = conceptIndex(course)
-  const due = Object.entries(progress?.reviews ?? {}).filter(([id, card]) => concepts.has(id) && Date.parse(card?.dueAt) <= now).length
-  if (due || mistakes) return { kind: 'review', count: due, ...(mistakes ? { mistakes } : {}) }
+  const brought = new Set(exam.filter(id => concepts.has(id)))
+  const due = Object.entries(progress?.reviews ?? {}).filter(([id, card]) => concepts.has(id) && !brought.has(id) && Date.parse(card?.dueAt) <= now).length
+  if (due || mistakes || brought.size) return { kind: 'review', count: due, ...(mistakes ? { mistakes } : {}), ...(brought.size ? { exam: brought.size } : {}) }
   const weakest = [...concepts.values()]
     .map(concept => ({ concept, state: progress?.concepts?.[concept.id] }))
     .filter(entry => masteryStage(entry.state) === 'weak')
@@ -76,6 +82,12 @@ export function courseNextStep(course, progress, { now = Date.now(), mistakes = 
   const next = nextLesson(course, progress)
   if (next) return { kind: 'lesson', lessonId: next.lesson.id, title: next.lesson.title }
   return { kind: 'done', unitId: course.units?.at(-1)?.id ?? null }
+}
+
+// What there is to review, as the course page says it.
+export function reviewText(t, { count = 0, mistakes = 0, exam = 0 }) {
+  const due = mistakes ? (count ? t('nextStepReviewMistakes', { mistakes, count }) : t('nextStepMistakes', { count: mistakes })) : count ? t('nextStepReview', { count }) : ''
+  return [exam ? t('nextStepExam', { count: exam }) : '', due].filter(Boolean).join(t('clauseJoin'))
 }
 
 // How many of the mistakes a course page lists (see core/mistakes.js

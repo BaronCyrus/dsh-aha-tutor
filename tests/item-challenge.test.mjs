@@ -549,6 +549,9 @@ test('a recorded answer names its question only when its course keeps it', async
   await routes['lesson/record']({ courseId, evidence, sig: '1x9zk3' })
   await routes['lesson/record']({ courseId, evidence, sig: '../evil' })
   assert.deepEqual(seen.slice(-3).map(request => request.evidence.question), [undefined, '1x9zk3', undefined])
+  await routes['lesson/record']({ courseId, evidence: { ...evidence, itemKind: 'blank' } })
+  await routes['lesson/record']({ courseId, evidence: { ...evidence, itemKind: 'anything' } })
+  assert.deepEqual(seen.slice(-2).map(request => request.evidence.itemKind), ['blank', undefined])
 })
 
 test('the item challenge endpoint checks what it is given', async () => {

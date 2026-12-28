@@ -8,6 +8,11 @@
 // few right answers in a row would push the next review out by months. Only
 // the first miss of a sitting is a lapse; a later miss brings the card back
 // in ten minutes without lowering its ease again.
+//
+// A right answer a day or more before the card is due (a review brought
+// forward before an exam, a set on one concept) shows only that it is still
+// known after the days gone by, so it counts for those days: the card keeps
+// the interval it had, or a longer one if the days gone by earn it.
 
 export const GRADES = Object.freeze(['again', 'hard', 'good', 'easy'])
 const GRADE_QUALITY = Object.freeze({ again: 1, hard: 3, good: 4, easy: 5 })
@@ -41,7 +46,9 @@ export function review(card, grade, now = Date.now()) {
 
   const quality = GRADE_QUALITY[grade]
   const next = { ...card, missedInSitting: sameSitting && Boolean(card.missedInSitting) }
-  next.ease = Math.max(MIN_EASE, round2(card.ease + 0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)))
+  const due = Date.parse(card.dueAt ?? '')
+  const early = grade !== 'again' && card.intervalDays >= 1 && due - now >= DAY_MS
+  if (!early) next.ease = Math.max(MIN_EASE, round2(card.ease + 0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)))
 
   if (grade === 'again') {
     next.reps = 0
@@ -53,11 +60,12 @@ export function review(card, grade, now = Date.now()) {
   } else {
     next.reps = card.reps + 1
     let interval
-    if (next.reps === 1) interval = grade === 'easy' ? 3 : 1
+    if (early) interval = Math.max(card.intervalDays, Math.round((card.intervalDays - (due - now) / DAY_MS) * card.ease))
+    else if (next.reps === 1) interval = grade === 'easy' ? 3 : 1
     else if (next.reps === 2) interval = grade === 'hard' ? 3 : 6
     else interval = Math.round(card.intervalDays * next.ease)
     if (grade === 'hard') interval = Math.max(1, Math.round(interval * 0.8))
-    if (grade === 'easy' && next.reps > 1) interval = Math.round(interval * 1.3)
+    if (grade === 'easy' && next.reps > 1 && !early) interval = Math.round(interval * 1.3)
     next.intervalDays = Math.min(MAX_INTERVAL_DAYS, Math.max(1, interval))
     next.dueAt = new Date(now + next.intervalDays * DAY_MS).toISOString()
   }

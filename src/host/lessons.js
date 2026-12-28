@@ -9,13 +9,13 @@ import { applyFixes, boardForCheck, describeFixes, normalizeVerdict, sanitizeSte
 import { boardToPlainText } from '../core/board-script.js'
 import { orderOptions } from '../core/choice-order.js'
 import { checkSheet, mentionedPages, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownAside, shownBoard, shownSheet } from '../core/citations.js'
-import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, intakeSummary, lessonAfter, lessonBefore, lessonContext, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
+import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, intakeSummary, lessonAfter, lessonBefore, lessonContext, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, thinKeeping, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
 import { answersTo, correctEvidence, itemKey, logEvidence, stateBefore, takeEvidence } from '../core/evidence-log.js'
 import { OBJECTIVE_KINDS } from '../core/grading.js'
 import { assertId, isId, newId } from '../core/ids.js'
 import { cleanResponse, earlierGrade, fixItem, itemForCheck, normalizeGrade, normalizeItemVerdict, regrade, responseText } from '../core/item-fix.js'
 import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
-import { createConceptState, masteryNeeds, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
+import { createConceptState, isWrittenKind, masteryNeeds, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
 import { createCard, isDue, review } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
@@ -45,6 +45,9 @@ const ASK_PASSAGE_CHARS = 3500
 // written set may keep.
 export const DRILL_SIZE = 5
 const DRILL_MIN = 3
+// Questions of a set the learner answers without options to pick from, which
+// 掌握 takes at least one of (see core/mastery.js).
+export const DRILL_WRITTEN = 2
 // Questions of earlier sets on a concept a new set must not ask again.
 const DRILL_EARLIER = 40
 // Turns an instant-help thread keeps (as studio.js does).
@@ -1162,15 +1165,18 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           earlier: earlierQuestions({ items: met.map(prompt => ({ prompt })) }),
           language: course.language,
           count: DRILL_SIZE,
+          written: DRILL_WRITTEN,
         }),
         // Room for the model's thinking as well as the questions.
         maxTokens: 9000,
         signal: api.signal,
         onText: countWritten(api, '"prompt"', DRILL_SIZE),
-        normalize: raw => {
-          const written = normalizePractice(raw, [concept], DRILL_SIZE * 2).items
-          if (written.length < DRILL_MIN) throw new Error(`Write ${DRILL_SIZE} questions on this concept.`)
-          return thinEvenly(written, DRILL_SIZE).map(item => orderOptions(scrubItem({ ...item, conceptIds: [concept.id] }, read)))
+        normalize: (raw, { last = false } = {}) => {
+          const items = normalizePractice(raw, [concept], DRILL_SIZE * 2).items
+          if (items.length < DRILL_MIN) throw new Error(`Write ${DRILL_SIZE} questions on this concept.`)
+          const typed = item => isWrittenKind(item.kind)
+          if (!last && items.filter(typed).length < DRILL_WRITTEN) throw new Error(`At least ${DRILL_WRITTEN} of the questions must have no options: "blank", "number" or "short".`)
+          return thinKeeping(items, DRILL_SIZE, typed, DRILL_WRITTEN).map(item => orderOptions(scrubItem({ ...item, conceptIds: [concept.id] }, read)))
         },
       })
       const round = (Number(previous?.round) || 0) + 1

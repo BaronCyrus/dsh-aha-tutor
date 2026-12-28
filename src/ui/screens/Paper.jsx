@@ -9,7 +9,7 @@ import { itemSig } from '../../core/mistakes.js'
 import { isPictureFile, QUESTION_PICTURES } from '../../core/pictures.js'
 import { toDay } from '../../core/planner.js'
 import { Confirm, ErrorLine, errorText, JobProgress, Modal, Spinner } from '../components.jsx'
-import { answerLines, answerSheet, clockText, clockView, daysLeft, groupRange, reportView, sectionMark, sectionPoints, sheetCounts } from '../exam.js'
+import { answerLines, answerSheet, clockText, clockView, daysLeft, groupRange, reportView, sectionMark, sectionPoints, sheetCounts, topicToPractise } from '../exam.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { Icon } from '../icons.jsx'
@@ -430,7 +430,7 @@ function Report({ data, back, onPrint, onChanged }) {
     }
   }
   const explainingNow = explaining ? findPaperItem(paper, explaining) : null
-  const topicConcepts = topic => (paper.structure.topics.find(entry => entry.id === topic.id)?.conceptIds ?? [])
+  const drill = topic => (course ? topicToPractise(paper, attempt, topic.id) : null)
 
   return <div className="aha-page aha-reportPage" style={{ maxWidth: 860 }}>
     <div className="aha-spread">{back}<button type="button" className="aha-btn" data-kind="ghost" onClick={onPrint}>{t('paperPrintKey')}</button></div>
@@ -453,7 +453,7 @@ function Report({ data, back, onPrint, onChanged }) {
       <b>{report.topics.length ? t('reportTopics') : t('reportNoLoss')}</b>
       {report.topics.map(topic => <div key={topic.id} className="aha-spread">
         <span>{topic.name} <span className="aha-hint">{t('reportLost', { lost: topic.lost, max: topic.max })}</span></span>
-        {course && topicConcepts(topic)[0] ? <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('practice', { courseId: course.id, conceptId: topicConcepts(topic)[0] })}>{t('drillThis')}</button> : null}
+        {drill(topic) ? <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('practice', { courseId: course.id, conceptId: drill(topic) })}>{t('drillThis')}</button> : null}
       </div>)}
       <p className="aha-hint">{left === null || left < 0 ? '' : left === 0 ? t('reportExamToday') : t('reportDaysLeft', { count: left })}{report.missed.length ? ` ${t('reportMistakesNext')}` : ''}</p>
       <div className="aha-row">

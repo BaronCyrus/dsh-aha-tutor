@@ -10,9 +10,9 @@ import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } 
 import { masteryNeeds, masteryPercent, masteryStage } from '../../core/mastery.js'
 import { RichText } from '../markdown.jsx'
 import { TurnPictures } from '../pictures.jsx'
-import { courseNextStep, dayName, lessonStage, mistakesDue, mistakeWhen, STAGE_LABELS } from '../practice.js'
-import { daysLeft } from '../exam.js'
-import { toDay } from '../../core/planner.js'
+import { courseNextStep, dayName, lessonStage, mistakesDue, mistakeWhen, reviewText, STAGE_LABELS } from '../practice.js'
+import { daysLeft, roundPhase } from '../exam.js'
+import { parseDay, toDay } from '../../core/planner.js'
 
 // Flashcards live in the practice tab, per unit; links to the old tab land there.
 const TABS = [['outline', 'tabOutline'], ['practice', 'tabPractice'], ['sheets', 'tabSheets'], ['projects', 'tabProjects'], ['progress', 'tabProgress']]
@@ -20,6 +20,10 @@ const TABS = [['outline', 'tabOutline'], ['practice', 'tabPractice'], ['sheets',
 export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
   const { api, t, navigate, toast } = useApp()
   const detail = useLoad(() => api.call('course/get', { courseId }), [courseId])
+  // The exams ahead of this course, with their review rounds.
+  const today = toDay(new Date())
+  const ahead = useLoad(() => api.call('exam/for-course', { courseId, today }), [courseId])
+  const exams = ahead.value?.exams
   const [tab, setTab] = useState(initialTab === 'cards' ? 'practice' : initialTab)
   const [menu, setMenu] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -31,7 +35,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
 
   const stats = useMemo(() => (course?.units ? courseProgress(course, progress) : null), [course, progress])
   const next = useMemo(() => (course?.units ? nextLesson(course, progress) : null), [course, progress])
-  const step = useMemo(() => (course?.units ? courseNextStep(course, progress, { mistakes: mistakesDue(mistakes) }) : null), [course, progress, mistakes])
+  const step = useMemo(() => (course?.units ? courseNextStep(course, progress, { mistakes: mistakesDue(mistakes), exam: (exams ?? []).flatMap(exam => exam.round?.today ?? []) }) : null), [course, progress, mistakes, exams])
 
   if (detail.loading && !detail.value) return <div className="aha-page"><Spinner label={t('loading')} /></div>
   if (!course) return <div className="aha-page"><ErrorLine error={detail.error} /></div>
@@ -73,7 +77,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
       </div>
     </div>
 
-    <CourseExams courseId={courseId} />
+    <CourseExams exams={exams ?? []} today={today} />
     {step ? <NextStep step={step} courseId={courseId} /> : null}
 
     <div className="aha-tabs">{TABS.map(([value, label]) => <button key={value} type="button" className="aha-tab" data-active={tab === value} onClick={() => setTab(value)}>{t(label)}</button>)}</div>
@@ -176,7 +180,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
 function NextStep({ step, courseId }) {
   const { t, navigate } = useApp()
   const view = {
-    review: [step.mistakes ? (step.count ? t('nextStepReviewMistakes', { mistakes: step.mistakes, count: step.count }) : t('nextStepMistakes', { count: step.mistakes })) : t('nextStepReview', { count: step.count }), t('startReview'), () => navigate('practice', { courseId, review: true })],
+    review: [reviewText(t, step), t('startReview'), () => navigate('practice', { courseId, review: true })],
     practice: [t('nextStepWeak', { concept: step.concept }), t('drillThis'), () => navigate('practice', step.conceptId ? { courseId, conceptId: step.conceptId } : { courseId, lessonId: step.lessonId })],
     lesson: [t('nextStepLesson', { title: step.title }), t('continueLearning'), () => navigate('lesson', { courseId, lessonId: step.lessonId })],
     done: [t('nextStepDone'), t('unitQuiz'), step.unitId ? () => navigate('practice', { courseId, unitId: step.unitId }) : null],
@@ -276,12 +280,14 @@ function LessonMeter({ lesson, progress }) {
 
 // The exams ahead that belong to this course (see 备考), each with how far
 // off it is and a way to prepare.
-function CourseExams({ courseId }) {
-  const { api, t, navigate } = useApp()
-  const today = toDay(new Date())
-  const found = useLoad(() => api.call('exam/for-course', { courseId, today }), [courseId])
-  const exams = found.value?.exams ?? []
+function CourseExams({ exams, today }) {
+  const { t, navigate } = useApp()
   if (!exams.length) return null
+  const round = value => {
+    const phase = roundPhase(value, today)
+    if (phase === 'before') return t('examCardRoundFrom', { day: t('monthDay', { month: parseDay(value.start).getMonth() + 1, day: parseDay(value.start).getDate() }) })
+    return phase === 'none' ? '' : t('examCardRound', { done: value.done, total: value.total })
+  }
   return <div className="aha-col" style={{ gap: 6 }}>
     {exams.map(exam => {
       const left = daysLeft(exam.day, today)
@@ -289,7 +295,7 @@ function CourseExams({ courseId }) {
         <span className="aha-col" style={{ gap: 2, flex: 1, minWidth: 'min(220px, 100%)' }}>
           <span className="aha-hint">{t('examPrep')}</span>
           <b>{exam.title} · {left === 0 ? t('examToday') : t('examDaysLeft', { count: left })}</b>
-          <span className="aha-hint">{exam.ready ? t('examCardPapers', { count: exam.papers }) : t('examCardStart')}</span>
+          <span className="aha-hint">{[round(exam.round), exam.ready ? t('examCardPapers', { count: exam.papers }) : t('examCardStart')].filter(Boolean).join(' · ')}</span>
         </span>
         <button type="button" className="aha-btn" data-kind="primary" onClick={() => navigate('exam', { examId: exam.id })}>{t('examGoPrep')}</button>
       </div>

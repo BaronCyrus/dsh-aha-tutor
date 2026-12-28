@@ -13,12 +13,14 @@ import { nextStepFor, sessionStats, STAGE_LABELS } from '../practice.js'
 import { conceptIndex, flattenLessons, lessonAfter, nextLesson } from '../../core/course-model.js'
 import { masteryStage, stageForPercent } from '../../core/mastery.js'
 import { itemSig } from '../../core/mistakes.js'
+import { toDay } from '../../core/planner.js'
 import { dueCards } from '../../core/srs.js'
 
 // ── practice, quizzes and reviews ──────────────────────────────────────────
 
 // mistakes: a round of the course's mistakes that are due again (with
 // examId: of the mistakes an exam without a course keeps itself).
+// review with examId: what is left of the review round before an exam.
 export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, deckId, conceptId, examId }) {
   const { api, t, navigate } = useApp()
   const job = useJob()
@@ -65,8 +67,8 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
           return
         }
         if (review || mistakes) {
-          const session = await api.call('review/session', { ...(courseId ? { courseId } : {}), ...(mistakes ? { mistakes: true } : {}) })
-          if (live) setSet({ title: t(mistakes ? 'mistakeRound' : 'review'), items: session.items.map(entry => ({ ...entry.item, context: entry })), language: undefined, more: session.more ?? 0 })
+          const session = await api.call('review/session', { ...(courseId ? { courseId } : {}), ...(mistakes ? { mistakes: true } : examId ? { examId } : {}), today: toDay(new Date()) })
+          if (live) setSet({ title: t(mistakes ? 'mistakeRound' : examId ? 'examReviewItem' : 'review'), items: session.items.map(entry => ({ ...entry.item, context: entry })), language: undefined, more: session.more ?? 0 })
           return
         }
         if (deckId) {
@@ -127,7 +129,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       courseId: targetCourse,
       lessonId: item?.context?.lessonId ?? lessonId ?? set?.lessonId,
       conceptIds: item?.conceptIds ?? [],
-      evidence: { kind: unitId ? 'quiz' : 'practice', score: result.score, correct: result.correct === true, partial: result.partial === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 60_000, errorTag: result.errorTag },
+      evidence: { kind: unitId ? 'quiz' : 'practice', score: result.score, correct: result.correct === true, partial: result.partial === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 60_000, errorTag: result.errorTag, itemKind: item?.kind },
       source: itemSource({ courseId, lessonId, unitId, conceptId }, item),
       ...givenAnswer(result),
       sig: itemSig(item),
@@ -227,7 +229,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     const written = (unitId || conceptId) && job.progress?.label === 'writing' ? t('quizWriting', { count: job.progress.done }) : null
     return <div className="aha-page"><JobProgress progress={job.progress} label={t(conceptId ? 'makingDrill' : unitId ? 'makingQuiz' : 'makingPractice')} detail={written} onCancel={job.running ? job.cancel : undefined} /></div>
   }
-  if (!set.items.length) return <div className="aha-page"><Empty>{review ? t('nothingToReview') : mistakes ? t('noMistakesDue') : t('empty')}</Empty></div>
+  if (!set.items.length) return <div className="aha-page"><Empty>{review ? t(examId ? 'examRoundEmpty' : 'nothingToReview') : mistakes ? t('noMistakesDue') : t('empty')}</Empty></div>
 
   const done = index >= set.items.length
   const place = { courseId, lessonId, unitId, deckId, conceptId }
@@ -248,7 +250,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       {notice.retry ? <button type="button" className="aha-btn" data-size="sm" onClick={() => { dismiss(notice.key); notice.retry() }}>{t('retry')}</button> : null}
       <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('close')} onClick={() => dismiss(notice.key)}>×</button>
     </div>)}
-    {item?.context ? <p className="aha-hint">{[item.context.courseTitle, item.context.conceptName, item.context.mistake ? t('mistakeContext', { count: item.context.mistake.wrong }) : ''].filter(Boolean).join(' · ')}</p> : null}
+    {item?.context ? <p className="aha-hint">{[item.context.exam ? item.context.exam.title : '', item.context.courseTitle, item.context.conceptName, item.context.mistake ? t('mistakeContext', { count: item.context.mistake.wrong }) : ''].filter(Boolean).join(' · ')}</p> : null}
     {!done ? <>
       {item.context?.mistake?.pictures?.length ? <details key={index} className="aha-previousAnswer">
         <summary>{t('previousAnswerPictures')}</summary>
@@ -259,7 +261,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
         onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null} /></div>
       <p className="aha-hint">{t('keysHint')}</p>
     </> : <PracticeSummary set={set} stats={stats} context={context} after={after} needs={needs} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
-      onRetry={mistakes ? undefined : startOver} onNewSet={(unitId || conceptId) && !review && !deckId ? newSet : undefined} onNextRound={mistakes && set.more ? nextRound : undefined} backTab={mistakes ? 'practice' : undefined} />}
+      onRetry={mistakes || examId ? undefined : startOver} onNewSet={(unitId || conceptId) && !review && !deckId ? newSet : undefined} onNextRound={(mistakes || examId) && set.more ? nextRound : undefined} backTab={mistakes ? 'practice' : undefined} examId={review ? examId : undefined} />}
     {explainingNow ? <ExplainLayer key={`${round.current}:${explaining}`} request={explainingNow.request} record={explainingNow.record} title={shownItem(explaining).prompt.slice(0, 80)} language={set.language}
       explained={explained.current.get(explaining) ?? null} onStarted={value => explained.current.set(explaining, value)} onClose={() => setExplaining(null)} /> : null}
   </div>
@@ -274,8 +276,9 @@ function keepContext(item, entry) {
 // The end of a round: stars, accuracy, best streak, how each concept moved
 // and what it still needs to be mastered (each one of the course can be
 // practised on its own from there), and one next step.
-// backTab: the course page's tab to go back to.
-function PracticeSummary({ set, stats, context, after, needs, recommendation, courseId, lessonId, unitId, conceptId, onRetry, onNewSet, onNextRound, backTab }) {
+// backTab: the course page's tab to go back to. examId: the exam whose
+// review round this was: its next questions, or back to its page.
+function PracticeSummary({ set, stats, context, after, needs, recommendation, courseId, lessonId, unitId, conceptId, onRetry, onNewSet, onNextRound, backTab, examId }) {
   const { t, navigate } = useApp()
   const course = context?.course
   const progress = context?.progress
@@ -293,7 +296,7 @@ function PracticeSummary({ set, stats, context, after, needs, recommendation, co
     }))
   }, [set, course, progress, after, needs])
   const step = useMemo(() => {
-    if (!course) return null
+    if (!course || examId) return null
     // After a lesson's practice: the lesson after it, and its unit's quiz for
     // a challenge. After a unit quiz: the first lesson after the unit.
     const rows = flattenLessons(course)
@@ -303,7 +306,7 @@ function PracticeSummary({ set, stats, context, after, needs, recommendation, co
     const lessonRow = home ? rows.find(row => row.lesson.id === home) : null
     const following = conceptId ? null : lessonRow ? lessonAfter(course, home)?.lesson.id : unitId ? rows.find((row, index) => index > rows.findLastIndex(entry => entry.unit.id === unitId))?.lesson.id : null
     return nextStepFor(recommendation, { lessonId: home, unitId: lessonRow?.unit.id ?? null, nextLessonId: following ?? nextLesson(course, progress)?.lesson.id })
-  }, [course, progress, recommendation, lessonId, unitId, conceptId, set])
+  }, [course, progress, recommendation, lessonId, unitId, conceptId, examId, set])
 
   const go = {
     relearn: () => navigate('lesson', { courseId, lessonId: step.lessonId }),
@@ -335,10 +338,11 @@ function PracticeSummary({ set, stats, context, after, needs, recommendation, co
     {step && courseId ? <p>{stepText}</p> : null}
     <div className="aha-row">
       {step && courseId ? <button type="button" className="aha-btn" data-kind="primary" onClick={go[step.kind]}>{stepButton}</button> : null}
-      {onNextRound ? <button type="button" className="aha-btn" onClick={onNextRound}>{t('mistakeRoundMore', { count: set.more })}</button> : null}
+      {onNextRound ? <button type="button" className="aha-btn" data-kind={examId ? 'primary' : undefined} onClick={onNextRound}>{t(examId ? 'examRoundMore' : 'mistakeRoundMore', { count: set.more })}</button> : null}
+      {examId ? <button type="button" className="aha-btn" data-kind={onNextRound ? undefined : 'primary'} onClick={() => navigate('exam', { examId })}>{t('backToExam')}</button> : null}
       {onRetry ? <button type="button" className="aha-btn" onClick={onRetry}>{t('retry')}</button> : null}
       {onNewSet ? <button type="button" className="aha-btn" onClick={onNewSet}>{t(conceptId ? 'drillAgain' : 'newQuizSet')}</button> : null}
-      {courseId && step?.kind !== 'course' ? <button type="button" className="aha-btn" onClick={go.course}>{t('backToCourse')}</button> : null}
+      {courseId && !examId && step?.kind !== 'course' ? <button type="button" className="aha-btn" onClick={go.course}>{t('backToCourse')}</button> : null}
     </div>
   </div>
 }

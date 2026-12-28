@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { assemblePaper, gradeOf, normalizeStructure, paperScore, writtenSection } from '../src/core/exam.js'
-import { addSection, answerLines, answerSheet, clockText, clockView, daysLeft, editSection, groupRange, isAnswered, moveSection, removeSection, reportView, sectionMark, sectionPoints, sectionTotal, settled, sheetCounts, structureDiff, structureRows } from '../src/ui/exam.js'
+import { addSection, answerLines, answerSheet, clockText, clockView, daysLeft, editSection, groupRange, isAnswered, moveSection, removeSection, reportView, sectionMark, sectionPoints, sectionTotal, settled, sheetCounts, structureDiff, structureRows, topicToPractise } from '../src/ui/exam.js'
 
 // What the exam page and a mock paper's page show, worked out without React.
 
@@ -88,6 +88,18 @@ test('a proposed change is told line by line', () => {
   assert.deepEqual(structureDiff(before, after).map(line => line.kind), ['minutes', 'level', 'section-changed', 'section-removed', 'topics-added', 'topics-removed'])
   assert.deepEqual(structureDiff(before, after)[2].changes, ['count', 'points'])
   assert.deepEqual(structureDiff(before, before), [])
+})
+
+test('a topic that lost points is practised where its questions were missed', () => {
+  const sample = paper()
+  const questions = sample.sections.flatMap(section => section.entries.flatMap(entry => (entry.kind === 'group' ? entry.parts : [entry])))
+  Object.assign(questions.find(entry => entry.id === 'q1'), { conceptIds: ['cpt_a'] })
+  Object.assign(questions.find(entry => entry.id === 'q5'), { conceptIds: ['cpt_b', 'cpt_c'] })
+  sample.structure.topics[0].conceptIds = ['cpt_first', 'cpt_a', 'cpt_b']
+  const grades = { q1: { correct: true }, q5: { correct: false } }
+  assert.equal(topicToPractise(sample, { grades }, 't1'), 'cpt_b')
+  assert.equal(topicToPractise(sample, { grades: { q1: { correct: true } } }, 't1'), 'cpt_first')
+  assert.equal(topicToPractise(sample, { grades }, 't2'), null)
 })
 
 test('the report: score, time, sections, the topics that lost most, what is still to mark', () => {

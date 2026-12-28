@@ -3,14 +3,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { Confirm, ErrorLine, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { PlanItem, togglePlanItem } from '../PlanItem.jsx'
-import { parseDay, toDay } from '../../core/planner.js'
-
-const WEEKLY = [60, 120, 180, 240, 300, 420, 600, 900]
+import { parseDay, toDay, WEEKLY_CHOICES } from '../../core/planner.js'
 
 export function PlanScreen() {
   const { api, t, navigate } = useApp()
   const plan = useLoad(() => api.call('plan/get', { today: toDay(new Date()) }), [])
-  const review = useLoad(() => api.call('review/session'), [])
+  const review = useLoad(() => api.call('review/session', { today: toDay(new Date()) }), [])
   const courses = useLoad(() => api.call('course/list'), [])
   const [weekly, setWeekly] = useState(300)
   const [days, setDays] = useState([1, 2, 3, 4, 5, 6, 0])
@@ -28,10 +26,17 @@ export function PlanScreen() {
     setDays(plan.value.settings.studyDays)
   }, [plan.value?.settings])
 
+  // What there is to review today follows the plan (an exam brings reviews
+  // forward).
+  function changed(value) {
+    plan.setValue(value)
+    review.reload()
+  }
+
   async function save() {
     setError(null)
     try {
-      plan.setValue(await api.call('plan/settings', { weeklyMinutes: weekly, studyDays: days }))
+      changed(await api.call('plan/settings', { weeklyMinutes: weekly, studyDays: days }))
     } catch (failure) {
       setError(failure)
     }
@@ -41,7 +46,7 @@ export function PlanScreen() {
     event.preventDefault()
     if (!exam.title.trim() || !exam.day) return
     try {
-      plan.setValue(await api.call('plan/add-exam', { ...exam, courseId: exam.courseId || undefined }))
+      changed(await api.call('plan/add-exam', { ...exam, courseId: exam.courseId || undefined }))
       setExam({ title: '', day: '', courseId: '' })
     } catch (failure) {
       setError(failure)
@@ -51,7 +56,7 @@ export function PlanScreen() {
   async function toggle(item, day) {
     setError(null)
     try {
-      plan.setValue(await togglePlanItem(api, item, day, today))
+      changed(await togglePlanItem(api, item, day, today))
     } catch (failure) {
       setError(failure)
     }
@@ -60,26 +65,31 @@ export function PlanScreen() {
   const courseTitle = id => courses.value?.find(course => course.id === id)?.title ?? ''
   const calendar = plan.value?.calendar ?? []
   const selectedItems = calendar.find(entry => entry.day === selected)?.items ?? []
+  const warnings = plan.value?.plan.warnings ?? []
+  const toReview = review.value?.items ?? []
+  const forExams = toReview.filter(item => item.exam).length
+  const due = { count: toReview.length, exam: forExams }
 
   return <div className="aha-page">
     <div className="aha-col" style={{ gap: 4 }}><h2 className="aha-title">{t('planTitle')}</h2><p className="aha-hint">{t('planHint')}</p></div>
     <section className="aha-card">
       <div className="aha-spread">
-        <b>{review.value?.items?.length ? t('reviewDue', { count: review.value.items.length }) : t('nothingToReview')}</b>
-        <button type="button" className="aha-btn" data-kind="primary" disabled={!review.value?.items?.length} onClick={() => navigate('practice', { review: true })}>{t('startReview')}</button>
+        <b>{!due.count ? t('nothingToReview') : due.exam === due.count ? t('nextStepExam', due) : t(due.exam ? 'reviewDueExam' : 'reviewDue', due)}</b>
+        <button type="button" className="aha-btn" data-kind="primary" disabled={!toReview.length} onClick={() => navigate('practice', { review: true })}>{t('startReview')}</button>
       </div>
     </section>
     <section className="aha-card">
       <div className="aha-row">
         <label className="aha-label" style={{ minWidth: 200 }}>{t('weeklyMinutes')}
-          <select className="aha-select" value={weekly} onChange={event => setWeekly(Number(event.currentTarget.value))}>{WEEKLY.map(value => <option key={value} value={value}>{t('minutesUnit', { minutes: value })}</option>)}</select>
+          <select className="aha-select" value={weekly} onChange={event => setWeekly(Number(event.currentTarget.value))}>{WEEKLY_CHOICES.map(value => <option key={value} value={value}>{t('minutesUnit', { minutes: value })}</option>)}</select>
         </label>
         <div className="aha-label">{t('studyDays')}
           <div className="aha-row" style={{ gap: 4 }}>{[1, 2, 3, 4, 5, 6, 0].map(day => <button key={day} type="button" className="aha-chip" data-active={days.includes(day)} onClick={() => setDays(current => (current.includes(day) ? current.filter(value => value !== day) : [...current, day]))}>{weekdayNames[day]}</button>)}</div>
         </div>
         <button type="button" className="aha-btn" data-kind="primary" onClick={save}>{t('savePlan')}</button>
       </div>
-      {(plan.value?.plan.warnings ?? []).filter(warning => warning.kind === 'deadline-at-risk').map(warning => <div key={warning.courseId} className="aha-feedback" data-ok="false">{t('deadlineRisk', { course: courseTitle(warning.courseId), finish: warning.finishDay, deadline: warning.deadline, minutes: warning.neededWeeklyMinutes })}</div>)}
+      {warnings.filter(warning => warning.kind === 'exam-reviews-short').map(warning => <div key={warning.examId} className="aha-feedback" data-ok="false">{t('examReviewsShort', { title: warning.title, fits: warning.fits, total: warning.total })}{warning.neededWeeklyMinutes ? t('examRoundMinutes', { minutes: warning.neededWeeklyMinutes }) : t('examRoundDirect')}</div>)}
+      {warnings.filter(warning => warning.kind === 'deadline-at-risk').map(warning => <div key={warning.courseId} className="aha-feedback" data-ok="false">{t('deadlineRisk', { course: courseTitle(warning.courseId), finish: warning.finishDay, deadline: warning.deadline, minutes: warning.neededWeeklyMinutes })}</div>)}
     </section>
     <section className="aha-card">
       <b>{t('exams')}</b>
@@ -105,7 +115,7 @@ export function PlanScreen() {
       const gone = removing
       setRemoving(null)
       try {
-        plan.setValue(await api.call('plan/remove-exam', { id: gone.id }))
+        changed(await api.call('plan/remove-exam', { id: gone.id }))
       } catch (failure) {
         setError(failure)
       }
@@ -153,7 +163,7 @@ function PlanCalendar({ days, today, selected, onSelect, weekdayNames }) {
         const finished = items.length > 0 && items.every(item => item.kind === 'exam' || item.checked)
         return <button key={day} type="button" className="aha-calDay" data-today={day === today ? 'true' : undefined} data-selected={day === selected ? 'true' : undefined} data-past={day < today ? 'true' : undefined} onClick={() => onSelect(day)}>
           <span className="aha-calNum">{Number(day.slice(8))}{finished ? ' ✓' : ''}</span>
-          {items.slice(0, 3).map(item => <span key={`${item.kind}:${item.refId}`} className="aha-calItem" data-kind={item.kind} data-checked={item.checked ? 'true' : undefined}>{item.title}</span>)}
+          {items.slice(0, 3).map(item => <span key={`${item.kind}:${item.refId}`} className="aha-calItem" data-kind={item.kind} data-exam={item.kind === 'review' && item.examId ? 'true' : undefined} data-checked={item.checked ? 'true' : undefined}>{item.title}</span>)}
           {items.length > 3 ? <span className="aha-calMore">+{items.length - 3}</span> : null}
         </button>
       })}

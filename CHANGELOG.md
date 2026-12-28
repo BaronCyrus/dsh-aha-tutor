@@ -2,6 +2,26 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 1.25.0 - 2026-12-28
+
+### Added
+
+- **Reviews come forward before an exam.** The plan placed a review on its own due day only, so most of what you had learned did not come back before an exam: of a course of 24 concepts finished four weeks earlier, one did. For an exam with a course, each concept you have learned now gets one more question in the last seven days, the due and the weakest ones first, in at most half of each day's study time. When a week is not enough the round starts earlier, up to fourteen days before the exam, and when that is not enough either, the plan says how many fit and what weekly study time would hold them all. Exams a day or two apart are prepared side by side, and share the time by how much of each is reviewed when there is not enough of it.
+- The round covers the concepts the exam's topics name, or all you have learned of the course when there are no topics; topics you typed in are matched by name.
+- These reviews are marked 考前复习 in the plan. Today's are part of 开始复习, and the exam's page shows how many are done, what you have not learned yet and what you have learned that no topic names, and starts the round without waiting for the planned days. A review schedule changes only by your answers, so taking the exam off the plan takes its reviews back.
+
+### Fixed
+
+- **A finished review stays ticked in the plan.** Reviewing the concept again on a later day took the tick off the earlier one.
+- **Finishing today's reviews no longer puts more on today's list.** The time they took came off the day, but not off the day's share for reviews.
+- **A right answer long before its review day no longer pushes the next review out by months.** It counted as a full interval, so practising a concept five days running put its next review three months to a year away. It now counts for the days that have gone by, and the concept keeps the interval it had.
+
+### Changed
+
+- **An exam's topics take in whole parts of the course.** A topic could name four concepts at most, which the teacher copied by their ids from a long list. In real runs that left 30% of a midterm's concepts out on a course of 60, and 61% on one of 469. A topic now points at units, chapters and lessons by number and covers all they teach; five exams set out this way missed nothing and added nothing the exam is not on, in half the time for the large course. A topic set out by an earlier version also takes the rest of the chapter or lesson it is named after, and the exam's page says when some may still be missing: 重新整理试卷结构 matches them anew. After a mock paper, 练这个知识点 beside a topic opens the concept its missed questions test most.
+- **掌握 takes at least one answer given without options.** One of the three right answers now has to be to a fill-in, number, short-answer or written-working question; single choice, multiple choice and ordering do not count for it. The line under a concept says when that is what is missing, such as 「明天再答对 1 道填空、计算或简答题就算掌握」. Concepts that are 掌握 already stay so, and the new rule applies once a wrong answer starts their count again.
+- **Reviews and 练这个知识点 bring such a question.** In real courses a third of the concepts had choice questions only. A concept that has no right answer without options yet now gets a fill-in or number question first in a review, or a short-answer question when there is none and that is all it still needs, and a set on one concept always has at least two questions without options.
+
 ## 1.24.0 - 2026-12-27
 
 ### Added

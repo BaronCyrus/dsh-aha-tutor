@@ -146,9 +146,10 @@ test('deleting a draft stops its blueprint, and what the blueprint still writes 
   assert.equal(jobs.get(designing.id).status, 'cancelled', 'the blueprint stopped')
   assert.deepEqual(await courses.list(), [])
   release()
-  // The late blueprint is written, then removed again.
+  // The late blueprint is written, then removed again: once its work has
+  // ended (however long a busy computer takes), nothing is left to come.
+  await jobs.cancelWhere(meta => meta.courseId === courseId)
   await until(async () => !(await folders(store)).length && (await courses.list()).length === 0)
-  await wait(30)
   assert.deepEqual(await folders(store), [])
 })
 

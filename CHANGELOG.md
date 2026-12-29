@@ -2,6 +2,20 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 2.0.1 - 2026-12-29
+
+### Fixed
+
+- **The tutor in a DSH chat can no longer change files.** Its preset is described as read-only, but since 0.3 DSH gives every agent its Computer use, which runs any code: the tutor could rewrite a file in the workspace without asking. It is now offered only the tools on its list: the whiteboard, quizzes, courses, cheat sheets and the learner profile, reading and searching files, web search and page reading, and asking the learner a question. The limit holds once DSH has been opened again after the update.
+- The instructions for Computer use are left out of the tutor's prompt as well. On DSH 0.4.0-rc.1 they were most of it: 25,000 characters with them, 5,800 without, in every request. A conversation that has had them is told that they no longer apply.
+- **Quizzes in a chat can be seen again.** DSH 0.3 and later fold an answer's tool calls away once it is done, and the questions went with them. They are now below the answer, and so are the buttons that open the whiteboard, a course and a cheat sheet, in conversations from before the update too.
+- A quiz in a chat keeps its place while the learner looks at another page or conversation, and a question whose answer was shown is not asked again.
+
+### Changed
+
+- An earlier quiz nobody began is one line with 「打开」; one that was begun stays open.
+- Tools added to DSH, such as MCP servers, are not offered to the tutor on DSH 0.3 and later. DSH's own presets still have them.
+
 ## 2.0.0 - 2026-12-29
 
 ### Added

@@ -3,7 +3,7 @@
 // teacher preset's tools.
 
 import { App } from './ui/App.jsx'
-import { BoardTab, ToolCard } from './ui/conversation.jsx'
+import { BoardTab, ToolCard, TurnCards } from './ui/conversation.jsx'
 import { en, NS, zh } from './ui/i18n.js'
 import { Icon } from './ui/icons.jsx'
 import { STYLE } from './ui/styles.js'
@@ -101,4 +101,12 @@ export function apply(ctx) {
       inject: () => ({ rpc, language: language(), dsh }),
     }, ToolCard))
   }
+
+  // What an answer made, below it: DSH folds the tool calls themselves away.
+  ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail',
+    id: PACKAGE,
+    locale: NS,
+    inject: () => ({ rpc, language: language(), dsh }),
+  }, TurnCards))
 }

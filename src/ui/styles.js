@@ -35,6 +35,9 @@ export const STYLE = `${FONT_FACES}
 /* The board tab beside a conversation holds one thing: in the page's row, the
    classroom, a size container, would get no width at all. */
 .aha-boardTab{display:block}
+/* Cards below an answer. DSH keeps its text there from being selected, the
+   questions of a quiz can be. */
+.aha-turnCards{display:flex;flex-direction:column;gap:10px;-webkit-user-select:text;user-select:text}
 /* Cards in a conversation match DSH's own text there: body text at DSH's size. */
 .aha[data-text=dsh]{--aha-text-scale:calc(14/15)}
 [data-platform=darwin] .aha{padding-top:var(--dsh-frame-top-clearance,0px)}

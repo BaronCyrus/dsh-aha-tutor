@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import { AskProvider } from './AskLayer.jsx'
 import { CrashNotice, ErrorBoundary } from './boundary.js'
@@ -6,7 +6,7 @@ import { Classroom } from './Classroom.jsx'
 import { openMainScreen, useAppValue } from './context.js'
 import { AppContext, useApp } from './hooks.js'
 import { ItemCard, SlipLine } from './ItemCard.jsx'
-import { lastSlip, quizReport, takenBackResults } from './item-check.js'
+import { isAnswered, isBegun, lastSlip, quizReport, takenBackResults } from './item-check.js'
 import { sessionStats } from './practice.js'
 import { errorText, Spinner } from './components.jsx'
 
@@ -64,24 +64,26 @@ function metaOf(block) {
 
 // A card that crashes shows a notice in its place; the other cards of the
 // tool keep working.
+function Card({ t, margin = 0, children }) {
+  return <div className="aha aha-card" data-text="dsh" style={{ height: 'auto', display: 'flex', flexDirection: 'column', gap: 8, margin, padding: '10px 12px' }}>
+    <ErrorBoundary fallback={({ error, retry }) => <CrashNotice t={t} error={error} place="card" onRetry={retry} />}>{children}</ErrorBoundary>
+  </div>
+}
+
+// A tool call among the steps of an answer.
 export function ToolCard(props) {
   const value = useCardValue(props)
   return <AppContext.Provider value={value}>
-    <div className="aha aha-card" data-text="dsh" style={{ height: 'auto', display: 'flex', flexDirection: 'column', gap: 8, margin: '6px 0', padding: '10px 12px' }}>
-      <ErrorBoundary fallback={({ error, retry }) => <CrashNotice t={props.t} error={error} place="card" onRetry={retry} />}>
-        <ToolBody {...props} />
-      </ErrorBoundary>
-    </div>
+    <Card t={props.t} margin="6px 0">
+      <BoardOpener {...props} />
+      <ToolBody {...props} />
+    </Card>
   </AppContext.Provider>
 }
 
-function ToolBody({ toolName, phase, block, dsh, inputActions, t, callId }) {
+// Opens the board by itself the first time a fresh result arrives.
+function BoardOpener({ toolName, phase, block, dsh, callId }) {
   const meta = metaOf(block)
-  const topic = block?.args?.text?.('topic') ?? block?.args?.text?.('goal') ?? ''
-  const running = phase !== 'result'
-  const failed = phase === 'result' && block?.isError
-
-  // Open the board automatically the first time a fresh result arrives.
   useEffect(() => {
     if (toolName !== 'aha_whiteboard' || phase !== 'result' || !meta?.threadId) return
     const fresh = typeof block?.time === 'number' ? Date.now() - block.time < 120_000 : true
@@ -94,6 +96,16 @@ function ToolBody({ toolName, phase, block, dsh, inputActions, t, callId }) {
     }
     dsh.openBoardTab({ threadId: meta.threadId, jobId: meta.jobId })
   }, [toolName, phase, meta?.threadId])
+  return null
+}
+
+// What a tool call made. quiz: the quiz itself, given where it is answered,
+// below the answer; among the steps a line says where that is.
+function ToolBody({ toolName, phase, block, dsh, t, quiz }) {
+  const meta = metaOf(block)
+  const topic = block?.args?.text?.('topic') ?? block?.args?.text?.('goal') ?? ''
+  const running = phase !== 'result'
+  const failed = phase === 'result' && block?.isError
 
   if (failed) return <span className="aha-error">{t('errorGeneric', { message: (block.content ?? []).map(part => part.text ?? '').join(' ').slice(0, 200) })}</span>
 
@@ -105,7 +117,7 @@ function ToolBody({ toolName, phase, block, dsh, inputActions, t, callId }) {
   }
   if (toolName === 'aha_quiz') {
     if (running || !meta?.items) return <span className="aha-row">{<span className="aha-spinner" />}{t('makingPractice')}</span>
-    return <QuizCard items={meta.items} topic={meta.topic} inputActions={inputActions} />
+    return quiz ?? <span className="aha-row" style={{ gap: 8 }}><QuizName meta={meta} /><span className="aha-hint">{t('quizBelow')}</span></span>
   }
   if (toolName === 'aha_course') {
     return <div className="aha-spread">
@@ -122,14 +134,79 @@ function ToolBody({ toolName, phase, block, dsh, inputActions, t, callId }) {
   return <span className="aha-hint">{running ? <span className="aha-spinner" /> : '🧠'} {t('navProfile')}</span>
 }
 
+// ── cards below an answer ───────────────────────────────────────────────────
+
+// DSH folds an answer's tool calls away once the answer is done, and with
+// them what the learner is to open or answer. What an answer made is shown
+// below it as well, where DSH puts its own plans and files.
+const MADE = Object.freeze({ 'aha-tutor/board': 'aha_whiteboard', 'aha-tutor/quiz': 'aha_quiz', 'aha-tutor/course': 'aha_course', 'aha-tutor/sheet': 'aha_cheatsheet' })
+
+const toolOf = block => MADE[metaOf(block)?.kind]
+
+export function TurnCards({ turn, useChat, ...props }) {
+  const source = useChat(chat => chat.nodes.turnDataSource(turn.turn, 'tool-call'))
+  const latest = useChat(chat => chat.timeline.turnOrder.at(-1) === turn.turn)
+  const calls = useSyncExternalStore(source.subscribe, source.getSnapshot)
+  const made = useMemo(() => calls.map(call => call.root).filter(block => block?.kind === 'tool-result' && !block.isError && toolOf(block)), [calls])
+  return made.length ? <Made {...props} made={made} latest={latest} /> : null
+}
+
+function Made({ made, latest, sessionId, inputActions, ...props }) {
+  const value = useCardValue(props)
+  return <AppContext.Provider value={value}>
+    <div className="aha-turnCards" data-turn-card="">
+      {made.map(block => {
+        const id = `${sessionId}:${block.callId}`
+        const quiz = toolOf(block) === 'aha_quiz' ? <Quiz id={id} meta={metaOf(block)} latest={latest} inputActions={inputActions} /> : null
+        return <Card key={id} t={props.t}><ToolBody toolName={toolOf(block)} phase="result" block={block} dsh={props.dsh} t={props.t} quiz={quiz} /></Card>
+      })}
+    </div>
+  </AppContext.Provider>
+}
+
+// What the learner put into each quiz, for when its card is drawn again: DSH
+// takes the chat away while they look at another page or conversation.
+const KEPT_QUIZZES = 50
+const quizzes = new Map()
+
+function keptQuiz(id) {
+  const kept = quizzes.get(id) ?? {}
+  quizzes.delete(id)
+  quizzes.set(id, kept)
+  if (quizzes.size > KEPT_QUIZZES) quizzes.delete(quizzes.keys().next().value)
+  return kept
+}
+
+// A quiz of the latest answer, or one the learner began, is open. An earlier
+// one they passed over is a line to open it with.
+function Quiz({ id, meta, latest, inputActions }) {
+  const { t } = useApp()
+  const [kept] = useState(() => keptQuiz(id))
+  const [opened, setOpened] = useState(false)
+  const begun = kept.index > 0 || kept.results?.length > 0 || kept.drafts?.some((draft, at) => isBegun(meta.items[at], draft))
+  if (latest || opened || begun) return <QuizCard items={meta.items} topic={meta.topic} inputActions={inputActions} kept={kept} />
+  return <div className="aha-spread">
+    <span className="aha-row" style={{ gap: 8 }}><QuizName meta={meta} /></span>
+    <button type="button" className="aha-btn" data-size="sm" onClick={() => setOpened(true)}>{t('open')}</button>
+  </div>
+}
+
+function QuizName({ meta }) {
+  const { t } = useApp()
+  return <>📝<b>{t('checkTitle')}</b><span className="aha-hint">{[meta.topic, t('examQuestions', { count: meta.items.length })].filter(Boolean).join(' · ')}</span></>
+}
+
 // The teacher's quiz in the chat. When it is done, the learner sends back
 // each answer with the key and the grading (see quizReport), so the teacher
-// can correct the mistakes in the next turn.
-export function QuizCard({ items, topic, inputActions }) {
+// can correct the mistakes in the next turn. kept: an object that holds the
+// answers so far, for a card that may be drawn again.
+export function QuizCard({ items, topic, inputActions, kept = null }) {
   const { t, language } = useApp()
-  const [index, setIndex] = useState(0)
-  const [results, setResults] = useState([])
-  const drafts = useRef([])
+  const [results, setResults] = useState(kept?.results ?? [])
+  // One whose answer was shown is done with, 「继续」 pressed or not.
+  const [index, setIndex] = useState(() => (kept?.index ?? 0) + (isAnswered(results, kept?.index ?? 0) ? 1 : 0))
+  const drafts = useRef(kept?.drafts ?? [])
+  useEffect(() => { if (kept) Object.assign(kept, { index, results, drafts: drafts.current }) })
   const item = items[index]
   const report = useMemo(() => quizReport(t, { topic, items, results }), [t, topic, items, results])
   // An answer given by mistake counts for nothing, and its question is open

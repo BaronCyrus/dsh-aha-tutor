@@ -17,11 +17,56 @@ export const inject = ['tools', 'systemPrompt']
 
 export const TOOL_GUIDE = `## Teaching tools (Aha Tutor)
 - aha_whiteboard: explain a concept, solve a problem step by step, or visualize an idea on a narrated handwriting whiteboard in the side panel. Prefer it over long chat answers whenever a picture, a formula derivation or a worked example would help. After calling it, reply with at most two sentences; never repeat the board in chat.
-- aha_quiz: check understanding with a few interactive questions shown to the learner. Use it after explaining something important, or when the learner asks for questions on a topic. The learner's next message reports each question with their answer, the right answer when they missed it and the grading of open answers; then correct each mistake: say what they probably thought, why it fails and how to get it right (on aha_whiteboard when it needs working), and fill the gaps.
+- aha_quiz: check understanding with a few interactive questions. The learner answers them right below your reply, once it ends. Use it after explaining something important, or when the learner asks for questions on a topic. The learner's next message reports each question with their answer, the right answer when they missed it and the grading of open answers; then correct each mistake: say what they probably thought, why it fails and how to get it right (on aha_whiteboard when it needs working), and fill the gaps.
 - aha_course: when the learner wants to learn a whole subject systematically, design a personal course in Aha Tutor instead of teaching everything in chat.
 - aha_cheatsheet: make a printable cheat sheet before exams or at the end of a topic.
 - aha_learner: read what Aha remembers about the learner (background, goals, weak spots, active courses) before planning or when personalizing.
 Teach for understanding: ask what the learner already knows, check often, and do not just hand over homework answers.`
+
+// Everything the tutor may call: its own tools and the read-only ones its
+// preset declares (cordis.patch.yml).
+export const TUTOR_TOOLS = Object.freeze([
+  'aha_whiteboard', 'aha_quiz', 'aha_course', 'aha_cheatsheet', 'aha_learner',
+  'read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question',
+])
+
+// The section of the system prompt in which DSH explains its Computer use.
+const COMPUTER_USE = 'computer-use:dsh-cua'
+
+// DSH hands some tools to every agent, whatever its preset declares: its
+// Computer use, on by default since 0.3, runs any code, so a tutor said to be
+// read-only could rewrite the learner's files. A preset keeps them out by
+// choosing the registry its agents' tools come from, as DSH's own chat preset
+// does. This one offers what is on the list of what each agent would see.
+// DSH 0.2 has no such choice; Computer use is off there.
+export function limitTools(ctx) {
+  if (typeof ctx.tools.setRoot !== 'function') return
+  const allowed = new Set(TUTOR_TOOLS)
+  const sources = new Set()
+  const root = {
+    include(source) {
+      sources.add(source)
+      return () => { sources.delete(source) }
+    },
+    register: tool => root.include({ get: toolName => (toolName === tool.name ? tool : undefined), getAll: () => [tool] }),
+    get: (toolName, agent) => (allowed.has(toolName) ? [...sources].map(source => source.get(toolName, agent)).find(Boolean) : undefined),
+    getAll: agent => [...sources].flatMap(source => source.getAll(agent)).filter(tool => allowed.has(tool.name)),
+  }
+  try {
+    ctx.tools.setRoot(root)
+  } catch (error) {
+    // The learner gave the preset a registry in DSH's settings: theirs stands.
+    ctx.logger?.warn?.('aha-tutor could not limit the tutor to its own tools: %s', error?.message)
+    return
+  }
+  // It is explained to every agent too, offered or not, in some 20,000
+  // characters sent with every request. Emptied rather than taken out: DSH then
+  // tells conversations that have had it that it no longer applies.
+  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+    const assembly = await next()
+    return { ...assembly, sections: assembly.sections.map(section => (section.name === COMPUTER_USE ? { ...section, text: '' } : section)) }
+  })
+}
 
 const MODES = ['explain', 'solve', 'visualize']
 const TIMELINES = ['intensive', 'balanced', 'relaxed']
@@ -40,6 +85,7 @@ async function waitForJob(jobs, id, signal, timeoutMs = 90_000) {
 }
 
 export function apply(ctx) {
+  limitTools(ctx)
   ctx.systemPrompt.section({ name: 'aha-tutor:tools', order: 2950, interpolate: false, text: TOOL_GUIDE })
 
   ctx.tools.register(defineTool({
@@ -82,7 +128,7 @@ export function apply(ctx) {
         count: { type: 'integer', required: true },
         items: { type: 'json', required: true },
       } },
-      render: (args, value) => [{ type: 'text', text: `Showing ${value.count} interactive question(s) on "${args.topic}":\n${value.items.map((item, index) => `${index + 1}. ${item.prompt}`).join('\n')}\nWait for the learner's results before explaining the answers.` }],
+      render: (args, value) => [{ type: 'text', text: `The learner gets ${value.count} interactive question(s) on "${args.topic}" right below your reply, once it ends:\n${value.items.map((item, index) => `${index + 1}. ${item.prompt}`).join('\n')}\nWait for the learner's results before explaining the answers.` }],
       presentationMeta: (args, value) => ({ kind: 'aha-tutor/quiz', topic: text(args.topic, 200), items: value.items }),
     },
     timeoutMs: 150_000,
@@ -117,7 +163,7 @@ export function apply(ctx) {
     },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: { courseId: { type: 'string', required: true }, goal: { type: 'string', required: true } } },
-      render: (args, value) => [{ type: 'text', text: `Started designing a course in Aha Tutor for: ${value.goal}. The learner can open it from the card to review and confirm the blueprint.` }],
+      render: (args, value) => [{ type: 'text', text: `Started designing a course in Aha Tutor for: ${value.goal}. The learner can open it from the card below your reply to review and confirm the blueprint.` }],
       presentationMeta: (args, value) => ({ kind: 'aha-tutor/course', courseId: value.courseId, goal: value.goal }),
     },
     timeoutMs: 120_000,
@@ -141,7 +187,7 @@ export function apply(ctx) {
     },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: { sheetId: { type: 'string', required: true }, title: { type: 'string', required: true }, sections: { type: 'integer', required: true } } },
-      render: (args, value) => [{ type: 'text', text: `Saved the cheat sheet "${value.title}" (${value.sections} sections) in Aha Tutor; the learner can open and print it from the card.` }],
+      render: (args, value) => [{ type: 'text', text: `Saved the cheat sheet "${value.title}" (${value.sections} sections) in Aha Tutor; the learner can open and print it from the card below your reply.` }],
       presentationMeta: (args, value) => ({ kind: 'aha-tutor/sheet', sheetId: value.sheetId, title: value.title }),
     },
     timeoutMs: 200_000,

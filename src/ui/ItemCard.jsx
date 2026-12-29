@@ -5,7 +5,7 @@ import { isPictureFile, QUESTION_PICTURES } from '../core/pictures.js'
 import { ErrorLine } from './components.jsx'
 import { useApp } from './hooks.js'
 import { Icon } from './icons.jsx'
-import { canTakeBack, fixedLines, ITEM_VERDICT_KEYS } from './item-check.js'
+import { blankResponse, canTakeBack, fixedLines, ITEM_VERDICT_KEYS } from './item-check.js'
 import { RichText } from './markdown.jsx'
 import { PictureChips, TurnPictures, unusableAlone, useFileDrop, usePictureUploads } from './pictures.jsx'
 import { plotSvg } from './plot.js'
@@ -13,9 +13,6 @@ import { sanitizeSvg } from './sanitize.js'
 import { VoiceButton } from './VoiceButton.jsx'
 
 const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'confGuess']]
-
-// A question before anything is put in.
-const blankResponse = item => (item.kind === 'order' ? item.options.map(option => option.id) : item.kind === 'multi' ? [] : '')
 
 // One question. onResult({ score, correct, confidence, timeMs, hintsUsed,
 // errorTag, misconception, response, given }) fires once when the answer is

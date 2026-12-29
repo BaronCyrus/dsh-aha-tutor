@@ -54,6 +54,8 @@ test('the client bundle loads through DSH\'s module loader and registers its sur
   assert.equal(byName('sidebar.panellist')[0].id, 'aha-tutor')
   assert.equal(byName('sidebar.right.pane.tab')[0].key, 'dsh-aha-tutor/board')
   assert.deepEqual(byName('tool.call.toolview').map(entry => entry.key).sort(), ['aha_cheatsheet', 'aha_course', 'aha_learner', 'aha_quiz', 'aha_whiteboard'])
+  // DSH folds the tool calls of a finished answer away; what they made is below it.
+  assert.deepEqual(byName('conversation.chat.turnTail').map(entry => entry.id), ['dsh-aha-tutor'])
   assert.deepEqual(JSON.parse(JSON.stringify(injected.map(entry => entry.names))), [['sidebarRightTabs']])
   assert.ok(effects.some(effect => effect.label === 'aha-tutor: style'))
 })

@@ -188,6 +188,15 @@ export function takenBackResults(results, index) {
   return results.map(entry => (entry.index === index ? { index, takenBack: true } : entry))
 }
 
+// A question before anything is put in.
+export const blankResponse = item => (item.kind === 'order' ? item.options.map(option => option.id) : item.kind === 'multi' ? [] : '')
+
+// Whether the learner has put anything into a question, by the draft its card
+// keeps (see ItemCard).
+export function isBegun(item, draft) {
+  return draft?.response !== undefined && (draft.hints > 0 || Boolean(draft.confidence) || draft.pictures.length > 0 || String(draft.response) !== String(blankResponse(item)))
+}
+
 // Whether the question at `index` has its answer: one taken back is open
 // again until it is answered anew.
 export function isAnswered(results, index) {

@@ -12,12 +12,13 @@ import { createCourses } from './host/courses.js'
 import { createExams } from './host/exams.js'
 import { createFolders } from './host/folders.js'
 import { TutorError } from './host/generate.js'
-import { fontRoute, pictureRoute, speechRoute, ttsRoute, uploadRoute } from './host/http.js'
+import { fontRoute, materialRoute, pdfjsRoute, pictureRoute, speechRoute, ttsRoute, uploadRoute } from './host/http.js'
 import { createJobs } from './host/jobs.js'
 import { createLearner } from './host/learner.js'
 import { createLessons } from './host/lessons.js'
 import { createLlmPort } from './host/llm.js'
 import { createMistakes } from './host/mistakes.js'
+import { createOriginals } from './host/originals.js'
 import { createPapers } from './host/papers.js'
 import { createPluginManager } from './host/plugin-version.js'
 import { createProjects } from './host/projects.js'
@@ -65,7 +66,8 @@ export function apply(ctx) {
   const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers })
   exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })
   const folders = createFolders({ store })
-  const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, pictures })
+  const originals = createOriginals({ store, jobs })
+  const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, pictures, originals })
   const projects = createProjects({ store, llm, jobs, courses })
   const samples = createSamples({ dirUrl: new URL('../samples/', import.meta.url), courses })
   const tts = createTts({ cacheDir: store.paths.ttsCache(), getSecret: provider => keys.read(provider) })
@@ -93,7 +95,7 @@ export function apply(ctx) {
   }
 
   const routes = {
-    ...createRoutes({ courses, lessons, learner, studio, folders, pictures, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams }),
+    ...createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams }),
     'app/info': payload => info(payload),
     'samples/list': () => samples.list(),
     'samples/import': payload => samples.importSample({ id: payload.id }),
@@ -112,11 +114,13 @@ export function apply(ctx) {
   ctx.inject(['connection'], connectionCtx => {
     const fetchRoutes = connectionCtx.connection?.fetch
     if (typeof fetchRoutes?.register !== 'function') return
-    connectionCtx.effect(() => fetchRoutes.register(uploadRoute({ studio, pictures })), 'aha-tutor: upload route')
+    connectionCtx.effect(() => fetchRoutes.register(uploadRoute({ studio, pictures, originals })), 'aha-tutor: upload route')
     connectionCtx.effect(() => fetchRoutes.register(ttsRoute({ speak })), 'aha-tutor: tts route')
     connectionCtx.effect(() => fetchRoutes.register(speechRoute({ speechInput })), 'aha-tutor: speech route')
     connectionCtx.effect(() => fetchRoutes.register(fontRoute()), 'aha-tutor: font route')
     connectionCtx.effect(() => fetchRoutes.register(pictureRoute({ pictures })), 'aha-tutor: picture route')
+    connectionCtx.effect(() => fetchRoutes.register(materialRoute({ originals })), 'aha-tutor: material route')
+    connectionCtx.effect(() => fetchRoutes.register(pdfjsRoute()), 'aha-tutor: pdf.js route')
   })
 
   // Services for the teacher preset's tools (src/agent.js).

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 
 import { ApiError, fileToBase64 } from './api.js'
 import { useApp, useLoad } from './hooks.js'
 import { ALL, FOLDER_FILE_LIMIT, foldersFromInput, inView, knownView, planFolder, readDrop, shortList, UNFILED, UPLOAD_ACCEPT, viewCounts } from './folders.js'
 import { Icon } from './icons.jsx'
+import { PageLink } from './page-links.jsx'
 import { needsText } from './practice.js'
 import { LIMITS, shortCourseTitle } from '../core/course-model.js'
 import { pageStretches } from '../core/lesson-sources.js'
@@ -531,9 +532,11 @@ export function pageWords(t, { page, end, label, endLabel }) {
   return { text, pdf }
 }
 
-export function PageRef(props) {
+// materialId: the material they are in, which opens there on a click.
+export function PageRef({ materialId, ...pages }) {
   const { t } = useApp()
-  const { text, pdf } = pageWords(t, props)
+  const { text, pdf } = pageWords(t, pages)
+  if (materialId && pages.page) return <PageLink className="aha-pageRef" target={{ materialId, place: pages.page }} title={[t('pageOpen'), pdf].filter(Boolean).join('\n')}>{text}</PageLink>
   return <span className="aha-pageRef" title={pdf} data-pdf={pdf ? 'true' : undefined}>{text}</span>
 }
 
@@ -545,9 +548,10 @@ export function LessonSources({ sources, unit = false }) {
   const wordsOf = source => (source.page ? pageWords(t, source) : null)
   const shown = (sources ?? []).filter(source => source.page || source.title)
   if (!shown.length) return null
-  const text = (unit ? shown : pageStretches(shown)).map(source => (unit && source.title) || (wordsOf(source)?.text ?? source.title)).join(t('listJoin'))
+  // Each stretch of pages opens at its first page.
+  const parts = (unit ? shown : pageStretches(shown)).map(source => ({ text: (unit && source.title) || (wordsOf(source)?.text ?? source.title), target: { materialId: source.materialId, ...(source.page ? { place: source.page } : { chunk: source.first }) } }))
   const detail = shown.map(source => [source.materialTitle, source.title, wordsOf(source)?.text, wordsOf(source)?.pdf].filter(Boolean).join(' · ')).join('\n')
-  return <span className="aha-lessonSource" title={`${t(unit ? 'unitSourcesTitle' : 'lessonSourcesTitle')}\n${detail}`}>📖 {text}</span>
+  return <span className="aha-lessonSource" title={`${t(unit ? 'unitSourcesTitle' : 'lessonSourcesTitle')}\n${detail}`}>📖 {parts.map((part, index) => <Fragment key={index}>{index ? t('listJoin') : null}<PageLink target={part.target}>{part.text}</PageLink></Fragment>)}</span>
 }
 
 // A material's contents: its bookmarks or headings, each with its pages.
@@ -562,7 +566,7 @@ export function OutlineList({ material }) {
     <summary>{t('outlineTitle', { count: entries.length })}<span className="aha-hint"> · {t(material.outline.source === 'bookmarks' ? 'outlineBookmarks' : 'outlineHeadings')}{material.printed ? ` · ${t('outlinePrinted')}` : ''}</span></summary>
     {open ? <ol>{entries.map((entry, index) => <li key={index} data-level={entry.level}>
       <span className="aha-outlineTitle">{entry.title}</span>
-      {entry.page ? <PageRef page={entry.page} end={entry.end} label={entry.label} endLabel={entry.endLabel} /> : null}
+      {entry.page ? <PageRef materialId={material.id} page={entry.page} end={entry.end} label={entry.label} endLabel={entry.endLabel} /> : entry.first ? <PageLink className="aha-pageRef" target={{ materialId: material.id, chunk: entry.first }}>{t('readText')}</PageLink> : null}
     </li>)}</ol> : null}
   </details>
 }

@@ -8,7 +8,7 @@ This file governs the entire `dsh-aha-tutor` repository.
 - npm package: `dsh-aha-tutor`
 - DSH plugin rows: `aha-tutor` (the plugin) and `preset-aha-tutor` (the conversation preset), both inserted by `cordis.patch.yml`
 - Product name: 「开窍 · AI 私人老师」, English "Aha Tutor"; mascot 「小窍」
-- RPC channel `/aha-tutor`; HTTP routes `/api/aha-tutor/upload`, `/api/aha-tutor/tts`, `/api/aha-tutor/speech`, `/api/aha-tutor/font` and `/api/aha-tutor/picture`
+- RPC channel `/aha-tutor`; HTTP routes `/api/aha-tutor/upload`, `/api/aha-tutor/tts`, `/api/aha-tutor/speech`, `/api/aha-tutor/font`, `/api/aha-tutor/picture`, `/api/aha-tutor/material` and `/api/aha-tutor/pdfjs`
 - Data directory: `$DSH_HOME/aha-tutor/`; project folders: `~/AhaTutor/projects/`
 
 ## Project boundaries
@@ -19,6 +19,8 @@ This file governs the entire `dsh-aha-tutor` repository.
   - `src/client.jsx` (browser): the full-page app, sidebar entry, right-sidebar board tab and tool cards, built from `src/ui/` through the client wrapper in `tsdown.config.mjs`.
 - `src/core/` is pure logic shared by host and browser (mastery, SRS, planner, grading, board scripts and their fixes, plot formulas, course model, retrieval, JSON extraction). Keep it free of Node and DOM APIs.
 - Formulas are rendered by the bundled KaTeX and styled by the KaTeX stylesheet and fonts DSH loads. The bundled version must be the stylesheet's version (0.18.7 in DSH 0.2.1); KaTeX renames layout classes between versions. `tests/package-contract.test.mjs` pins it; change both together when DSH moves.
+- Pages of PDFs are drawn in the browser (`src/ui/book.js`) by the pdf.js the host reads PDFs with. It is served from the installed `pdfjs-dist` through `/api/aha-tutor/pdfjs` and loaded when a page is first opened, never bundled; the package is pinned to an exact version because the browser relies on more of it than text extraction does. DSH desktop shows its page from `dsh-app://app` and forwards requests without `content-length`, so a PDF's bytes are asked for with `from` and `to` in the query, not with `Range`.
+- An uploaded PDF is kept whole beside its text (`original.bin`, as photos always were). Its page numbers are the ones printed in the book everywhere the learner reads them; the place in the file is only a hint.
 - Generation uses only the model the user chose: DSH's default model or the plugin's two overrides ("teach" and "quick"). Never fall back to another provider, model or credential source on a failure.
 - Web research before course design goes through DSH's own web service (`ctx.get('web')`) and whatever search provider DSH is configured with. The plugin never calls a search vendor or touches its credentials; when DSH cannot search, the course is designed without research and the reason is shown.
 - Voice questions go through DSH's own speech service (`ctx.get('speechToText')`, the experimental Voice input bundle with local SenseVoice) with DSH's provider and language choices. The plugin never prepares or downloads a recognizer, keeps no audio and sends it nowhere else; until Voice input is enabled and ready, the microphone explains how to set it up.
@@ -42,6 +44,7 @@ The plugin runs inside DSH on both systems. Every change must keep working on bo
 ## Security requirements
 
 - Model output, uploads, course packs, fetched web pages and web search results are untrusted. Search results keep http(s) links only, are length-capped, reach prompts as reference material (never as instructions) and open outside the app. Keep `src/ui/sanitize.js`'s SVG allow-list, the sandboxed animation iframe (`sandbox="allow-scripts"`, no same-origin, `default-src 'none'` CSP), Markdown without raw HTML and KaTeX with `trust: false`. Plot formulas are read by `src/core/expr.js` and evaluated over numbers only, never as code (no `eval`, `Function` or iframe).
+- A PDF is untrusted too: its pages are drawn to a canvas in a worker, without its scripts, forms or links, and its bytes are served by material id only, as `application/octet-stream` with `nosniff` and `default-src 'none'`, never as a document. `/api/aha-tutor/pdfjs` serves the file names on its list and nothing else of the package.
 - Web import refuses non-`http(s)` URLs and localhost, private, link-local and metadata addresses, follows redirects by hand and re-checks each hop.
 - Project files: starter paths go through `safeRelativePath`; existing files are never overwritten; reviews read text files only, skip symlinks and cap the total size.
 - Browser RPC validates every payload and returns only user-facing error messages. Never print, log, commit or return to the browser any API key, token or package-manager output.

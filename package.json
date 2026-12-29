@@ -95,7 +95,7 @@
     "jszip": "^3.10.2",
     "linkedom": "^0.18.13",
     "mammoth": "^1.13.0",
-    "pdfjs-dist": "^6.4.299"
+    "pdfjs-dist": "6.4.299"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.0.5",

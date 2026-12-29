@@ -21,7 +21,7 @@ importers:
         specifier: ^1.13.0
         version: 1.13.0
       pdfjs-dist:
-        specifier: ^6.4.299
+        specifier: 6.4.299
         version: 6.4.299
     devDependencies:
       '@deepseek-ai/cordis':

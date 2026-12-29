@@ -74,7 +74,8 @@ export function ExplainLayer({ request, record = null, title, language, explaine
           <ErrorLine error={error} />
           <div><button type="button" className="aha-btn" onClick={() => setAttempt(value => value + 1)}>{t('retry')}</button></div>
         </div> : session ? <Classroom key={session.threadId} scope={{ kind: 'thread', id: session.threadId, turn: 0 }} title={title ? <Inline text={title} /> : null} steps={session.steps} stream={session.stream}
-          language={session.language ?? language} recordChecks={Boolean(record?.courseId)} checkRecord={record} tour={false} talkKey={false} /> : <Spinner />}
+          language={session.language ?? language} recordChecks={Boolean(record?.courseId)} checkRecord={record} tour={false} talkKey={false}
+          booksOf={record?.courseId ? { kind: 'course', courseId: record.courseId, ...(record.lessonId ? { lessonId: record.lessonId } : {}) } : null} /> : <Spinner />}
       </div>
     </div>
   </div>

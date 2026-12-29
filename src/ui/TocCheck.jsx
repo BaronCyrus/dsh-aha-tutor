@@ -102,7 +102,7 @@ function TocList({ coverage, named, all, writing, locked, full, onLesson, onFill
             const large = !section.chapter && section.inside > 1
             return <li key={section.n} data-inside={section.chapter ? 'true' : undefined}>
               <span className="aha-tocName">
-                <span>{taught ? <span className="aha-ok" aria-label={t('tocTaught')}>✓ </span> : null}{section.title}{section.page ? <> <PageRef page={section.page} end={section.end} label={section.label} endLabel={section.endLabel} /></> : null}{section.optional ? <> <span className="aha-tag">{t('tocOptional')}</span></> : null}</span>
+                <span>{taught ? <span className="aha-ok" aria-label={t('tocTaught')}>✓ </span> : null}{section.title}{section.page ? <> <PageRef materialId={coverage.id} page={section.page} end={section.end} label={section.label} endLabel={section.endLabel} /></> : null}{section.optional ? <> <span className="aha-tag">{t('tocOptional')}</span></> : null}</span>
                 {taught ? <small className="aha-hint">{section.lessons.map(lesson => lesson.title).join(t('listJoin'))}</small> : null}
               </span>
               {taught ? null : busy ? <Spinner label={t('tocWriting')} /> : tools(section.title, { chapter: large, onAdd: () => (large ? onFill(refs([section])) : onLesson(coverage.id, section)), skip: [section] })}

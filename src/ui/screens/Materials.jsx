@@ -5,6 +5,8 @@ import { MATERIAL_REMOVE_BATCH } from '../../core/library.js'
 import { Confirm, courseName, describeMaterial, Empty, ErrorLine, FolderBar, Modal, MoreMenu, OutlineList, PageRef, readingNotes, Spinner, StudyJobLine, UploadZone } from '../components.jsx'
 import { ALL, inView, knownView, UNFILED, usageOf } from '../folders.js'
 import { useApp, useJob, useLoad, usePersistentState } from '../hooks.js'
+import { AttachOriginal, fileSize } from '../originals.jsx'
+import { PageLink } from '../page-links.jsx'
 
 const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 
@@ -55,6 +57,16 @@ function FolderName({ folder, onDone, onCancel }) {
   </Modal>
 }
 
+// Opens a material at its beginning: its pages, or the text read from it. A
+// PDF from before its file was kept can be given it back.
+function LookInside({ material, onError, onChange }) {
+  const { t } = useApp()
+  return <>
+    <PageLink className="aha-btn" data-size="sm" target={{ materialId: material.id, place: 1 }}>{t(material.kind === 'image' ? 'photoOpen' : material.original ? 'pageOpen' : 'readText')}</PageLink>
+    {material.pages && !material.original ? <AttachOriginal id={material.id} kind="ghost" onError={onError} onDone={onChange} /> : null}
+  </>
+}
+
 export function MaterialsScreen() {
   const { api, t, navigate, toast } = useApp()
   const materials = useLoad(() => api.call('material/list'), [])
@@ -75,6 +87,8 @@ export function MaterialsScreen() {
   const [deleting, setDeleting] = useState(false)
   const [naming, setNaming] = useState(null)
   const [dropping, setDropping] = useState(null)
+  // The PDF whose file (not its text) is about to be deleted.
+  const [lightening, setLightening] = useState(null)
   const [tooMany, setTooMany] = useState(null)
   // Typing filters by title and topic; Enter searches the text of everything
   // in the view.
@@ -235,6 +249,20 @@ export function MaterialsScreen() {
     }
   }
 
+  // Its text and what was made from it stay; its pages can no longer be seen.
+  async function dropOriginal() {
+    const target = lightening
+    setLightening(null)
+    setError(null)
+    try {
+      await api.call('material/drop-original', { id: target.id })
+      toast(t('originalDropped', { size: fileSize(target.original.bytes) }))
+      materials.reload()
+    } catch (failure) {
+      setError(failure)
+    }
+  }
+
   // The title filter is on (the text search's results list every material).
   const filtering = Boolean(wanted) && !found
   const emptyText = inFolder.length ? t('libraryNoTitleMatch') : folder ? t('folderEmpty') : view === UNFILED && all.length ? t('unfiledEmpty') : t('noMaterials')
@@ -267,10 +295,13 @@ export function MaterialsScreen() {
         <b>{found.results.length ? t('libraryFound', { count: found.results.length }) : t('libraryNotFound', { query: found.query })}</b>
         <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => { setFound(null); setQuery('') }}>{t('close')}</button>
       </div>
-      {found.results.map((hit, index) => <button key={index} type="button" className="aha-libraryHit" onClick={() => setFlash(hit.materialId)}>
-        <span className="aha-libraryHitWhere"><b>{hit.title}</b>{hit.page ? <> · <PageRef page={hit.page} label={hit.label ?? undefined} /></> : hit.slide ? ` · ${t('slideN', { slide: hit.slide })}` : ''}</span>
-        <span className="aha-libraryHitText"><Marked text={hit.snippet} query={found.query} /></span>
-      </button>)}
+      {found.results.map((hit, index) => <div key={index} className="aha-libraryHitRow">
+        <button type="button" className="aha-libraryHit" onClick={() => setFlash(hit.materialId)}>
+          <span className="aha-libraryHitWhere"><b>{hit.title}</b>{hit.page ? <> · <PageRef page={hit.page} label={hit.label ?? undefined} /></> : hit.slide ? ` · ${t('slideN', { slide: hit.slide })}` : ''}</span>
+          <span className="aha-libraryHitText"><Marked text={hit.snippet} query={found.query} /></span>
+        </button>
+        <PageLink className="aha-btn" data-size="sm" target={{ materialId: hit.materialId, ...(hit.page ? { place: hit.page } : { chunk: hit.chunk }), quote: hit.snippet }}>{t(hit.page ? 'pageOpen' : 'readText')}</PageLink>
+      </div>)}
     </section> : null}
     <ErrorLine error={error ?? materials.error ?? folderList.error} />
     {materials.loading && !materials.value ? <Spinner label={t('loading')} /> : shown.length ? <div className="aha-col">
@@ -278,13 +309,14 @@ export function MaterialsScreen() {
         <div className="aha-spread" style={{ alignItems: 'flex-start' }}>
           <div className="aha-col" style={{ gap: 2, flex: 1, minWidth: 'min(220px, 100%)' }}>
             <b>{material.title}</b>
-            <span className="aha-hint">{describeMaterial(material, t)}</span>
+            <span className="aha-hint">{describeMaterial(material, t)}{material.original ? ` · ${t('originalSize', { size: fileSize(material.original.bytes) })}` : ''}</span>
           </div>
           <div className="aha-row" style={{ gap: 6 }}>
             {folders.length ? <select className="aha-select aha-moveFolder" value={material.folderId ?? ''} aria-label={t('moveToFolder')} title={t('moveToFolder')} onChange={event => move(material, event.currentTarget.value || null)}>
               <option value="">{t('foldersUnfiled')}</option>
               {folders.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select> : null}
+            {material.original ? <MoreMenu items={[{ label: t('originalDrop'), danger: true, onSelect: () => setLightening(material) }]} /> : null}
             <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" disabled={checking || deleting} onClick={() => askRemove([material], 'one')}>{t('delete')}</button>
           </div>
         </div>
@@ -295,13 +327,15 @@ export function MaterialsScreen() {
         {material.kind !== 'image' || material.chars > 0 ? <div className="aha-row" style={{ gap: 6 }}>
           {[['course', 'makeCourse'], ['sheet', 'makeSheet'], ['cards', 'makeCards'], ['notes', 'makeNotes'], ['quiz', 'makeQuiz']].map(([kind, label]) => <button key={kind} type="button" className="aha-btn" data-size="sm" data-kind={kind === 'course' ? 'primary' : undefined} disabled={Boolean(busy)} onClick={() => make(kind, material)}>{busy === `${kind}:${material.id}` ? <span className="aha-spinner" /> : null}{t(label)}</button>)}
           <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('item', { kind: 'digest', materialId: material.id })}>{t('digest')}</button>
-        </div> : <p className="aha-hint">{t('imageNeedsVision')}</p>}
+          <LookInside material={material} onError={setError} onChange={materials.reload} />
+        </div> : <><p className="aha-hint">{t('imageNeedsVision')}</p><div className="aha-row" style={{ gap: 6 }}><LookInside material={material} onError={setError} onChange={materials.reload} /></div></>}
         {busy?.endsWith(`:${material.id}`) && !busy.startsWith('course:') ? <StudyJobLine kind={busy.split(':')[0]} job={job} /> : null}
       </div>)}
     </div> : <Empty>{emptyText}</Empty>}
     {removing ? <Confirm danger busy={deleting}
       text={removing.scope === 'one' ? `${t('delete')}「${removing.materials[0].title}」?` : t(removing.scope === 'all' ? 'unfiledDeleteAllConfirm' : 'unfiledDeleteShownConfirm', { count: removing.materials.length })}
       detail={inUseText(removing, t)} onCancel={() => setRemoving(null)} onConfirm={remove} /> : null}
+    {lightening ? <Confirm danger text={t('originalDropConfirm', { title: lightening.title, size: fileSize(lightening.original.bytes) })} detail={t('originalDropDetail')} onCancel={() => setLightening(null)} onConfirm={dropOriginal} /> : null}
     {naming ? <FolderName folder={naming.folder} onCancel={() => setNaming(null)} onDone={made => { setNaming(null); folderList.reload(); if (!naming.folder) show(made.id) }} /> : null}
     {dropping ? <Confirm danger text={t('folderDeleteConfirm', { name: dropping.name, count: inView(all, dropping.id).length })} onCancel={() => setDropping(null)} onConfirm={dropFolder} /> : null}
     {tooMany ? <Confirm text={t('folderCourseTooMany', { count: inFolder.length, max: LIMITS.materials })} onCancel={() => setTooMany(null)} onConfirm={() => folderCourse(true)} /> : null}

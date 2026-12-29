@@ -94,6 +94,36 @@ function scopeOf(payload) {
   throw new TutorError('invalid', 'Invalid board scope')
 }
 
+// Whose materials a page is looked for in: a course's (with the pages one of
+// its lessons teaches from first), an instant-help thread's, or some of the
+// library's.
+function pageScope(payload) {
+  const scope = payload?.scope ?? {}
+  if (scope.kind === 'thread') return { kind: 'thread', id: need(scope, 'id', 'thd'), ...(scope.jobId ? { jobId: need(scope, 'jobId', 'job') } : {}) }
+  if (scope.kind === 'materials') return { kind: 'materials', ids: idList(scope.ids, 'mat') }
+  if (scope.kind === 'course' || scope.kind === 'lesson') return { kind: 'course', courseId: need(scope, 'courseId', 'crs'), ...(scope.lessonId ? { lessonId: need(scope, 'lessonId', 'les') } : {}) }
+  throw new TutorError('invalid', 'Invalid scope')
+}
+
+function placeNumber(value) {
+  if (!Number.isInteger(value) || value < 1 || value > 1_000_000) throw new TutorError('invalid', 'Invalid page')
+  return value
+}
+
+// A picture of the page the learner is looking at, as base64 JPEG. One that
+// is too large or not a JPEG is left out: the page's text still goes along.
+const PAGE_PICTURE_MAX = 4_000_000
+function pagePicture(value) {
+  return typeof value === 'string' && value.startsWith('/9j/') && value.length <= PAGE_PICTURE_MAX && /^[a-z0-9+/]+={0,2}$/iu.test(value) ? { image: value } : {}
+}
+
+// The page beside the board when a hand is raised.
+function openPage(payload) {
+  const page = payload?.page
+  if (page === undefined || page === null) return undefined
+  return { materialId: need(page, 'materialId', 'mat'), place: placeNumber(page.place), ...pagePicture(page.image) }
+}
+
 // The step a learner challenges: one of the board's own steps, a step of an
 // answer kept with the lesson, or a step the classroom holds itself (checked
 // op by op by the service).
@@ -192,7 +222,7 @@ function folderOf(payload, key = 'folderId') {
   return payload?.[key] === null || payload?.[key] === undefined ? null : need(payload, key, 'fld')
 }
 
-export function createRoutes({ courses, lessons, learner, studio, folders, pictures, projects, jobs, settings, tts, plugin, info, speechInput, exams }) {
+export function createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams }) {
   return {
     'app/info': () => info(),
 
@@ -237,7 +267,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     // the learner knows everything before it).
     'lesson/start-anyway': payload => lessons.startAnyway({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), all: payload.all === true }),
     'lesson/prepare': payload => lessons.prepare({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), force: payload.force === true, style: payload.style }),
-    'lesson/ask': payload => ({ job: lessons.ask({ scope: scopeOf(payload), stepIndex: payload.stepIndex, question: payload.question, anchorStepId: payload.anchorStepId }) }),
+    'lesson/ask': payload => ({ job: lessons.ask({ scope: scopeOf(payload), stepIndex: payload.stepIndex, question: payload.question, anchorStepId: payload.anchorStepId, page: openPage(payload) }) }),
     'lesson/reexplain': payload => ({ job: lessons.reexplain({ scope: scopeOf(payload), stepIndex: payload.stepIndex, style: STYLES.includes(payload.style) ? payload.style : 'example', anchorStepId: payload.anchorStepId }) }),
     'lesson/challenge': payload => ({ job: lessons.challenge({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, target: challengeTarget(payload), note: typeof payload.note === 'string' ? payload.note : '' }) }),
     'lesson/record': payload => lessons.record({
@@ -335,6 +365,16 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'material/remove': payload => studio.removeMaterial({ id: need(payload, 'id', 'mat') }),
     'material/remove-many': payload => studio.removeMaterials({ ids: removeList(payload.ids) }),
     'material/usage': () => courses.materialUsage(),
+    // Looking at the pages of a material (see host/originals.js): the books
+    // to look in, the page a lesson names, what there is to turn to, the
+    // text of a place, and the file itself, given back or deleted. base64
+    // here only on hosts without the HTTP upload route.
+    'material/books': payload => originals.books({ scope: pageScope(payload) }),
+    'material/locate': payload => originals.locate({ scope: pageScope(payload), name: String(payload.name ?? '').slice(0, 16) }),
+    'material/places': payload => originals.places({ id: need(payload, 'id', 'mat') }),
+    'material/place-text': payload => originals.placeText({ id: need(payload, 'id', 'mat'), place: placeNumber(payload.place) }),
+    'material/attach-original': payload => ({ job: originals.attach({ id: need(payload, 'id', 'mat'), base64: payload.base64 }) }),
+    'material/drop-original': payload => originals.drop({ id: need(payload, 'id', 'mat') }),
     'material/move': payload => folders.move({ id: need(payload, 'id', 'mat'), folderId: folderOf(payload) }),
     'folder/list': () => folders.list(),
     'folder/create': payload => folders.create({ name: typeof payload.name === 'string' ? payload.name : '', reuse: payload.reuse === true }),

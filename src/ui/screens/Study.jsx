@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Empty, ErrorLine, errorText, JobProgress, MasteryNeeds, pageWords, Spinner } from '../components.jsx'
+import { PageLink, PageScope } from '../page-links.jsx'
 import { ApiError } from '../api.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { AfterWarmUp } from '../BeforeLesson.jsx'
@@ -85,7 +86,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
         }
         if (deckId) {
           const { item } = await api.call('items/get', { kind: 'decks', id: deckId })
-          if (live) setSet({ title: item.title, items: item.items ?? [], language: item.language, missing: item.missing })
+          if (live) setSet({ title: item.title, items: item.items ?? [], language: item.language, missing: item.missing, pages: { kind: 'materials', ids: item.materialIds ?? [] } })
           return
         }
         if (conceptId) {
@@ -304,16 +305,22 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
         <summary>{t('previousAnswerPictures')}</summary>
         <TurnPictures answer pictures={item.context.mistake.pictures} />
       </details> : null}
-      <div className="aha-card"><ItemCard key={`${index}`} item={item} language={set.language} allowPictures onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null}
+      <div className="aha-card"><PageScope scope={set.pages ?? contextPages(item.context)}><ItemCard key={`${index}`} item={item} language={set.language} allowPictures onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null}
         onExplain={itemSource(place, item) ? () => setExplaining(index) : undefined}
         onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null}
-        onTakeBack={() => takeBack(index)} takenBack={results.some(result => result.index === index && result.takenBack)} comesBack={!deckId} draft={draftOf(index)} /></div>
+        onTakeBack={() => takeBack(index)} takenBack={results.some(result => result.index === index && result.takenBack)} comesBack={!deckId} draft={draftOf(index)} /></PageScope></div>
       <p className="aha-hint">{t('keysHint')}</p>
     </> : <PracticeSummary set={set} stats={stats} context={context} after={after} needs={needs} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
       onRetry={mistakes || examId ? undefined : startOver} onNewSet={(unitId || conceptId) && !review && !deckId ? newSet : undefined} onNextRound={(mistakes || examId) && set.more ? nextRound : undefined} backTab={mistakes ? 'practice' : undefined} examId={review ? examId : undefined} onward={onward} />}
     {explainingNow ? <ExplainLayer key={`${round.current}:${explaining}`} request={explainingNow.request} record={explainingNow.record} title={shownItem(explaining).prompt.slice(0, 80)} language={set.language}
       explained={explained.current.get(explaining) ?? null} onStarted={value => explained.current.set(explaining, value)} onClose={() => setExplaining(null)} /> : null}
   </div>
+}
+
+// Where the pages a question names are: a review's questions come from
+// several courses, each with its own books.
+function contextPages(context) {
+  return context?.courseId ? { kind: 'course', courseId: context.courseId, ...(context.lessonId ? { lessonId: context.lessonId } : {}) } : undefined
 }
 
 // A question a check fixed, with where the round's question came from (a
@@ -425,7 +432,7 @@ export function CardsScreen({ courseId, unitId, deckId }) {
         if (deckId) {
           const { item } = await api.call('items/get', { kind: 'decks', id: deckId })
           // A deck of a whole book is learned in rounds of 40.
-          next = { title: t('cardsTitle'), cards: item.cards, order: studyOrder(item).slice(0, 40), total: item.cards.length, missing: item.missing }
+          next = { title: t('cardsTitle'), cards: item.cards, order: studyOrder(item).slice(0, 40), total: item.cards.length, missing: item.missing, pages: { kind: 'materials', ids: item.materialIds ?? [] } }
         } else if (unitId) {
           const first = await api.call('unit/cards', { courseId, unitId })
           const { deck, unit } = first.job ? await job.run(null, null, { existing: first.job }) : first
@@ -491,10 +498,10 @@ export function CardsScreen({ courseId, unitId, deckId }) {
     <PartsMissing parts={view.missing} />
     {current ? <>
       <div className="aha-flash" data-flipped={flipped} onClick={() => setFlipped(value => !value)} role="button" tabIndex={0} onKeyDown={event => { if (event.key === ' ' || event.key === 'Enter') setFlipped(value => !value) }}>
-        <div className="aha-flashInner">
+        <div className="aha-flashInner"><PageScope scope={view.pages}>
           <div className="aha-flashFace"><RichText text={current.front} /></div>
           <div className="aha-flashFace aha-flashBack"><RichText text={current.back} /></div>
-        </div>
+        </PageScope></div>
       </div>
       <p className="aha-hint" style={{ textAlign: 'center' }}>{[where, current.tag, t('flip')].filter(Boolean).join(' · ')}</p>
       {flipped ? <div className="aha-row" style={{ justifyContent: 'center' }}>
@@ -600,23 +607,25 @@ export function SheetScreen({ courseId, unitId, sheetId }) {
 
 // A cheat sheet's citation, shown only once checked: the page as printed
 // (or the section of a material without pages), with the words it quotes
-// and the PDF page on hover.
+// and the PDF page on hover. It opens there, with the quote marked.
 function SheetCite({ cite }) {
   const { t } = useApp()
   if (cite?.verified !== true) return null
   const words = cite.page ? pageWords(t, { page: cite.pdf, label: cite.page }) : null
   const title = [cite.quote ? t('citeQuote', { quote: cite.quote }) : '', words?.pdf ?? ''].filter(Boolean).join('\n')
-  return <span className="aha-cite" title={title || undefined} data-quote={cite.quote ? 'true' : undefined}>({words?.text ?? `§ ${cite.section}`}{cite.source ? ` · ${cite.source}` : ''})</span>
+  const target = cite.materialId ? { materialId: cite.materialId, ...(cite.pdf ? { place: cite.pdf } : { section: cite.section }), ...(cite.quote ? { quote: cite.quote } : {}) } : null
+  return <span className="aha-cite" title={title || undefined} data-quote={cite.quote ? 'true' : undefined}>(<PageLink target={target}>{words?.text ?? `§ ${cite.section}`}</PageLink>{cite.source ? ` · ${cite.source}` : ''})</span>
 }
 
 // The pages a digest gives ("12–18", checked when it was written), with
-// their place in the PDF on hover.
-function DigestPages({ pages, pdf }) {
+// their place in the PDF on hover. They open at the first one.
+function DigestPages({ pages, pdf, materialId }) {
   const { t } = useApp()
   const [from, to] = String(pages ?? '').split('–')
   if (!/\d/u.test(from ?? '')) return null
   const words = pageWords(t, { page: pdf?.[0] ?? from, end: to ? pdf?.[1] ?? to : undefined, label: from, endLabel: to })
-  return <span className="aha-cite" title={words.pdf}>({words.text})</span>
+  const target = pdf?.[0] ? { materialId, place: pdf[0] } : { name: from, scope: { kind: 'materials', ids: [materialId] } }
+  return <span className="aha-cite" title={words.pdf}>(<PageLink target={target}>{words.text}</PageLink>)</span>
 }
 
 // ── notes, quizzes from the library, digests ───────────────────────────────
@@ -643,7 +652,7 @@ export function ItemScreen({ kind, id, materialId }) {
           return
         }
         const { item } = await api.call('items/get', { kind: 'sheets', id })
-        if (live) setState({ title: item.title, markdown: item.markdown })
+        if (live) setState({ title: item.title, markdown: item.markdown, materialIds: item.materialIds ?? [] })
       } catch (failure) {
         if (live) setError(failure)
       }
@@ -663,10 +672,10 @@ export function ItemScreen({ kind, id, materialId }) {
   }
   if (state.markdown !== undefined) return <div className="aha-page" style={{ maxWidth: 860 }}>
     <h2 className="aha-title">{state.title}</h2>
-    <div className="aha-card"><RichText text={state.markdown} /></div>
+    <div className="aha-card"><PageScope scope={{ kind: 'materials', ids: state.materialIds }}><RichText text={state.markdown} /></PageScope></div>
   </div>
   const digest = state.digest
-  return <div className="aha-page" style={{ maxWidth: 900 }}>
+  return <PageScope scope={{ kind: 'materials', ids: [materialId] }}><div className="aha-page" style={{ maxWidth: 900 }}>
     <h2 className="aha-title">{t('digestTitle')} · {state.title}</h2>
     {digest.missing?.length ? <div className="aha-row">
       <span className="aha-error">{t('digestMissing', { count: digest.missing.length, parts: digest.missing.join(', ') })}</span>
@@ -674,14 +683,14 @@ export function ItemScreen({ kind, id, materialId }) {
     </div> : null}
     <section className="aha-card"><b>{t('overview')}</b><RichText text={digest.overview} /></section>
     {digest.structure?.length ? <section className="aha-card"><b>{t('structure')}</b>{digest.structure.map((part, index) => <div key={index} className="aha-col" style={{ gap: 2 }}>
-      <div><b>{part.heading}</b><DigestPages pages={part.pages} pdf={part.pdf} /></div>
+      <div><b>{part.heading}</b><DigestPages materialId={materialId} pages={part.pages} pdf={part.pdf} /></div>
       <ul style={{ margin: 0 }}>{part.points.map((point, pointIndex) => <li key={pointIndex}><RichText text={point} compact /></li>)}</ul>
     </div>)}</section> : null}
     {digest.keyIdeas?.length ? <section className="aha-card"><b>{t('keyIdeas')}</b><ul style={{ margin: 0 }}>{digest.keyIdeas.map((idea, index) => <li key={index}><RichText text={idea} compact /></li>)}</ul></section> : null}
-    {digest.arguments?.length ? <section className="aha-card"><b>{t('arguments')}</b>{digest.arguments.map((argument, index) => <div key={index}><b>{argument.claim}</b><DigestPages pages={argument.page} pdf={argument.pdf} /><p className="aha-hint">{argument.support}</p></div>)}</section> : null}
+    {digest.arguments?.length ? <section className="aha-card"><b>{t('arguments')}</b>{digest.arguments.map((argument, index) => <div key={index}><b>{argument.claim}</b><DigestPages materialId={materialId} pages={argument.page} pdf={argument.pdf} /><p className="aha-hint">{argument.support}</p></div>)}</section> : null}
     {digest.glossary?.length ? <section className="aha-card"><b>{t('glossary')}</b>{digest.glossary.map((entry, index) => <div key={index}><b>{entry.term}</b>：{entry.meaning}</div>)}</section> : null}
     {digest.questions?.length ? <section className="aha-card"><b>{t('discussion')}</b><ol style={{ margin: 0 }}>{digest.questions.map((question, index) => <li key={index}>{question}</li>)}</ol></section> : null}
-  </div>
+  </div></PageScope>
 }
 
 export function Loading() {

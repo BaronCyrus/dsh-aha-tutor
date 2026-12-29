@@ -191,6 +191,16 @@ test('every endpoint the browser calls is routed on the host', async () => {
   assert.ok(called.size > 40)
 })
 
+test('pages are drawn by exactly the pdf.js the plugin was tested with', async () => {
+  // src/ui/book.js runs the installed package in the browser, and uses more
+  // of it than reading text does: a later version may have changed that.
+  const wanted = manifest.dependencies['pdfjs-dist']
+  assert.match(wanted, /^\d+\.\d+\.\d+$/u)
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  assert.equal(pdfjs.version, wanted)
+  for (const name of ['getDocument', 'PDFDataRangeTransport', 'PDFWorker', 'TextLayer', 'AnnotationMode']) assert.ok(pdfjs[name], name)
+})
+
 test('the bundled KaTeX matches the stylesheet DSH loads', async () => {
   // DSH 0.2.1 styles formulas with KaTeX 0.18.7's stylesheet; markup from
   // another KaTeX version uses class names that stylesheet does not know.

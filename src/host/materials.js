@@ -3,12 +3,13 @@
 // Supported: PDF, DOCX, PPTX, plain text / Markdown, web pages and images.
 // Text that is only in pictures (scanned pages, slides or documents made of
 // pictures, photos) is read by the learner's model when it can see images:
-// see `recognize` in ingestFile and recognize.js. Images are also kept for
-// vision-capable models.
+// see `recognize` in ingestFile and recognize.js. Photos and PDFs are also
+// kept as they are (see originals.js).
 
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
+import { fixCjkRadicals } from '../core/cjk.js'
 import { declaredLabels, finishOutline, flattenBookmarks, headingOutline, placeOutline, readPageNumbers, sectionOutline } from '../core/outline.js'
 import { pageImage } from './page-image.js'
 import { assertPublicHostname, createGuardedFetch } from './web-fetch.js'
@@ -86,25 +87,6 @@ export function decodeText(bytes) {
     }
   }
   return textValue.replace(/^﻿/u, '').replace(/\r\n?/gu, '\n')
-}
-
-// Some CJK fonts map common ideographs to look-alike radical code points
-// (⼒ for 力, ⻆ for 角). Kangxi radicals carry a compatibility mapping;
-// the simplified radicals supplement needs a table. Only these characters are
-// touched, so full-width punctuation stays as written.
-const RADICAL_SUPPLEMENT = Object.freeze({
-  '⺌': '小', '⺍': '小', '⺕': '彐', '⺟': '母', '⺠': '民', '⺮': '竹', '⺶': '羊', '⻁': '虎',
-  '⻄': '西', '⻅': '见', '⻆': '角', '⻈': '讠', '⻉': '贝', '⻊': '足', '⻋': '车', '⻓': '长',
-  '⻔': '门', '⻗': '雨', '⻘': '青', '⻙': '韦', '⻚': '页', '⻛': '风', '⻜': '飞', '⻝': '食',
-  '⻠': '饣', '⻢': '马', '⻣': '骨', '⻤': '鬼', '⻥': '鱼', '⻦': '鸟', '⻧': '卤', '⻨': '麦',
-  '⻩': '黄', '⻪': '黾', '⻫': '齐', '⻬': '齐', '⻭': '齿', '⻮': '齿', '⻯': '龙', '⻰': '龙',
-  '⻲': '龟', '⻳': '龟',
-})
-
-export function fixCjkRadicals(value) {
-  return String(value ?? '')
-    .replace(/[⼀-⿟]/gu, char => char.normalize('NFKC'))
-    .replace(/[⺀-⻿]/gu, char => RADICAL_SUPPLEMENT[char] ?? char)
 }
 
 function cleanText(value) {
@@ -345,10 +327,19 @@ export function pdfjsAssetUrls(root, { join: joinPath = join } = {}) {
   return { cMapUrl: `${joinPath(root, 'cmaps')}/`, standardFontDataUrl: `${joinPath(root, 'standard_fonts')}/`, wasmUrl: `${joinPath(root, 'wasm')}/` }
 }
 
-function pdfjsAssets() {
-  const require = createRequire(import.meta.url)
-  return pdfjsAssetUrls(dirname(require.resolve('pdfjs-dist/package.json')))
+// The installed pdf.js: the host reads PDFs with it, and the browser draws
+// their pages with the same one (see pdfjsRoute in http.js).
+export function pdfjsRoot() {
+  return dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
 }
+
+let pdfjsNumber
+export function pdfjsVersion() {
+  pdfjsNumber ??= String(createRequire(import.meta.url)('pdfjs-dist/package.json').version)
+  return pdfjsNumber
+}
+
+const pdfjsAssets = () => pdfjsAssetUrls(pdfjsRoot())
 
 // A page's text as lines, from pdf.js text items: { text, y, size }, y from
 // 0 at the bottom of the page to 1 at the top. A line ends where pdf.js marks
@@ -408,13 +399,7 @@ async function pdfOutline(doc, pages, running, labels) {
   return fromHeadings.length >= 2 ? { source: 'headings', entries: fromHeadings } : null
 }
 
-// Pages without text of their own (scans, photos, full-page figures) are
-// read as pictures with recognize (see readPictures). Each page keeps its
-// printed page number (`label`) when the PDF declares page labels or its
-// pages show their numbers, and running heads, feet and page numbers are
-// left out of the text. The outline comes from the bookmarks, or from the
-// headings on the pages.
-export async function extractPdf(bytes, { signal, recognize } = {}) {
+async function openPdf(bytes) {
   const pdfjs = await loadPdfjs()
   const { cMapUrl, standardFontDataUrl, wasmUrl } = pdfjsAssets()
   const task = pdfjs.getDocument({
@@ -431,13 +416,40 @@ export async function extractPdf(bytes, { signal, recognize } = {}) {
     useSystemFonts: false,
     verbosity: 0,
   })
-  let doc
   try {
-    doc = await task.promise
+    return { pdfjs, doc: await task.promise, close: () => Promise.resolve(task.destroy?.()).catch(() => undefined) }
   } catch (error) {
     if (error?.name === 'PasswordException') throw new MaterialError('encrypted', 'This PDF is password protected')
     throw new MaterialError('unreadable', 'This PDF could not be read')
   }
+}
+
+// How many pages a PDF has, and the text of those `pages(count)` picks:
+// { count, pages: [{ page, text }] }.
+export async function readPdfPages(bytes, { pages, signal } = {}) {
+  const { doc, close } = await openPdf(bytes)
+  try {
+    const read = []
+    for (const number of pages?.(doc.numPages) ?? []) {
+      signal?.throwIfAborted()
+      const page = await doc.getPage(number)
+      read.push({ page: number, text: pageLines((await page.getTextContent()).items, page.view).map(line => line.text).join('\n') })
+      page.cleanup()
+    }
+    return { count: doc.numPages, pages: read }
+  } finally {
+    await close()
+  }
+}
+
+// Pages without text of their own (scans, photos, full-page figures) are
+// read as pictures with recognize (see readPictures). Each page keeps its
+// printed page number (`label`) when the PDF declares page labels or its
+// pages show their numbers, and running heads, feet and page numbers are
+// left out of the text. The outline comes from the bookmarks, or from the
+// headings on the pages.
+export async function extractPdf(bytes, { signal, recognize } = {}) {
+  const { pdfjs, doc, close } = await openPdf(bytes)
   try {
     let title = ''
     try {
@@ -491,7 +503,7 @@ export async function extractPdf(bytes, { signal, recognize } = {}) {
     if (!chunks.length) throw read.error ?? new MaterialError('no-text', 'No text found in this PDF')
     return { title, pages: doc.numPages, chunks, ocr: read.note, labels, printed: labels ? (declared ? 'pdf' : 'pages') : null, outline }
   } finally {
-    await Promise.resolve(task.destroy?.()).catch(() => undefined)
+    await close()
   }
 }
 
@@ -711,7 +723,7 @@ export async function ingestUrl(address, { fetchImpl = pageFetch, signal, recogn
   if (bytes.length > MAX_PAGE_BYTES && !type.includes('pdf')) throw new MaterialError('page-too-large', 'The page is too large')
   if (type.includes('application/pdf') || bytes.subarray(0, 5).toString('latin1') === '%PDF-') {
     const result = await ingestFile({ name: `${url.pathname.split('/').pop() || 'page'}.pdf`, bytes, signal, recognize })
-    return { ...result, kind: 'url', url: url.href }
+    return { ...result, kind: 'url', url: url.href, bytes }
   }
   if (type.startsWith('text/plain')) {
     const result = extractPlain(bytes, 'text')

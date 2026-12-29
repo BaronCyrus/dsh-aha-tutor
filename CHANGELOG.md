@@ -2,6 +2,17 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **See the textbook page beside the board.** A page number opens the page it names, as it looks in your PDF: click 「第 12 页」 above the board, on it, in the captions, in a check or in the transcript. The side column then shows 「教材原页」 instead of the transcript, the divider between the board and the page can be dragged, and the lesson goes on meanwhile. In a narrow window the page covers the board, so the lesson pauses.
+- The open page follows the teacher: when a page is named, it turns there. Once you turn a page yourself it stays, until you choose 「回到老师讲的页」. You can type a page number (the one printed on the page), zoom, and select text to copy.
+- **Ask about what you are looking at.** With a page open, a raised hand takes it along: its text and, when the model can see images, its picture, so 「这个图是什么意思」 needs no explaining. The chip above the question box says which page goes with it and can be taken off. The question remembers its page.
+- **Page numbers open everywhere else too**, in a layer over the page: in a course's outline, 对照教材, handouts, notes, digests, flashcards, practice questions and their explanations. A cheat sheet's source opens with the quoted sentence marked, and so does what you find with 搜正文 in the library. Every material in the library has 「看原页」 or 「看原文」. Word, PowerPoint, Markdown and web pages have no pages to show, so they open as the text that was read from them.
+- **PDFs keep their file from now on**, which takes as much disk space as the PDF. The library says how much, and 「只删原件」 under ⋯ deletes the file alone: its text and the courses made from it stay.
+- A PDF uploaded before this version kept only its text, and a page of it opens as text. 「补上原件」 takes the same file again; once it is checked to be the same book, its pages can be seen, in the courses you already have too. No model is used.
+
 ## 1.26.0 - 2026-12-28
 
 ### Added

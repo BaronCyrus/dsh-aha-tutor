@@ -17,6 +17,7 @@ import { cleanResponse, earlierGrade, fixItem, itemForCheck, normalizeGrade, nor
 import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
 import { createConceptState, isWrittenKind, masteryNeeds, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
+import { materialPlaces, placeName } from '../core/pages.js'
 import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
@@ -43,6 +44,8 @@ const THREAD_JOBS = ['assist/turn', 'item/explain']
 const EARLIER_OPEN = 3
 // The material a raised hand is answered from, in characters.
 const ASK_PASSAGE_CHARS = 3500
+// Room for the page the learner has open beside the board, on top of that.
+const OPEN_PAGE_CHARS = 4000
 // Questions in a set on one concept (「练这个知识点」), and the fewest a
 // written set may keep.
 export const DRILL_SIZE = 5
@@ -264,23 +267,48 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const board = shownBoard(writing ? { steps: writing.partial, pagesChecked: true } : thread ? item.turns?.[Math.max(0, Math.min(item.turns.length - 1, Number(scope.turn) || 0))]?.board : item.board)
       // A new thread or short has no saved language yet: its steps are written in it.
       const language = item?.language ?? detectLanguage((board?.steps ?? []).map(step => step.say).join(' '))
-      return { course: null, lesson: { title: item?.title ?? writing.meta?.title ?? '', objectives: [] }, board, language, writing, materialIds: thread ? item?.materialIds ?? [] : [] }
+      return { course: null, lesson: { title: item?.title ?? writing.meta?.title ?? '', objectives: [] }, board, language, writing, materialIds: thread ? [...new Set([...(writing?.meta?.materialIds ?? []), ...(item?.materialIds ?? [])])] : [] }
     }
     throw new TutorError('invalid', 'Unknown board')
   }
 
-  // What the materials say about a raised hand: the pages the question names
-  // first, then the lesson's own pages (the parts matching the question when
-  // they do not all fit), then the passages matching the question and the
-  // lesson; when nothing matches, a lesson's question gets the part of the
-  // materials about where the lesson sits in the course.
-  // Returns the text for the prompt and the pages in it.
-  async function askPassages({ course, lesson, materialIds, question }) {
-    if (!materialIds?.length) return { text: '', read: new Set() }
-    const materials = await readMaterials(store, materialIds)
+  // What the materials say about a raised hand: the page the learner has
+  // open beside the board first (`page`: { materialId, place }), then the
+  // pages the question names, the lesson's own pages (the parts matching the
+  // question when they do not all fit), and the passages matching the
+  // question and the lesson; when nothing matches, a lesson's question gets
+  // the part of the materials about where the lesson sits in the course.
+  // Returns the text for the prompt, the pages in it, and the open page: its
+  // material and what it is called.
+  async function askPassages({ course, lesson, materialIds, question, page }) {
+    const ids = [...new Set([...(page ? [page.materialId] : []), ...(materialIds ?? [])])]
+    if (!ids.length) return { text: '', read: new Set(), open: null }
+    const materials = await readMaterials(store, ids)
     const query = [question, lesson?.title, ...(lesson?.concepts ?? []).map(concept => concept.name), ...(lesson?.terms ?? [])].filter(Boolean).join(' ')
-    const found = materialPassages(materials, { query, maxChars: ASK_PASSAGE_CHARS, pages: mentionedPages(question), sources: lesson?.sources, around: course && lesson?.id ? courseSpan(course, [lesson.id]) : undefined })
-    return { text: found.text, read: readPages(found.passages) }
+    const book = page ? materials.find(({ meta }) => meta.id === page.materialId) : null
+    const places = book ? materialPlaces(book.meta, book.chunks) : null
+    const open = places && page.place <= places.count ? { meta: book.meta, ...placeName(places, page.place) } : null
+    const found = materialPassages(materials, {
+      query,
+      maxChars: ASK_PASSAGE_CHARS + (open ? OPEN_PAGE_CHARS : 0),
+      open: open ? page : undefined,
+      pages: mentionedPages(question),
+      sources: lesson?.sources,
+      around: course && lesson?.id ? courseSpan(course, [lesson.id]) : undefined,
+    })
+    const read = readPages(found.passages)
+    // A page that is all picture has no passage, but the learner sees it.
+    if (open?.unit === 'page') read.add(open.label ?? String(open.place))
+    return { text: found.text, read, open }
+  }
+
+  // The open page as it looks, for a model that can see it: the picture the
+  // browser drew of it, or the photo that is the material.
+  async function openPicture(open, image) {
+    if (!open || !llm.supportsImages?.('quick')) return null
+    if (open.meta.kind !== 'image') return image ? { mime: 'image/jpeg', base64: image } : null
+    const photo = await store.readBlob(store.paths.materialBlob(open.meta.id))
+    return photo ? { mime: open.meta.mime ?? 'image/png', base64: photo.toString('base64') } : null
   }
 
   // The pages an answer at the board may name: those it was given, and those
@@ -302,25 +330,32 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
 
   const anchorFor = (board, stepIndex, anchorStepId) => (STEP_ID.test(String(anchorStepId)) ? anchorStepId : board?.steps?.[Math.max(0, Number(stepIndex) || 0)]?.id ?? 's1')
 
-  function ask({ scope, stepIndex = 0, question, anchorStepId }) {
+  // page: what the learner has open beside the board ({ materialId, place,
+  // image? }, image being that page as base64 JPEG); it goes with the
+  // question, and the kept question says which page it was asked at.
+  function ask({ scope, stepIndex = 0, question, anchorStepId, page }) {
     const request = text(question, 1500)
     if (!request) throw new TutorError('empty-question', 'Type your question')
     return jobs.start('lesson/ask', async api => {
       const { course, lesson, board, language, materialIds } = await scopeBoard(scope)
       const profile = await readLearner(store, course?.id)
       const boardSoFar = board ? boardToPlainText(board, { uptoStep: Number(stepIndex) || 0, maxChars: 6000 }) : ''
-      const passages = await askPassages({ course, lesson, materialIds, question: request })
+      const passages = await askPassages({ course, lesson, materialIds, question: request, page })
+      const { open } = passages
+      const picture = await openPicture(open, page?.image)
       const allowed = pagesFor(passages.read, boardSoFar)
       const answer = await generateSteps(llm, {
         purpose: 'quick',
-        prompt: askPrompt({ course, lesson, language, boardSoFar, question: request, learner: { profile }, passages: passages.text }),
+        prompt: askPrompt({ course, lesson, language, boardSoFar, question: request, learner: { profile }, passages: passages.text, open: open ? { ...open, book: open.meta.title, picture: Boolean(picture) } : null }),
+        images: picture ? [picture] : undefined,
         maxTokens: 5000,
         signal: api.signal,
         conceptIds: lesson?.concepts?.map(concept => concept.id) ?? [],
         onStep: step => api.push(step),
         clean: step => scrubStep(step, allowed),
       })
-      const aside = await keepAside(scope, { kind: 'question', question: request, anchorStepId: anchorFor(board, stepIndex, anchorStepId), steps: answer.steps, pagesChecked: true })
+      const at = open ? { page: { materialId: open.meta.id, unit: open.unit, place: open.place, ...(open.label ? { label: open.label } : {}), ...(open.title ? { title: open.title } : {}) } } : {}
+      const aside = await keepAside(scope, { kind: 'question', question: request, ...at, anchorStepId: anchorFor(board, stepIndex, anchorStepId), steps: answer.steps, pagesChecked: true })
       if (scope.kind === 'lesson') await logEvent(scope.courseId, { type: 'question', lessonId: scope.lessonId, text: request.slice(0, 200) })
       return { steps: answer.steps, aside }
     })

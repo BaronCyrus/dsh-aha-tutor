@@ -15,6 +15,7 @@ import { createFolders } from './folders.js'
 import { waitAtMost } from './jobs.js'
 import { createPictures, shownPicture } from './pictures.js'
 import { ingestFile, ingestUrl, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from './materials.js'
+import { createOriginals } from './originals.js'
 import { assistPrompt, cheatsheetPrompt, detectLanguage, digestPartPrompt, digestPrompt, flashcardsPrompt, materialBriefPrompt, quizPrompt, shortPrompt, summaryPrompt } from './prompts.js'
 import { createRecognizer } from './recognize.js'
 import { cleanLayout } from './lessons.js'
@@ -39,7 +40,7 @@ const SCOPE_OUTLINE_CHARS = 12_000
 // A list joined with "; ", cut after its last whole entry within max.
 const clipList = (value, max) => (value.length <= max ? value : `${value.slice(0, value.lastIndexOf('; ', max) > 0 ? value.lastIndexOf('; ', max) : max)}…`)
 
-export function createStudio({ store, llm, jobs, now = () => new Date(), uiLanguage = () => 'zh-CN', folders = createFolders({ store, now }), pictures = createPictures({ store, llm, jobs, now }), removeWaitMs = REMOVE_WAIT_MS }) {
+export function createStudio({ store, llm, jobs, now = () => new Date(), uiLanguage = () => 'zh-CN', folders = createFolders({ store, now }), pictures = createPictures({ store, llm, jobs, now }), originals = createOriginals({ store, jobs, now }), removeWaitMs = REMOVE_WAIT_MS }) {
   const stamp = () => now().toISOString()
 
   // ── materials ──────────────────────────────────────────────────────────────
@@ -65,7 +66,9 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       brief: null,
       ...extra,
     }
-    if (result.kind === 'image' && bytes) await store.writeBlob(store.paths.materialBlob(id), bytes)
+    // The file itself, so that its pages can be looked at (see originals.js).
+    const original = await originals.keep(id, result, bytes)
+    if (original && result.pages) meta.original = original
     if (result.chunks?.length) await store.writeJson(store.paths.materialChunks(id), result.chunks)
     if (result.chunks?.length) {
       try {
@@ -121,7 +124,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       api.progress(0, 2, 'fetching')
       const result = await ingestUrl(url, { signal: api.signal, recognize: recognizer(api) })
       api.progress(1, 2, 'summarizing')
-      return { material: await saveMaterial(result, { signal: api.signal, extra: { folderId: await folderFor(folderId) } }) }
+      return { material: await saveMaterial(result, { bytes: result.bytes, signal: api.signal, extra: { folderId: await folderFor(folderId) } }) }
     })
   }
 
@@ -163,6 +166,8 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
         page: chunk.page ?? null,
         label: chunk.label ?? null,
         slide: chunk.slide ?? null,
+        // Its number among the material's chunks, to open it where it is.
+        chunk: Number(String(chunk.id).slice(1)) || null,
         snippet: snippetOf(chunk.text, wanted),
       })),
     }
@@ -604,7 +609,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       // The oldest questions of a long thread are dropped, and their pictures with them.
       if (dropped) await pictures.removeUnused(saved.id, new Set(saved.turns.flatMap(kept => (kept.pictures ?? []).map(picture => picture.id))))
       return { threadId: saved.id, turn: saved.turns.length - 1, board, pictures: turn.pictures ?? [] }
-    }, { meta: { threadId: threadId ?? fresh, title: (typed || pictureAsk(chosen, uiLanguage())).slice(0, 60) } })
+    }, { meta: { threadId: threadId ?? fresh, title: (typed || pictureAsk(chosen, uiLanguage())).slice(0, 60), materialIds: (Array.isArray(materialIds) ? materialIds : []).slice(0, LIMITS.materials) } })
   }
 
   // 存进资料库: a copy of a question's picture becomes a library material,

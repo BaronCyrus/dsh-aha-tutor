@@ -1,6 +1,10 @@
 // What the classroom's side panel shows: progress through the lesson's goals
-// and a transcript of what has been said so far, with the learner's questions.
+// and a transcript of what has been said so far, with the learner's questions;
+// and the page of the textbook the teacher is on.
 // Framework-free so it can be tested without a browser.
+
+import { pageMentions } from '../../core/citations.js'
+import { captionSentences } from './inline.js'
 
 // steps: the board's own steps (no asides); mainIndex: the one being taught.
 // Returns 'done' | 'current' | 'todo' per goal, or null when the board marks
@@ -24,8 +28,8 @@ export function goalStates(steps, mainIndex, count, ended = false) {
 // steps: everything on the board in playing order, asides included; upto: the
 // furthest step reached; asides: { id, kind, label, streaming, steps }.
 // Entries: { key, kind: 'say' | 'question' | 'reexplain' | 'correction' |
-// 'challenge', text, stepIndex, aside, pending } — stepIndex is where
-// clicking the entry jumps to.
+// 'challenge', text, stepIndex, aside, pending, page } — stepIndex is where
+// clicking the entry jumps to, page the textbook page a question was asked at.
 export function transcriptEntries(steps, upto, asides = []) {
   const entries = []
   const kindOf = aside => (['question', 'correction', 'challenge'].includes(aside.kind) ? aside.kind : 'reexplain')
@@ -37,14 +41,14 @@ export function transcriptEntries(steps, upto, asides = []) {
       const aside = owner(step.id)
       if (aside && !started.has(aside.id)) {
         started.add(aside.id)
-        entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex, aside: true })
+        entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex, aside: true, ...(aside.page ? { page: aside.page } : {}) })
       }
     }
     if (step.say) entries.push({ key: step.id, kind: 'say', text: step.say, stepIndex, aside: step.aside === true })
   })
   // A question whose answer has not started yet still shows, as pending.
   for (const aside of asides) {
-    if (aside.streaming && !aside.steps.length) entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex: -1, aside: true, pending: true })
+    if (aside.streaming && !aside.steps.length) entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex: -1, aside: true, pending: true, ...(aside.page ? { page: aside.page } : {}) })
   }
   return entries
 }
@@ -59,4 +63,22 @@ export function furthestStep(steps, index, reachedId = null) {
   const id = steps[at]?.id
   if (!id) return reachedId
   return reachedId && steps.findIndex(step => step.id === reachedId) >= at ? reachedId : id
+}
+
+// The words an op writes on the board.
+const opText = op => [op.text, op.title, op.caption, ...(op.items ?? []), ...(op.head ?? []), ...(op.rows ?? []).flat()].filter(value => typeof value === 'string').join('\n')
+
+// The page the teacher named last, as printed ("12"; the first of a range),
+// up to where the lesson is: the sentences said and the lines written of the
+// step at `index`, and everything before it. null when none was named.
+export function namedPage(steps, { index = 0, sentence = 0, op = 0 } = {}) {
+  const last = text => pageMentions(text).at(-1)?.ends[0] ?? null
+  for (let at = Math.min(index, steps.length - 1); at >= 0; at -= 1) {
+    const step = steps[at]
+    const now = at === index
+    const said = last(now ? captionSentences(step.say).slice(0, sentence + 1).join('\n') : step.say)
+    const page = said ?? last((step.ops ?? []).slice(0, now ? op + 1 : undefined).map(opText).join('\n'))
+    if (page) return page
+  }
+  return null
 }

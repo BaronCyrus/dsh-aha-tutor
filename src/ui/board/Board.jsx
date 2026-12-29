@@ -5,6 +5,7 @@ import { handFamilies, writesVietnamese } from '../../core/vietnamese.js'
 import { chartSvg } from '../charts.js'
 import { useApp } from '../hooks.js'
 import { TeX } from '../math.jsx'
+import { LinkedText, PagesContext } from '../page-links.jsx'
 import { plotSvg, preparePlot } from '../plot.js'
 import { animationDocument, reportedAnimationError, reportedAnimationHeight, sanitizeSvg } from '../sanitize.js'
 import { fitSvgElement } from '../svg-fit.js'
@@ -34,9 +35,11 @@ export function Inline({ text, reveal = 1 }) {
       if (segment.style === 'bold') return <strong key={index}>{formula}</strong>
       return formula
     }
-    if (segment.kind === 'bold') return <strong key={index}>{segment.text}</strong>
-    if (segment.kind === 'mark') return <mark key={index}>{segment.text}</mark>
-    return <span key={index}>{segment.text}</span>
+    // A page number is a link once its line is written.
+    const words = reveal >= 1 ? <LinkedText text={segment.text} /> : segment.text
+    if (segment.kind === 'bold') return <strong key={index}>{words}</strong>
+    if (segment.kind === 'mark') return <mark key={index}>{words}</mark>
+    return <span key={index}>{words}</span>
   })
 }
 
@@ -672,7 +675,8 @@ export function BoardSheets({ steps, title = '', theme = 'light', font = 'hand',
   }, [steps])
   const script = useMemo(() => (font === 'hand' && writesVietnamese(boardText(steps)) ? 'vi' : undefined), [steps, font])
   const pages = layout.pages.filter(page => page.columns.some(column => column.length))
-  return pages.map((page, index) => {
+  // On paper and in pictures a page number is only text.
+  return <PagesContext.Provider value={null}>{pages.map((page, index) => {
     const heading = page.title || (index === 0 ? title : '')
     return <div key={index} className="aha-board aha-exportPage" data-theme={theme} data-font={font} data-script={script} data-sheet={index}>
       {heading ? <h2 className="aha-boardTitle"><span><Inline text={heading} /></span></h2> : null}
@@ -683,7 +687,7 @@ export function BoardSheets({ steps, title = '', theme = 'light', font = 'hand',
       </div>
       <div className="aha-exportFoot"><span>{footer.left ?? ''}</span><span>{[footer.right, `${index + 1} / ${pages.length}`].filter(Boolean).join(' · ')}</span></div>
     </div>
-  })
+  })}</PagesContext.Provider>
 }
 
 function lastVisiblePage(layout, steps, position) {

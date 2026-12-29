@@ -5,6 +5,7 @@ import { forgetRoute, ROUTE_EVENT, useAppValue, useRoute } from './context.js'
 import { AppContext, usePersistentState } from './hooks.js'
 import { Icon } from './icons.jsx'
 import { FOLDING_SCREENS, foldNav, NAV_NARROW, navState, tipPlace } from './nav.js'
+import { PagesProvider } from './PageLayer.jsx'
 import { AboutScreen } from './screens/About.jsx'
 import { AssistScreen } from './screens/Assist.jsx'
 import { CourseScreen } from './screens/Course.jsx'
@@ -65,6 +66,11 @@ const ROOT_OF = { craft: 'courses', course: 'courses', lesson: 'courses', handou
 // Flashcards and cheat sheets of a course belong to the courses, not the library.
 // A round of an exam's own mistakes belongs to the plan, where exams are.
 const rootOf = route => (route.params?.courseId && ['cards', 'sheet'].includes(route.screen) ? 'courses' : route.screen === 'practice' && route.params?.examId ? 'plan' : ROOT_OF[route.screen] ?? route.screen)
+
+// The materials that pages named on a screen are in: those of its course,
+// the lesson's own pages first. A screen about something else names its own
+// (PageScope).
+const pagesOf = ({ params }) => (params?.courseId ? { kind: 'course', courseId: params.courseId, ...(params.lessonId ? { lessonId: params.lessonId } : {}) } : null)
 
 // A screen that crashes is replaced by a notice while the navigation keeps
 // working. A crash anywhere else replaces the whole page, and only a fresh
@@ -129,7 +135,9 @@ function Page({ rpc, t, language, dsh }) {
       {nav.tip ? <div className="aha-navTip" role="tooltip" style={{ top: nav.tip.top, left: nav.tip.left }}>{nav.tip.label}</div> : null}
       <main className="aha-main">
         <ErrorBoundary resetKey={route} onError={crashed} fallback={({ error }) => <CrashNotice t={t} error={error} onRetry={() => setRoute(current => ({ ...current }))} onHome={() => open('home')} />}>
-          <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
+          <PagesProvider scope={pagesOf(route)} screen={route}>
+            <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
+          </PagesProvider>
         </ErrorBoundary>
       </main>
       {toastText ? <div className="aha-toast" role="status">{toastText}</div> : null}

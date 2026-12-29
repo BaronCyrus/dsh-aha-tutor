@@ -3,18 +3,22 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { applyFixes, prefixFixes } from '../core/board-fix.js'
 import { settled } from '../core/figure-fix.js'
 import { itemSig } from '../core/mistakes.js'
+import { namedParts } from '../core/pages.js'
 import { boardScope } from './api.js'
 import { Board, Inline } from './board/Board.jsx'
 import { captionSentences } from './board/inline.js'
 import { reidSteps } from './board/layout.js'
 import { createPlayer } from './board/player.js'
 import { furthestStep, goalStates, transcriptEntries } from './board/sidepanel.js'
+import { useClassPages } from './class-pages.jsx'
 import { ClassroomTour } from './ClassroomTour.jsx'
 import { ErrorLine, errorText, Spinner } from './components.jsx'
 import { openMainScreen } from './context.js'
-import { useApp, useDarkMode, useLasting, usePersistentState } from './hooks.js'
+import { useApp, useDarkMode, useLasting, useNarrow, usePersistentState } from './hooks.js'
 import { ItemCard } from './ItemCard.jsx'
 import { canTakeBack, givenAnswer } from './item-check.js'
+import { PageLink, PagesContext } from './page-links.jsx'
+import { PageView, placeWords } from './PageView.jsx'
 import { PREP_DELAY_MS } from './prep.js'
 import { PrepProgress } from './PrepProgress.jsx'
 import { revealTop } from './scroll.js'
@@ -28,10 +32,22 @@ const STYLES = [['analogy', 'styleAnalogy'], ['visual', 'styleVisual'], ['exampl
 // An aside (the answer to a raised hand, a re-explanation, the correction
 // of a written-out working, or the answer to "is this step wrong?") is played
 // right after the step it was asked at. serverId: the id the host keeps it
-// under, once it is kept.
-function asideEntry({ id, kind, label, anchorId, steps = [], streaming = false, serverId }) {
-  return { id, kind, label, anchorId, streaming, serverId, steps: reidSteps(steps, `${id}_`).map(step => ({ ...step, anchorId })) }
+// under, once it is kept. page: the textbook page it was asked at.
+function asideEntry({ id, kind, label, anchorId, steps = [], streaming = false, serverId, page }) {
+  return { id, kind, label, anchorId, streaming, serverId, page, steps: reidSteps(steps, `${id}_`).map(step => ({ ...step, anchorId })) }
 }
+
+// As narrow as this, the side column goes under the board (the classroom's
+// container query in styles.js), and a page covers the board.
+const NARROW = 900
+// How long a question waits for the picture of the open page.
+const PICTURE_WAIT_MS = 5000
+function within(ms, promise) {
+  let timer
+  return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms, null) })]).finally(() => clearTimeout(timer))
+}
+// The share of the classroom a page takes, in percent.
+const PAGE_SHARE = { start: 50, min: 28, max: 68 }
 
 // The first words of a step, to say which one is meant.
 const opening = say => {
@@ -49,7 +65,9 @@ const opening = say => {
 // toward ({ courseId, lessonId, conceptIds }), as with 「讲这题」.
 // tour: offer the first-run tour (not in the narrow conversation board).
 // talkKey: V asks by voice (not on the conversation board, where V is typing).
-export function Classroom({ scope, title, crumb, steps: initialSteps = [], stream = null, asides: savedAsides = [], objectives = [], language, startIndex = 0, autoplay = true, onPosition, onEnded, onStreamDone, header, stageClass, recordChecks = true, checkRecord = null, reveal, tour = true, talkKey = true }) {
+// booksOf: whose textbooks open beside the board (see page-links.jsx), when
+// it is not the board's own scope: a question explained out of a course.
+export function Classroom({ scope, title, crumb, steps: initialSteps = [], stream = null, asides: savedAsides = [], objectives = [], language, startIndex = 0, autoplay = true, onPosition, onEnded, onStreamDone, header, stageClass, recordChecks = true, checkRecord = null, reveal, tour = true, talkKey = true, booksOf = null }) {
   const { api, t, speech, settings, dsh, toast } = useApp()
   const dark = useDarkMode()
   const boardTheme = settings.boardTheme === 'dark' || (settings.boardTheme !== 'light' && dark) ? 'dark' : 'light'
@@ -64,6 +82,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
     anchorId: aside.anchorStepId,
     steps: aside.steps ?? [],
     serverId: aside.id,
+    page: aside.page,
   })))
   // Fixes made to the board's own steps, kept to apply again when a board
   // still being written arrives whole.
@@ -217,6 +236,39 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   }
 
   const index = snapshot?.index ?? 0
+
+  // The textbook beside the board. The lesson goes on while a page is open,
+  // except where the page covers the board.
+  const narrow = useNarrow(root, NARROW)
+  const wasFolded = useRef(false)
+  const pages = useClassPages({
+    scope: booksOf ?? (scope.kind === 'short' ? null : boardScope(scope, stream)),
+    steps,
+    position: { index, sentence: snapshot?.sentence ?? 0, op: snapshot?.op ?? 0 },
+    onOpen: () => {
+      if (!panelOpen) {
+        wasFolded.current = true
+        setPanelOpen(true)
+      }
+      if (narrow) player.pause()
+    },
+  })
+  const pageView = useRef(null)
+  const pageOpen = panelOpen && pages.showing
+  const asked = pageOpen ? pages.asking : null
+  // Closing the page brings the side column back as it was; asking for the
+  // transcript keeps the column open.
+  function closePage() {
+    pages.show('notes')
+    if (wasFolded.current) setPanelOpen(false)
+    wasFolded.current = false
+  }
+  function showNotes() {
+    wasFolded.current = false
+    pages.show('notes')
+    setPanelOpen(true)
+  }
+  const [share, setShare] = usePersistentState('classPageShare', PAGE_SHARE.start)
   // The transcript keeps what was reached, even after stepping back.
   const [reachedId, setReachedId] = useState(null)
   useEffect(() => { setReachedId(current => furthestStep(steps, index, current)) }, [index, steps])
@@ -307,14 +359,14 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
 
   // Ask the host for an aside and put its steps on the board as they are
   // written; the lesson continues once the whole answer is there.
-  async function runAside({ endpoint, payload, kind, label, anchorIndex, onStarted, onAdded, onFailed, onResult }) {
+  async function runAside({ endpoint, payload, kind, label, page, anchorIndex, onStarted, onAdded, onFailed, onResult }) {
     const anchorId = anchorOf(anchorIndex)
     asideCounter.current += 1
     const id = `a${asideCounter.current}`
     const signal = followers.current.signal
     let shown = false
     const show = raw => {
-      const entry = asideEntry({ id, kind, label, anchorId, steps: raw, streaming: true })
+      const entry = asideEntry({ id, kind, label, page, anchorId, steps: raw, streaming: true })
       setAsides(current => current.map(aside => (aside.id === id ? { ...aside, steps: entry.steps } : aside)))
       if (!shown && entry.steps.length) {
         shown = true
@@ -327,7 +379,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
     try {
       const { job } = await api.call(endpoint, { ...payload, scope: boardScope(scope, stream), stepIndex: mainIndexOf(anchorIndex), anchorStepId: anchorId })
       onStarted?.()
-      setAsides(current => [...current, asideEntry({ id, kind, label, anchorId, streaming: true })])
+      setAsides(current => [...current, asideEntry({ id, kind, label, page, anchorId, streaming: true })])
       added = true
       onAdded?.(id)
       const written = []
@@ -357,7 +409,22 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
     spoken.current = false
     player.pause()
     setAsking('answering')
-    await runAside({ endpoint: 'lesson/ask', payload: { question: text }, kind: 'question', label: text, anchorIndex: index, onStarted: () => setQuestion('') })
+    // The page open beside the board goes with the question, as the learner
+    // sees it: "this figure" is on it. The question does not wait for long
+    // for its picture: the page's text goes along anyway.
+    const page = asked
+    const picture = page ? await within(PICTURE_WAIT_MS, pageView.current?.picture().catch(() => null)) : null
+    // The answer is written on the board, so a page covering it makes way.
+    if (page && narrow) closePage()
+    await runAside({
+      endpoint: 'lesson/ask',
+      payload: { question: text, ...(page ? { page: { materialId: page.materialId, place: page.place, ...(picture ? { image: picture } : {}) } } : {}) },
+      kind: 'question',
+      label: text,
+      page,
+      anchorIndex: index,
+      onStarted: () => setQuestion(''),
+    })
   }
 
   async function reexplain(style) {
@@ -457,7 +524,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   useEffect(() => {
     const box = transcriptBox.current
     if (box) box.scrollTop = box.scrollHeight
-  }, [entries.length, panelOpen])
+  }, [entries.length, panelOpen, pageOpen])
 
   const current = snapshot?.step
   const check = snapshot?.status === 'check' ? current?.check : null
@@ -564,7 +631,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   const voiceNote = !voiceDown || voiceDown.dismissed ? null
     : voiceDown.engine === 'cloud' ? t('voiceDownCloud', { reason: errorText(t, voiceDown) }) : t('voiceDownSystem', { reason: errorText(t, voiceDown) })
 
-  return <div ref={root} className="aha-class" data-panel={panelOpen ? 'open' : 'closed'}>
+  return <PagesContext.Provider value={pages.links}><div ref={root} className="aha-class" data-panel={panelOpen ? 'open' : 'closed'}>
     <div className="aha-classBar">
       <div className="aha-col" style={{ gap: 0 }}>
         {crumb ? <span className="aha-crumb">{crumb}</span> : null}
@@ -628,36 +695,50 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
           </span>
           <button type="button" className="aha-chip" data-tour="challenge" aria-expanded={Boolean(challenge)} onClick={() => (challenge ? setChallenge(null) : openChallenge(index))} disabled={!steps.length || writingAside}>🧐 {t('challenge')}</button>
           {slip && slip.checkId !== check?.id ? <button type="button" className="aha-chip" title={t('takeBackTip')} onClick={() => { takeBackCheck().then(() => toast(t('takenBackCheck')), setError) }}>↩ {t('takeBackCheck')}</button> : null}
-          {!panelOpen ? <button type="button" className="aha-chip" aria-expanded={false} onClick={() => setPanelOpen(true)}>📋 {t('showPanel')}</button> : null}
+          {!panelOpen ? <button type="button" className="aha-chip" aria-expanded={false} onClick={showNotes}>📋 {t('showPanel')}</button> : null}
         </div>
       </div>
-      {panelOpen ? <aside className="aha-panel" aria-label={t('panelTitle')}>
-        <div className="aha-spread">
-          <b>{objectives.length ? t('lessonGoals') : t('transcript')}</b>
-          <span className="aha-row" style={{ gap: 6 }}>
-            {objectives.length && goals ? <span className="aha-tag">{doneGoals}/{objectives.length}</span> : null}
-            <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => setPanelOpen(false)} title={t('hidePanel')} aria-label={t('hidePanel')}>›</button>
+      {pageOpen && !narrow ? <PageDivider root={root} share={share} onShare={setShare} /> : null}
+      {panelOpen ? <aside className="aha-panel" data-side={pageOpen ? 'page' : 'notes'} style={pageOpen && !narrow ? { flexBasis: `${share}%`, width: `${share}%` } : undefined} aria-label={t('panelTitle')}
+        onKeyDown={event => { if (event.key === 'Escape' && pageOpen && narrow && !event.defaultPrevented) closePage() }}>
+        {pages.books.length ? <div className="aha-spread aha-panelTabs">
+          <span role="tablist" aria-label={t('panelTitle')}>
+            <button type="button" role="tab" aria-selected={!pageOpen} onClick={showNotes}>{t('transcript')}</button>
+            <button type="button" role="tab" aria-selected={pageOpen} onClick={() => pages.show('page')}>{t(pages.paged ? 'pagesTitle' : 'sourceTitle')}</button>
           </span>
-        </div>
-        {objectives.length ? <ol className="aha-goals">
-          {objectives.map((goal, goalIndex) => <li key={goalIndex} data-state={goals?.[goalIndex] ?? 'plain'}>
-            <span className="aha-goalMark" aria-hidden="true">{goals?.[goalIndex] === 'done' ? '✓' : goalIndex + 1}</span>
-            <span>{goal}</span>
-          </li>)}
-        </ol> : null}
-        {objectives.length ? <b className="aha-panelHead">{t('transcript')}</b> : null}
-        <div ref={transcriptBox} className="aha-transcript" role="list">
-          {entries.map(entry => <div key={entry.key} role="listitem" className="aha-lineRow" data-aside={entry.aside ? 'true' : undefined}>
-            <button type="button" className="aha-line" data-kind={entry.kind} data-current={entry.stepIndex === index ? 'true' : undefined}
-              disabled={entry.stepIndex < 0} onClick={() => player.seek(entry.stepIndex)}>
-              {entry.kind === 'question' ? <span className="aha-lineTag">✋</span> : entry.kind === 'reexplain' ? <span className="aha-lineTag">🔄</span> : entry.kind === 'correction' ? <span className="aha-lineTag">✏️</span> : entry.kind === 'challenge' ? <span className="aha-lineTag">🧐</span> : null}
-              <span className="aha-lineText"><Inline text={entry.text} /></span>
-              {entry.pending ? <Spinner /> : null}
-            </button>
-            {entry.kind === 'say' && entry.stepIndex >= 0 && !writingAside ? <button type="button" className="aha-lineFlag" title={t('challenge')} aria-label={t('challengeStep', { n: entry.stepIndex + 1 })} onClick={() => openChallenge(entry.stepIndex)}>{t('challengeLine')}</button> : null}
-          </div>)}
-        </div>
+          <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => setPanelOpen(false)} title={t('hidePanel')} aria-label={t('hidePanel')}>›</button>
+        </div> : null}
+        {pageOpen ? <PageView ref={pageView} places={pages.places} target={pages.target} books={pages.books} onTurn={pages.turn} onClose={closePage} closeTitle={t('pageClose')}
+          note={pages.back ? <button type="button" className="aha-btn aha-pagesFollow" data-size="sm" onClick={pages.back}>{t('pageFollow')}</button> : null} /> : <>
+          {objectives.length || !pages.books.length ? <div className="aha-spread">
+            <b>{objectives.length ? t('lessonGoals') : t('transcript')}</b>
+            <span className="aha-row" style={{ gap: 6 }}>
+              {objectives.length && goals ? <span className="aha-tag">{doneGoals}/{objectives.length}</span> : null}
+              {!pages.books.length ? <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => setPanelOpen(false)} title={t('hidePanel')} aria-label={t('hidePanel')}>›</button> : null}
+            </span>
+          </div> : null}
+          {objectives.length ? <ol className="aha-goals">
+            {objectives.map((goal, goalIndex) => <li key={goalIndex} data-state={goals?.[goalIndex] ?? 'plain'}>
+              <span className="aha-goalMark" aria-hidden="true">{goals?.[goalIndex] === 'done' ? '✓' : goalIndex + 1}</span>
+              <span>{goal}</span>
+            </li>)}
+          </ol> : null}
+          {objectives.length ? <b className="aha-panelHead">{t('transcript')}</b> : null}
+          <div ref={transcriptBox} className="aha-transcript" role="list">
+            {entries.map(entry => <div key={entry.key} role="listitem" className="aha-lineRow" data-aside={entry.aside ? 'true' : undefined}>
+              <button type="button" className="aha-line" data-kind={entry.kind} data-current={entry.stepIndex === index ? 'true' : undefined}
+                disabled={entry.stepIndex < 0} onClick={() => player.seek(entry.stepIndex)}>
+                {entry.kind === 'question' ? <span className="aha-lineTag">✋</span> : entry.kind === 'reexplain' ? <span className="aha-lineTag">🔄</span> : entry.kind === 'correction' ? <span className="aha-lineTag">✏️</span> : entry.kind === 'challenge' ? <span className="aha-lineTag">🧐</span> : null}
+                <span className="aha-lineText"><PagesContext.Provider value={null}><Inline text={entry.text} /></PagesContext.Provider></span>
+                {entry.pending ? <Spinner /> : null}
+              </button>
+              {entry.kind === 'say' && entry.stepIndex >= 0 && !writingAside ? <button type="button" className="aha-lineFlag" title={t('challenge')} aria-label={t('challengeStep', { n: entry.stepIndex + 1 })} onClick={() => openChallenge(entry.stepIndex)}>{t('challengeLine')}</button> : null}
+              <LinePages entry={entry} linked={Boolean(pages.links.scope)} />
+            </div>)}
+          </div>
+        </>}
         <form className="aha-askBox" onSubmit={ask}>
+          {asked ? <span className="aha-askPage" title={t('askPageHint')}>📖 {t('askPage', { page: placeWords(t, asked) })}<button type="button" onClick={pages.leaveOut} title={t('askPageDrop')} aria-label={t('askPageDrop')}>×</button></span> : null}
           <textarea ref={askField} className="aha-textarea" rows={2} value={question} placeholder={t('askPlaceholder')} disabled={!steps.length}
             onChange={event => setQuestion(event.currentTarget.value)}
             onKeyDown={event => {
@@ -675,5 +756,44 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
       </aside> : null}
     </div>
     {touring ? <ClassroomTour root={root} onDone={endTour} /> : null}
-  </div>
+  </div></PagesContext.Provider>
+}
+
+// The line between the board and the page beside it, dragged (or moved with
+// the arrow keys) to give the page more or less room.
+function PageDivider({ root, share, onShare }) {
+  const { t } = useApp()
+  const keep = value => onShare(Math.round(Math.max(PAGE_SHARE.min, Math.min(PAGE_SHARE.max, value)) * 10) / 10)
+  const [dragging, setDragging] = useState(false)
+  return <div className="aha-pageDivider" role="separator" aria-orientation="vertical" aria-label={t('pageDivider')} title={t('pageDivider')} aria-valuenow={Math.round(share)} aria-valuemin={PAGE_SHARE.min} aria-valuemax={PAGE_SHARE.max} tabIndex={0} data-dragging={dragging ? 'true' : undefined}
+    onPointerDown={event => {
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      setDragging(true)
+    }}
+    onPointerMove={event => {
+      if (!dragging || !root.current) return
+      const box = root.current.getBoundingClientRect()
+      keep(((box.right - event.clientX) / box.width) * 100)
+    }}
+    onPointerUp={() => setDragging(false)} onPointerCancel={() => setDragging(false)} onDoubleClick={() => onShare(PAGE_SHARE.start)}
+    onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      // These keys step the lesson everywhere else.
+      event.preventDefault()
+      event.stopPropagation()
+      keep(share + (event.key === 'ArrowLeft' ? 3 : -3))
+    }} />
+}
+
+// The pages a line of the transcript is about: the one a question was asked
+// at, and those the teacher named. The line itself is a button, so they
+// stand under it.
+function LinePages({ entry, linked }) {
+  const { t } = useApp()
+  const named = linked ? [...new Map((namedParts(entry.text) ?? []).filter(part => part.name).map(part => [part.name, part.text])).entries()] : []
+  if (!entry.page && !named.length) return null
+  return <span className="aha-linePages">
+    {entry.page ? <PageLink target={{ materialId: entry.page.materialId, place: entry.page.place }} title={t('pageOpen')}>📖 {placeWords(t, entry.page)}</PageLink> : null}
+    {named.map(([name, text]) => <PageLink key={name} target={{ name }} title={t('pageOpen')}>📖 {text}</PageLink>)}
+  </span>
 }

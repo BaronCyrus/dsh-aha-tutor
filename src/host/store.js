@@ -4,7 +4,7 @@
 // (temp file + rename) and serialized per file; Windows renames that fail
 // while an indexer or antivirus holds the target are retried.
 
-import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -163,6 +163,40 @@ export function createStore({ root }) {
     }
   }
 
+  // The size of a file; 0 when there is none.
+  async function blobSize(path) {
+    try {
+      return (await stat(path)).size
+    } catch (error) {
+      if (error?.code === 'ENOENT') return 0
+      throw error
+    }
+  }
+
+  // The bytes [from, to) of a file, fewer at its end; null when there is
+  // none. A book of 200 MB is never read whole to show one page.
+  async function readBlobPart(path, from, to) {
+    let file
+    try {
+      file = await open(path)
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null
+      throw error
+    }
+    try {
+      const data = Buffer.alloc(Math.max(0, Math.min(to, (await file.stat()).size) - from))
+      let size = 0
+      while (size < data.length) {
+        const { bytesRead } = await file.read(data, size, data.length - size, from + size)
+        if (!bytesRead) break
+        size += bytesRead
+      }
+      return data.subarray(0, size)
+    } finally {
+      await file.close()
+    }
+  }
+
   async function removeDir(path) {
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -196,7 +230,10 @@ export function createStore({ root }) {
     }
   }
 
-  return Object.freeze({ paths, readJson, writeJson, updateJson, writeBlob, readBlob, removeDir, listIds, exists })
+  // Deleting one file waits for a reader to let go of it, as for a folder.
+  const removeFile = path => exclusive(path, () => removeDir(path))
+
+  return Object.freeze({ paths, readJson, writeJson, updateJson, writeBlob, readBlob, readBlobPart, blobSize, removeFile, removeDir, listIds, exists })
 }
 
 // Standalone collections (not tied to one course).

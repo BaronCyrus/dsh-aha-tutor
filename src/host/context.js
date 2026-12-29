@@ -6,6 +6,7 @@ import { contentsShare, shownContents, unitContents } from '../core/contents.js'
 import { conceptIndex, findLesson, LIMITS } from '../core/course-model.js'
 import { boundChunks, sourceIndex } from '../core/lesson-sources.js'
 import { summarizeForPrompt } from '../core/mastery.js'
+import { chunksAt } from '../core/pages.js'
 import { cleanProfile, profileForCourse } from '../core/profile.js'
 import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages, spreadPassages } from '../core/retrieval.js'
 import { writesVietnamese } from '../core/vietnamese.js'
@@ -174,8 +175,9 @@ const pageOf = chunk => chunk.label ?? (chunk.page ? String(chunk.page) : null)
 // The least room worth giving one material's matching passages.
 const MIN_SHARE = 600
 
-// The passages of some materials a prompt needs, within maxChars: the pages
-// the learner named first (`pages`, page numbers as printed), then the
+// The passages of some materials a prompt needs, within maxChars: the place
+// the learner has open first (`open`: { materialId, place }, see
+// core/pages.js), the pages they named (`pages`, page numbers as printed), then the
 // pages the lesson is bound to (`sources`, see lesson-sources.js; the parts
 // matching `query` when they do not all fit), then the passages matching
 // `query` anywhere, best first, each material its share (with too many
@@ -184,7 +186,7 @@ const MIN_SHARE = 600
 // in, introduced by SAMPLED_NOTE. whole: a material that fits in its share
 // is given whole (a study aid on all of it). Returns the text for the
 // prompt and the passages in it.
-export function materialPassages(materials, { query = '', maxChars = 9000, around, pages = [], sources = [], whole = false } = {}) {
+export function materialPassages(materials, { query = '', maxChars = 9000, around, open, pages = [], sources = [], whole = false } = {}) {
   const usable = materials.filter(({ chunks }) => chunks?.length)
   if (!usable.length) return { text: '', passages: [], sampled: false }
   const own = usable.map(({ meta, chunks }) => ({ meta, chunks: chunks.map(chunk => ({ ...chunk, source: meta.title, materialId: meta.id })) }))
@@ -211,6 +213,8 @@ export function materialPassages(materials, { query = '', maxChars = 9000, aroun
     const share = Math.floor(maxChars / own.length)
     for (const material of own) if (sizeOf(material.chunks) <= share) take(material.chunks, share)
   }
+  const shown = open ? own.find(material => material.meta.id === open.materialId) : null
+  if (shown) take(untaken(chunksAt(shown.meta, shown.chunks, open.place)), Math.floor(maxChars * 0.6))
   const named = new Set(pages.map(String))
   if (named.size) take(untaken(own.flatMap(material => material.chunks.filter(chunk => named.has(pageOf(chunk))))), Math.floor(maxChars * 0.4))
   if (sources?.length) {

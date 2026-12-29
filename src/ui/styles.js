@@ -197,7 +197,7 @@ a.aha-btn{text-decoration:none}
 .aha .aha-markdown>div:not([data-markdown-variant]) h4{font-size:1em}
 .aha-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;min-height:0;height:100%}
 /* One column: a page with a side list (instant answers, shorts) scrolls as a whole, the list last. Its classroom takes its natural height, with a board of about 60% of the screen, so nothing under it can squeeze the controls. */
-@container aha (max-width:1060px){.aha-split{grid-template-columns:1fr;height:auto}.aha-page[data-wide=true]:has(>.aha-split){height:auto}.aha-split .aha-class{height:auto}.aha-split .aha-classMain{min-height:0}.aha-split .aha-stage{flex:0 0 auto;min-height:0;height:clamp(300px,60vh,640px)}.aha-split .aha-transcript{max-height:260px}}
+@container aha (max-width:1060px){.aha-split{grid-template-columns:1fr;height:auto}.aha-page[data-wide=true]:has(>.aha-split){height:auto}.aha-split .aha-class{height:auto}.aha-split .aha-classMain{min-height:0}.aha-split .aha-stage{flex:0 0 auto;min-height:0;height:clamp(300px,60vh,640px)}.aha-split .aha-transcript{max-height:260px}.aha-split .aha-pageFrame{flex:0 0 auto;height:clamp(280px,52vh,560px)}}
 
 /* ── classroom ─────────────────────────────────────────────────────────── */
 .aha-class{position:relative;display:flex;flex-direction:column;gap:10px;height:100%;min-height:0;container-type:inline-size;container-name:classroom}
@@ -259,8 +259,57 @@ a.aha-btn{text-decoration:none}
 .aha-voiceNote{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;align-self:center;width:min(100%,760px);padding:8px 10px 8px 14px;border-radius:12px;background:var(--aha-soft);border:1px solid var(--aha-border);color:var(--aha-text);font-size:${px(14)};line-height:${px(20.5)}}
 .aha-voiceNoteText{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
 .aha-voiceNoteActions{display:flex;align-items:center;gap:4px;margin-left:auto}
-/* Narrow: the panel goes under the board and the classroom scrolls, with the panel's header peeking in at the bottom. */
-@container classroom (max-width:900px){.aha-classBody{flex-direction:column;overflow-y:auto}.aha-classMain{flex:1 0 auto;min-height:calc(100% - 52px)}.aha-stage{min-height:300px}.aha-panel{flex:0 0 auto;width:auto}.aha-transcript{flex:0 1 auto;max-height:260px}}
+/* ── a page of a material ── */
+.aha-panelTabs{flex-wrap:nowrap}
+.aha-panelTabs [role=tablist]{display:inline-flex;gap:2px;padding:2px;border-radius:10px;background:var(--aha-soft);min-width:0}
+.aha-panelTabs [role=tab]{padding:3px 10px;border:0;border-radius:8px;background:transparent;color:var(--aha-muted);font:inherit;font-size:${px(13.5)};line-height:${px(20.5)};white-space:nowrap;cursor:pointer}
+.aha-panelTabs [role=tab][aria-selected=true]{background:var(--aha-surface);color:var(--aha-text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.aha-panel[data-side=page]{padding:10px 10px 12px;gap:8px}
+.aha-pageDivider{flex:0 0 12px;margin:0 -12px;align-self:stretch;position:relative;z-index:2;cursor:col-resize;touch-action:none;outline:none}
+.aha-pageDivider::after{content:"";position:absolute;left:5px;top:50%;height:44px;width:3px;margin-top:-22px;border-radius:3px;background:var(--aha-border);transition:background .15s}
+.aha-pageDivider:hover::after,.aha-pageDivider:focus-visible::after,.aha-pageDivider[data-dragging]::after{background:var(--aha-brand)}
+.aha-pages{flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:column;gap:6px}
+.aha-pagesHead{display:flex;align-items:center;gap:6px;min-width:0}
+.aha-pagesBook{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:${px(14)};line-height:${px(21)}}
+select.aha-pagesBook{font-weight:600;padding-block:3px}
+.aha-pagesBar{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap}
+.aha-pagesTurn,.aha-pagesZoom{display:inline-flex;align-items:center;gap:2px;min-width:0}
+.aha-pagesWhere{display:inline-flex;align-items:center;gap:4px;min-width:0;font-size:${px(14)};color:var(--aha-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aha-pagesNumber{width:auto;min-width:0;padding:2px 4px;text-align:center;font-variant-numeric:tabular-nums}
+.aha-pagesNote{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:${px(13.5)};line-height:${px(20)};color:var(--aha-muted)}
+.aha-pagesFollow{align-self:flex-start}
+/* The page scrolls on its own; the room for its scroll bar is always kept, so drawing it does not change its width. */
+.aha-pageFrame{position:relative;flex:1 1 auto;min-height:160px;overflow:auto;scrollbar-gutter:stable;border:1px solid var(--aha-border);border-radius:10px;background:color-mix(in srgb,var(--aha-soft) 70%,var(--aha-surface));overscroll-behavior:contain}
+.aha-pageSheet{position:relative;overflow:hidden;margin:0 auto;background:#fff}
+.aha-pageSheet canvas{display:block;width:100%;height:100%}
+.aha-pageMark{position:absolute;background:rgba(255,214,10,.45);mix-blend-mode:multiply;border-radius:2px;pointer-events:none}
+.aha-pageBusy{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:24px;pointer-events:none}
+.aha-pageBusy>*{padding:6px 12px;border-radius:999px;background:var(--aha-surface);border:1px solid var(--aha-border)}
+.aha-pagePhoto{display:block;max-width:none;margin:0 auto}
+.aha-pageWords{padding:12px 14px;background:var(--aha-surface);color:var(--aha-text);font-size:${px(14.5)};line-height:${px(25)};white-space:pre-wrap;overflow-wrap:anywhere}
+.aha-pageWords p{margin:0}
+.aha-pageWords mark{background:color-mix(in srgb,#f2c94c 55%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+/* The words of a page, invisible over its picture, to select and copy. pdf.js sizes them with these variables. */
+.aha-pageText{position:absolute;--scale-round-x:1px;--scale-round-y:1px;--min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor)*var(--min-font-size));--min-font-size-inv:calc(1/var(--min-font-size));color-scheme:only light;text-align:initial;line-height:1;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;transform-origin:0 0;user-select:text;-webkit-user-select:text}
+.aha-pageText :is(span,br){position:absolute;white-space:pre;color:transparent;cursor:text;transform-origin:0 0}
+.aha-pageText>:not(.markedContent),.aha-pageText .markedContent span:not(.markedContent){--font-height:0;--scale-x:1;--rotate:0deg;font-size:calc(var(--text-scale-factor)*var(--font-height));transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))}
+.aha-pageText .markedContent{display:contents}
+.aha-pageText ::selection{background:rgba(47,111,222,.28);color:transparent}
+.aha-pageText[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
+.aha-pageText[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
+.aha-pageText[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
+/* Over the page around it, where there is no board to stand beside. */
+.aha-pagesBack{z-index:1100}
+.aha-pagesLayer{display:flex;flex-direction:column;width:min(860px,100%);height:min(1000px,100%);padding:12px 14px 14px;border-radius:16px;border:1px solid var(--aha-border);background:var(--aha-bg);box-shadow:0 18px 50px rgba(0,0,0,.25);outline:none}
+@container aha (max-width:640px){.aha-pagesLayer{height:100%;border-radius:0;border:0;padding:10px 12px}}
+/* The pages a line of the transcript is about, and the one that goes with a question. */
+.aha-linePages{flex-basis:100%;display:flex;flex-wrap:wrap;gap:2px 10px;padding:0 8px 6px;font-size:${px(13)};line-height:${px(20)};color:var(--aha-muted)}
+.aha-lineRow:has(>.aha-linePages){flex-wrap:wrap}
+.aha-askPage{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;padding:1px 4px 1px 8px;border-radius:999px;background:var(--aha-soft);color:var(--aha-muted);font-size:${px(13)};line-height:${px(20.5)};max-width:100%;min-width:0}
+.aha-askPage button{flex:none;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0 5px}
+.aha-askPage button:hover{color:var(--aha-text)}
+/* Narrow: the panel goes under the board and the classroom scrolls, with the panel's header peeking in at the bottom. A page covers the board instead. */
+@container classroom (max-width:900px){.aha-classBody{flex-direction:column;overflow-y:auto}.aha-classMain{flex:1 0 auto;min-height:calc(100% - 52px)}.aha-stage{min-height:300px}.aha-panel{flex:0 0 auto;width:auto}.aha-transcript{flex:0 1 auto;max-height:260px}.aha-panel[data-side=page]{position:absolute;inset:0;z-index:20;border-radius:12px}.aha-panel[data-side=page] .aha-pages .aha-pageFrame{flex:1 1 auto;height:auto}}
 .aha-checkCard{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:min(600px,calc(100% - 28px));border-radius:14px;background:var(--aha-surface);border:1px solid var(--aha-border);box-shadow:0 14px 40px rgba(0,0,0,.22);padding:12px 14px 0;display:flex;flex-direction:column;gap:8px;z-index:5;max-height:62%;overflow:auto}
 .aha-checkCard .aha-itemActions{position:sticky;bottom:0;background:var(--aha-surface);padding:8px 0 12px;margin-top:2px}
 .aha-options[data-grid=true]{display:grid;grid-template-columns:1fr 1fr;gap:6px}
@@ -344,6 +393,16 @@ a.aha-btn{text-decoration:none}
 .aha-libraryHitWhere{font-size:${px(14)};color:var(--aha-muted)}
 .aha-libraryHitWhere b{color:var(--aha-text);font-weight:600}
 .aha-pageRef[data-pdf]{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}
+/* A page number that opens its page: the text it stands in, underlined with dots. */
+button[data-page-link]:not(.aha-btn){display:inline;margin:0;padding:0;border:0;border-radius:3px;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-align:inherit;white-space:inherit;text-decoration:underline dotted;text-underline-offset:.22em;cursor:pointer}
+button[data-page-link]:not(.aha-btn):hover{text-decoration-style:solid;color:var(--aha-link,inherit)}
+.aha-lessonSource button[data-page-link]:not(.aha-btn){text-decoration-color:color-mix(in srgb,currentColor 45%,transparent)}
+.aha-markdown::highlight(aha-page-link),.aha-markdown ::highlight(aha-page-link){text-decoration:underline dotted;text-underline-offset:.22em}
+@media print{button[data-page-link]:not(.aha-btn){text-decoration:none}}
+@media print{.aha-markdown::highlight(aha-page-link),.aha-markdown ::highlight(aha-page-link){text-decoration:none}}
+.aha-libraryHitRow{display:flex;align-items:center;gap:8px;min-width:0}
+.aha-libraryHitRow .aha-libraryHit{flex:1 1 auto;min-width:0;width:auto}
+.aha-libraryHitRow .aha-btn{flex:none}
 .aha-outline{font-size:${px(14)}}
 .aha-outline summary{cursor:pointer;color:var(--aha-text);font-weight:600}
 .aha-outline summary .aha-hint{font-weight:400}

@@ -1,6 +1,6 @@
 // Small React helpers shared by every screen.
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 export const AppContext = createContext(null)
 
@@ -98,6 +98,23 @@ export function useLasting(active, ms) {
     return () => clearTimeout(timer)
   }, [active, ms])
   return active && lasted
+}
+
+// Whether an element is at most `max` pixels wide: what a container query
+// says in the styles, for what they cannot decide.
+export function useNarrow(ref, max) {
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return undefined
+    const measure = () => setNarrow(element.clientWidth <= max)
+    measure()
+    if (typeof ResizeObserver !== 'function') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref, max])
+  return narrow
 }
 
 export function usePersistentState(key, initial) {

@@ -4,7 +4,7 @@ The plugin depends on the following open-source software. Runtime dependencies a
 
 | Package | Use | License |
 | --- | --- | --- |
-| [pdfjs-dist](https://github.com/mozilla/pdf.js) | PDF text extraction (host) | Apache-2.0 |
+| [pdfjs-dist](https://github.com/mozilla/pdf.js) | PDF text extraction (host) and drawing the pages of PDFs (browser, served from the installed package with the character maps, fonts and image decoders it ships, each under the license beside it) | Apache-2.0 |
 | [mammoth](https://github.com/mwilliamson/mammoth.js) | Word (.docx) text extraction (host) | BSD-2-Clause |
 | [JSZip](https://github.com/Stuk/jszip) | PowerPoint (.pptx) reading (host) | MIT (dual-licensed MIT or GPL-3.0-or-later; used under MIT) |
 | [@mozilla/readability](https://github.com/mozilla/readability) | Main-text extraction from web pages (host) | Apache-2.0 |

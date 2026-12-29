@@ -180,8 +180,8 @@ export function unitLessonCap(course, unitId) {
 
 // Names compared without case, spaces or punctuation; one containing the
 // other counts ("补码" is taught by a lesson on "二进制补码").
-const squash = name => String(name ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
-const sameIdea = (known, wanted) => known === wanted || (known.length >= 2 && wanted.length >= 2 && (known.includes(wanted) || wanted.includes(known)))
+export const squash = name => String(name ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
+export const sameIdea = (known, wanted) => known === wanted || (known.length >= 2 && wanted.length >= 2 && (known.includes(wanted) || wanted.includes(known)))
 
 // The ideas each lesson builds on (`requires`) that nothing before it taught
 // and the learner did not say they know (assumed items left ticked), nor the

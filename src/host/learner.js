@@ -18,10 +18,12 @@ import { isId, newId } from '../core/ids.js'
 import { isWrittenKind, lacksWritten, masteryNeeds, masteryPercent } from '../core/mastery.js'
 import { dueMistakes, itemSig, MISTAKE_ROUND, mistakeState } from '../core/mistakes.js'
 import { addDays, buildPlan, daysBetween, inOrder, mergeAgenda, planCalendar, REVIEW_MINUTES, ROUND_EARLIEST, roundStarts, toDay, WEEKLY_CHOICES } from '../core/planner.js'
+import { WARM_UP } from '../core/prerequisites.js'
 import { cleanProfile, COURSE_NOTES, emptyProfile, entryList, LIST_ITEMS, MY_NOTES, NOTE_CHARS, PROFILE_FIELDS, PROFILE_LISTS } from '../core/profile.js'
 import { readProfile, readProgress } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
+import { readShaky } from './prerequisites.js'
 import { profilePrompt } from './prompts.js'
 
 const PROFILE_REFRESH_MS = 10 * 60_000
@@ -520,8 +522,10 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
   // the ones not in the book as open mistakes. mistakes: a round of due
   // mistakes alone. examId: what an exam's review round has left, whatever
   // day the plan has for it. more: how many more of either there are.
-  async function reviewSession({ limit = 8, courseId, examId, mistakes: only = false, today } = {}) {
+  // before: a lesson of the course, to warm up for (see warmUp).
+  async function reviewSession({ limit = 8, courseId, examId, before, mistakes: only = false, today } = {}) {
     const at = now().getTime()
+    if (before) return warmUpSession({ courseId, lessonId: before })
     if (examId) return roundSession({ limit, examId, today, at })
     const active = (await activeCourses()).filter(({ course }) => !courseId || course.id === courseId)
     const books = new Map()
@@ -598,6 +602,58 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     return { items, more }
   }
 
+  // The questions to ask before a lesson, on what it builds on and the
+  // learner got wrong lately (ideas: see core/prerequisites.js shakyIdeas):
+  // WARM_UP.each on every concept, taking turns, WARM_UP.most in all. All are
+  // questions the course has already, and none needs the model to grade it.
+  // For each concept, its mistakes due again come first, then the questions
+  // answered longest ago (or never), the ones without options before the
+  // others, and last the mistakes made today. The same state gives the same
+  // questions, so the card before the lesson can say how many there are.
+  async function warmUp(course, progress, ideas) {
+    const at = now().getTime()
+    const index = conceptIndex(course)
+    const weak = ideas.filter(idea => idea.kind === 'weak').flatMap(idea => idea.ids).filter(id => index.has(id))
+    if (!weak.length) return []
+    const open = (await mistakes.entries(course)).filter(entry => isOpen(entry) && !needsGrader(entry.item))
+    const due = dueMistakes(open, at)
+    const answered = lastAnswered(progress)
+    const lastAt = ({ source }) => answered.get(itemKey(source)) ?? 0
+    const files = new Map()
+    const lists = new Map()
+    for (const id of weak) {
+      const missed = list => list.filter(entry => mistakeConcepts(entry).includes(id)).map(entry => mistakeItem(course, entry))
+      const taught = flattenLessons(course).filter(({ lesson }) => lesson.concepts.some(concept => concept.id === id))
+      const kept = new Map()
+      for (const { lesson } of taught) for (const question of await questionsOn(course, { id, lessonId: lesson.id }, files)) kept.set(itemKey(question.source), question)
+      const others = notMissed([...kept.values()], open)
+        .filter(({ item }) => !needsGrader(item))
+        .sort((a, b) => lastAt(a) - lastAt(b) || isWrittenKind(b.item.kind) - isWrittenKind(a.item.kind))
+      lists.set(id, [...missed(due), ...others.map(question => conceptItem(course, index.get(id), question)), ...missed(open.filter(entry => !due.includes(entry)))])
+    }
+    const items = []
+    const asked = new Map(weak.map(id => [id, 0]))
+    for (let turn = 1; turn <= WARM_UP.each; turn += 1) {
+      for (const [id, list] of lists) {
+        if (items.length >= WARM_UP.most || asked.get(id) >= turn) continue
+        const next = list.find(({ item, source }) => !items.some(taken => itemKey(taken.source) === itemKey(source) && itemSig(taken.item) === itemSig(item)))
+        if (!next) continue
+        items.push(next)
+        // A question on two of them counts for both.
+        for (const covers of new Set([id, ...(next.item.conceptIds ?? [])])) if (asked.has(covers)) asked.set(covers, asked.get(covers) + 1)
+      }
+    }
+    return items
+  }
+
+  async function warmUpSession({ courseId, lessonId }) {
+    const course = courseId ? await store.readJson(store.paths.course(courseId), null) : null
+    const row = course ? findLesson(course, lessonId) : null
+    if (!row) return { items: [] }
+    const progress = await readProgress(store, course.id)
+    return { items: await warmUp(course, progress, await readShaky(store, course, progress, lessonId)), lesson: { id: row.lesson.id, title: row.lesson.title } }
+  }
+
   // Finds the question a review asks on a concept of a course, or null.
   function asker(course, progress, book, at) {
     const index = conceptIndex(course)
@@ -609,8 +665,13 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       if (!concept) return null
       const candidates = notMissed(await questionsOn(course, concept, files), open)
       const pick = longestAgo(reviewKinds(candidates, progress.concepts?.[conceptId], at), answered)
-      return pick && { courseId: course.id, courseTitle: course.title, lessonId: concept.lessonId, lessonTitle: findLesson(course, concept.lessonId)?.lesson.title ?? '', conceptId, conceptName: concept.name, item: pick.item, source: pick.source }
+      return pick && conceptItem(course, concept, pick)
     }
+  }
+
+  // A question on a concept (from questionsOn) as a session asks it.
+  function conceptItem(course, { id, name, lessonId }, { item, source }) {
+    return { courseId: course.id, courseTitle: course.title, lessonId, lessonTitle: findLesson(course, lessonId)?.lesson.title ?? '', conceptId: id, conceptName: name, item, source }
   }
 
   // A mistake as a review question: the question as the learner got it
@@ -633,8 +694,11 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     }
   }
 
-  return Object.freeze({ getProfile, saveProfile, clearProfile, forget, keep, forgetCourse, noteLesson, plan, check, uncheck, savePlanSettings, addExam, removeExam, reviewSession })
+  return Object.freeze({ getProfile, saveProfile, clearProfile, forget, keep, forgetCourse, noteLesson, plan, check, uncheck, savePlanSettings, addExam, removeExam, warmUp, reviewSession })
 }
+
+// Whether the model has to grade the answers to a question.
+const needsGrader = item => item?.kind === 'short' || item?.kind === 'work'
 
 // The concepts a mistake practises, and whether it is still to be redone.
 const mistakeConcepts = entry => [...(entry.item?.conceptIds ?? []), ...(entry.conceptIds ?? [])]
@@ -653,7 +717,7 @@ function notMissed(questions, open) {
 // concept without a right answer to a question with no options gets one of
 // those first (see core/mastery.js).
 function reviewKinds(candidates, state, at) {
-  const graded = ({ item }) => item.kind === 'short' || item.kind === 'work'
+  const graded = ({ item }) => needsGrader(item)
   const quick = candidates.filter(candidate => !graded(candidate))
   if (!lacksWritten(state)) return quick
   const typed = quick.filter(({ item }) => isWrittenKind(item.kind))

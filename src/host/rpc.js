@@ -233,6 +233,9 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'course/card-take-back': payload => lessons.reviewCard({ courseId: need(payload, 'courseId', 'crs'), unitId: optional(payload, 'unitId', 'unt'), cardId: String(payload.cardId ?? '').slice(0, 12), undo: true }),
 
     'lesson/get': payload => lessons.get({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les') }),
+    // Start a lesson although it builds on something never learned here (all:
+    // the learner knows everything before it).
+    'lesson/start-anyway': payload => lessons.startAnyway({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), all: payload.all === true }),
     'lesson/prepare': payload => lessons.prepare({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), force: payload.force === true, style: payload.style }),
     'lesson/ask': payload => ({ job: lessons.ask({ scope: scopeOf(payload), stepIndex: payload.stepIndex, question: payload.question, anchorStepId: payload.anchorStepId }) }),
     'lesson/reexplain': payload => ({ job: lessons.reexplain({ scope: scopeOf(payload), stepIndex: payload.stepIndex, style: STYLES.includes(payload.style) ? payload.style : 'example', anchorStepId: payload.anchorStepId }) }),
@@ -272,7 +275,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'item/explain': payload => ({ job: lessons.explainItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), book: payload.book === true, newThreadId: optional(payload, 'newThreadId', 'thd'), ...sigOf(payload) }) }),
     'lesson/correct': payload => ({ job: lessons.correct({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, item: payload.item, response: payload.response, ...answerPictures(payload), grade: payload.grade }) }),
     'lesson/position': payload => lessons.savePosition({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), stepIndex: payload.stepIndex }),
-    'lesson/complete': payload => lessons.complete({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), selfRating: Number(payload.selfRating) || undefined }),
+    'lesson/complete': payload => lessons.complete({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), selfRating: Number(payload.selfRating) || undefined, backTo: optional(payload, 'backTo', 'les') }),
     'lesson/handout': payload => lessons.handout({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), force: payload.force === true }),
     'lesson/practice': payload => lessons.practice({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les') }),
     'unit/sheet': payload => lessons.unitSheet({ courseId: need(payload, 'courseId', 'crs'), unitId: need(payload, 'unitId', 'unt'), force: payload.force === true }),
@@ -293,7 +296,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'plan/settings': payload => learner.savePlanSettings({ weeklyMinutes: payload.weeklyMinutes, studyDays: payload.studyDays }),
     'plan/add-exam': payload => learner.addExam({ title: payload.title, day: payload.day, courseId: payload.courseId }),
     'plan/remove-exam': payload => learner.removeExam({ id: need(payload, 'id', 'exm') }),
-    'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), examId: optional(payload, 'examId', 'exm'), mistakes: payload.mistakes === true, today: payload.today }),
+    'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), examId: optional(payload, 'examId', 'exm'), before: optional(payload, 'before', 'les'), mistakes: payload.mistakes === true, today: payload.today }),
 
     // Exam prep: an exam's requirements and paper structure, its mock
     // papers, the learner's attempt at each and its marking.

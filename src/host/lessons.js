@@ -17,13 +17,15 @@ import { cleanResponse, earlierGrade, fixItem, itemForCheck, normalizeGrade, nor
 import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
 import { createConceptState, isWrittenKind, masteryNeeds, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
+import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
-import { allChunks, masteryFor, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
+import { allChunks, emptyProgress, masteryFor, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
 import { createPapers } from './papers.js'
 import { createPictures } from './pictures.js'
+import { readShaky } from './prerequisites.js'
 import { askPrompt, challengePrompt, cheatsheetPrompt, correctionPrompt, detectLanguage, drillPrompt, explainItemPrompt, flashcardsPrompt, gradePrompt, handoutPrompt, lessonPrompt, quizPrompt, reexplainPrompt, verifyItemPrompt, verifyStepPrompt } from './prompts.js'
 
 const EVENTS_KEPT = 200
@@ -74,6 +76,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
 
   async function get({ courseId, lessonId }) {
     const { course, row } = await context(courseId, lessonId)
+    // A course designed before its lessons named what they build on gets
+    // that now, for the lessons opened after this one.
+    courses.nameRequires?.(course)
     const [board, practice, progress, asides, sources] = await Promise.all([
       store.readJson(store.paths.board(courseId, lessonId), null),
       store.readJson(store.paths.practice(courseId, lessonId), null),
@@ -81,6 +86,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       store.readJson(store.paths.asides(courseId, lessonId), null),
       shownSources(course, row.lesson),
     ])
+    const state = progress.lessons?.[lessonId] ?? { status: 'new', stepIndex: 0 }
     return {
       courseId,
       language: course.language,
@@ -91,11 +97,38 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       board: shownBoard(board),
       practice,
       asides: Array.isArray(asides?.items) ? asides.items.map(shownAside) : [],
-      state: progress.lessons?.[lessonId] ?? { status: 'new', stepIndex: 0 },
+      state,
+      prerequisites: state.status === 'new' ? await beforeLesson(course, progress, lessonId) : null,
       next: lessonAfter(course, lessonId)?.lesson ?? null,
       job: jobs.running(`board:${courseId}:${lessonId}`),
       mastery: Object.fromEntries(row.lesson.concepts.map(concept => [concept.id, masteryPercent(progress.concepts?.[concept.id] ?? createConceptState(concept.id, concept.name))])),
     }
+  }
+
+  // What the learner should know before a lesson they have not started: the
+  // lessons to go back to, and how many questions the course can ask on what
+  // they got wrong (see learner.warmUp). Null when nothing is in the way.
+  async function beforeLesson(course, progress, lessonId) {
+    const ideas = await readShaky(store, course, progress, lessonId)
+    if (!ideas.length) return null
+    return { lessons: shakyLessons(course, progress, ideas), questions: (await learner.warmUp(course, progress, ideas)).length }
+  }
+
+  // The learner starts a lesson that builds on something they never learned
+  // here: it is taken as known from then on, for the lessons after it too.
+  // all: they know everything before this lesson, not only what it builds on.
+  // What they answered wrongly is still asked about either way.
+  async function startAnyway({ courseId, lessonId, all = false }) {
+    const { course } = await context(courseId, lessonId)
+    const progress = await readProgress(store, courseId)
+    const ids = all ? untriedBefore(course, progress, lessonId) : (await readShaky(store, course, progress, lessonId)).filter(idea => idea.kind === 'new').flatMap(idea => idea.ids)
+    if (ids.length) {
+      await store.updateJson(store.paths.progress(courseId), null, value => ({
+        ...(value ?? emptyProgress(courseId)),
+        takenAsKnown: { ...value?.takenAsKnown, ...Object.fromEntries(ids.map(id => [id, all || lessonId])) },
+      }))
+    }
+    return { ok: true }
   }
 
   // directive: how to teach it (see directiveFor); left out, it is worked
@@ -129,6 +162,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       context: lessonContext(course, row.lesson.id),
       answers: text(intakeSummary(intake?.questionnaire, intake?.answers), 1500),
       directive: taught ?? undefined,
+      shaky: await readShaky(store, course, progress, row.lesson.id, { own: true }),
       style,
       system,
       known: system ? (course.assumed ?? []).filter(item => item.known !== false).map(item => item.name) : undefined,
@@ -177,14 +211,13 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     return { job }
   }
 
-  // Prepare the following lesson in the background once the learner has
-  // finished this one, so that it is taught knowing how this one went (see
-  // directiveFor) and is under way when they open it. A lesson already
-  // written, or being written, is left as it is. Returns how the following
-  // lesson is taught: its directive, or null for the usual way, for none
-  // and when it cannot be told.
-  async function prefetchNext(course, lessonId) {
-    const next = lessonAfter(course, lessonId)
+  // Prepare the lesson the learner goes on to (next) in the background once
+  // they have finished one, so that it is taught knowing how that one went
+  // (see directiveFor) and is under way when they open it. A lesson already
+  // written, or being written, is left as it is. Returns how the lesson is
+  // taught: its directive, or null for the usual way, for none and when it
+  // cannot be told.
+  async function prefetch(course, next) {
     if (!next) return null
     const key = `board:${course.id}:${next.lesson.id}`
     const writing = () => jobs.running(key)?.meta?.directive ?? null
@@ -962,8 +995,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     return { ok: true }
   }
 
-  // Finish a lesson; adapt the course if the evidence says so.
-  async function complete({ courseId, lessonId, selfRating }) {
+  // Finish a lesson; adapt the course if the evidence says so. backTo: the
+  // lesson the learner came from, to learn this one first (see beforeLesson).
+  async function complete({ courseId, lessonId, selfRating, backTo }) {
     const { course, row } = await context(courseId, lessonId)
     if (selfRating) await record({ courseId, lessonId, evidence: { kind: 'self', rating: selfRating } })
     const progress = await store.updateJson(store.paths.progress(courseId), null, value => {
@@ -992,11 +1026,12 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       await courses.saveCourse(course)
     }
     learner.noteLesson({ course, lesson: row.lesson, states }).catch(() => undefined)
-    // The lesson after this one (a remedial lesson just added, if any) is
-    // written now, knowing how this one went. deeper: it goes deeper, as the
-    // end of a lesson that went well says.
-    const following = await prefetchNext(course, lessonId).catch(() => null)
-    const deeper = recommendation.action === 'challenge' && following === 'challenge'
+    // The lesson after this one (a remedial lesson just added, if any), or
+    // the one they go back to, is written now, knowing how this one went.
+    // deeper: it goes deeper, as the end of a lesson that went well says.
+    const back = backTo && !inserted ? findLesson(course, backTo) : null
+    const following = await prefetch(course, back ?? lessonAfter(course, lessonId)).catch(() => null)
+    const deeper = !back && recommendation.action === 'challenge' && following === 'challenge'
     return { recommendation, inserted, deeper, next: lessonAfter(course, lessonId)?.lesson ?? null }
   }
 
@@ -1313,7 +1348,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }).catch(() => undefined)
   }
 
-  return Object.freeze({ get, prepare, ask, reexplain, challenge, challengeItem, explainItem, handout, record, takeBack, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
+  return Object.freeze({ get, startAnyway, prepare, ask, reexplain, challenge, challengeItem, explainItem, handout, record, takeBack, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
 }
 
 // How the concepts of an answer stand after it: their mastery, what each

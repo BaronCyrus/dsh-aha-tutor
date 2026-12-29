@@ -404,6 +404,16 @@ a.aha-btn{text-decoration:none}
 .aha-level[data-level=learning]{background:color-mix(in srgb,#e08a1e 16%,transparent);color:#b86b0c}
 .aha-level[data-level=proficient]{background:color-mix(in srgb,var(--aha-brand) 14%,transparent);color:var(--aha-brand)}
 .aha-level[data-level=mastered]{background:color-mix(in srgb,var(--aha-ok) 16%,transparent);color:var(--aha-ok)}
+.aha-before{gap:14px;padding:20px 22px;border-color:color-mix(in srgb,var(--aha-brand) 40%,var(--aha-border))}
+.aha-before>p{margin:0}
+.aha-shaky{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.aha-shakyRow{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:10px 0;border-top:1px solid var(--aha-border)}
+.aha-shakyRow:last-child{border-bottom:1px solid var(--aha-border)}
+.aha-shakyWhat{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:3px}
+.aha-shakyNames{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 10px;overflow-wrap:anywhere}
+.aha-shakyNames .aha-level{flex:none}
+.aha-resume{max-width:100%;min-width:0}
+.aha-resume>span{overflow:hidden;text-overflow:ellipsis}
 .aha-nextStep{flex-direction:row;align-items:center;gap:12px;flex-wrap:wrap;border-color:color-mix(in srgb,var(--aha-brand) 40%,var(--aha-border))}
 .aha-mistakeBook{border-color:color-mix(in srgb,var(--aha-bad) 30%,var(--aha-border))}
 .aha-mistakeList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}

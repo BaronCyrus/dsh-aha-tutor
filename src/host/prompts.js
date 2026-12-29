@@ -229,6 +229,9 @@ function sourcingRules(sourcing, who = 'Each lesson', most = SOURCE_LIMITS.taugh
 
 const sourcingFields = sourcing => `${sourcing?.refs ? ',"src":["M1.3"]' : ''}${sourcing?.termsLanguage ? ',"terms":["…"]' : ''}`
 
+// What a lesson says it builds on (`requires`, see core/prerequisites.js).
+const REQUIRES_RULE = 'the ideas earlier lessons of this course teach that a learner would get stuck in it without (0–4), by the names those lessons give them in "concepts". Leave out what the learner knows already, and give [] when it needs none.'
+
 export function blueprintPrompt({ goal, language, intake, materialsSummary, profile, timeline, size, weeklyMinutes, hours, sources, sourcing }) {
   return {
     system: join(PERSONA, `You design personal courses with the care of an experienced curriculum designer: clear prerequisites first, one new idea per lesson, frequent practice, and applied projects that make the knowledge usable. ${languageRule(language)}`, JSON_ONLY),
@@ -245,11 +248,12 @@ export function blueprintPrompt({ goal, language, intake, materialsSummary, prof
 - If materials were provided, follow their scope and order where sensible.${sourcingRules(sourcing) ? `\n${sourcingRules(sourcing)}` : ''}
 - If web sources are given, use them for scope, ordering and current practice, and prefer what several of them agree on.
 - Each lesson lists 1–3 learning objectives (observable: "compute…", "explain why…") and 1–4 key concepts (short names).
+- "requires" on each lesson: ${REQUIRES_RULE}
 - Give each lesson a "depth": "intuition" (a feel for the idea through pictures and cases), "definition" (stating it precisely), "derivation" (deriving or proving it), "application" (using it on problems) or "extension" (edge cases, generalizations, connections). Let ideas be felt before they are formalized.
 - Add 1–3 projects (one is enough for a short course) that apply the course to something real for this learner, placed after the units they depend on. Use "kind":"code" only when the project is mainly programming or data work.
 - Pick one emoji that fits the subject.
 
-Return {"title":"…","subtitle":"one line promise of the course","emoji":"…","summary":"2–3 sentences: who it is for, what they will be able to do","level":"beginner|intermediate|advanced","units":[{"title":"…","summary":"…","objectives":["…"],"lectures":[{"title":"…","summary":"…","lessons":[{"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"estMinutes":15,"depth":"intuition|definition|derivation|application|extension"${sourcingFields(sourcing)}}]}]}],"projects":[{"title":"…","kind":"code|writing|analysis|design|practice|other","brief":"…","skills":["…"],"unitIndex":<0-based unit after which it fits>,"milestones":["…"],"rubric":[{"criterion":"…","points":10}]}]}`,
+Return {"title":"…","subtitle":"one line promise of the course","emoji":"…","summary":"2–3 sentences: who it is for, what they will be able to do","level":"beginner|intermediate|advanced","units":[{"title":"…","summary":"…","objectives":["…"],"lectures":[{"title":"…","summary":"…","lessons":[{"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"requires":["…"],"estMinutes":15,"depth":"intuition|definition|derivation|application|extension"${sourcingFields(sourcing)}}]}]}],"projects":[{"title":"…","kind":"code|writing|analysis|design|practice|other","brief":"…","skills":["…"],"unitIndex":<0-based unit after which it fits>,"milestones":["…"],"rubric":[{"criterion":"…","points":10}]}]}`,
     ),
   }
 }
@@ -264,7 +268,7 @@ export function revisePrompt({ blueprint, instruction, language, materials, sour
       block('current_blueprint', blueprint),
       rules ? block('materials', materials) : '',
       block('change_request', instruction),
-      `Apply the change request and return the complete revised blueprint in the same JSON shape. Keep the "id" field of every unit, lecture, lesson and concept you do not substantially change; new items get no id.${rules ? `\n${rules}\nLessons you keep as they are need neither.` : ''}`,
+      `Apply the change request and return the complete revised blueprint in the same JSON shape. Keep the "id" field of every unit, lecture, lesson and concept you do not substantially change; new items get no id. Give every lesson you add or change "requires": ${REQUIRES_RULE}${rules ? `\n${rules}\nLessons you keep as they are need neither.` : ''}`,
     ),
   }
 }
@@ -286,7 +290,7 @@ export function materialsRevisePrompt({ blueprint, materials, passages, instruct
       block('new_materials', materials),
       block('material_passages', passages),
       block('learner_request', instruction),
-      `The learner added these materials to the course. Revise the blueprint so the course uses them: add lessons, or a unit, for what they cover that the course lacks, placed where the prerequisites allow; take existing lessons deeper where the materials go further; follow any request above. Keep everything else as it is, and remove a lesson only if the materials show it is wrong. Keep the "id" of every unit, lecture, lesson and concept you do not substantially change; new items get no id. Give every new lesson a "depth". Return the complete revised blueprint in the same JSON shape.${rules ? `\n${rules}` : ''}`,
+      `The learner added these materials to the course. Revise the blueprint so the course uses them: add lessons, or a unit, for what they cover that the course lacks, placed where the prerequisites allow; take existing lessons deeper where the materials go further; follow any request above. Keep everything else as it is, and remove a lesson only if the materials show it is wrong. Keep the "id" of every unit, lecture, lesson and concept you do not substantially change; new items get no id. Give every new lesson a "depth" and "requires": ${REQUIRES_RULE} Return the complete revised blueprint in the same JSON shape.${rules ? `\n${rules}` : ''}`,
     ),
   }
 }
@@ -302,7 +306,8 @@ export function reworkPrompt({ outline, unitTitle, lectureTitle, lesson, mode, l
       mode === 'split'
         ? 'Split this lesson into two consecutive lessons that together cover everything it covers. Each teaches one coherent idea in 10–20 minutes, and the first prepares the second. Stay consistent with the rest of the course.'
         : 'Rewrite this lesson to go deeper. Keep its topic and its place in the course, but aim at why it works, its edge cases and its connections to the rest of the course; adjust the objectives, concepts and minutes (at most 25) to match.',
-      'Return {"lessons":[{"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"estMinutes":15,"depth":"intuition|definition|derivation|application|extension"}]}',
+      `"requires" on each lesson: ${REQUIRES_RULE}`,
+      'Return {"lessons":[{"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"requires":["…"],"estMinutes":15,"depth":"intuition|definition|derivation|application|extension"}]}',
     ),
   }
 }
@@ -510,6 +515,27 @@ Return {"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"r
   }
 }
 
+// What each lesson of a course builds on, for one designed before its
+// lessons said so. outline: its parts numbered, with what each lesson teaches
+// in brackets (numberedOutline). Each idea comes with the lesson that teaches
+// it (see namedRequires): asked for names alone, a model gives a lesson's own.
+export function requiresPrompt({ course, outline }) {
+  return {
+    system: join(PERSONA, 'You know how the lessons of a course build on one another.', JSON_ONLY),
+    user: join(
+      block('course', `${course.title} (${course.level || 'mixed level'}) — ${course.summary ?? ''}`),
+      block('outline', outline),
+      `For each lesson after the first (lessons are numbered like 2.1.3), name what it builds on: ideas that EARLIER lessons teach and that a learner could not follow this lesson without.
+- Write each as the number of the earlier lesson that teaches it and the idea's name, exactly as in that lesson's brackets: "1.1.2 name". When a lesson needs all of an earlier one, write that lesson's number and title.
+- Never what the lesson teaches itself, nor what only a later lesson teaches.
+- At most 4 for a lesson, the most needed first. General background only for a lesson that works with it directly.
+- Leave out a lesson that needs nothing from earlier ones.
+
+Return {"lessons":{"1.1.2":["1.1.1 …"],"2.1.3":["1.2.1 …","2.1.2 …"]}}`,
+    ),
+  }
+}
+
 export function practicePrompt({ course, lecture, lessons, language, passages }) {
   const lessonLines = lessons.map(lesson => `- [${lesson.id}] ${lesson.title}: ${lesson.objectives.join('; ')} | concepts: ${lesson.concepts.map(concept => `${concept.id}=${concept.name}`).join(', ')}`).join('\n')
   return {
@@ -570,14 +596,23 @@ function groundRule(context, answers, known) {
   return `\n- ${rules.join(' ')}`
 }
 
+// What the lesson builds on that the learner has yet to get (see
+// core/prerequisites.js shakyIdeas), and how the board makes up for it.
+function shakyLines(ideas) {
+  const known = tags => tags.filter(tag => tag !== 'confident-error').slice(0, 3)
+  return ideas.map(({ name, kind, misconceptions }) => `- ${name}: ${kind === 'new' ? 'not learned in this course yet' : `answered wrongly lately${known(misconceptions).length ? ` (${known(misconceptions).join('; ')})` : ''}`}`).join('\n')
+}
+const SHAKY_RULE = '\n- The lesson builds on what shaky_prerequisites lists, and the learner is not steady on it. Where the lesson first uses one of them, recap it in one or two sentences before you build on it, with its key formula or a tiny example on the board; for one not learned yet, say plainly what it is, and never that an earlier lesson covered it. If a mistake is named in brackets, set it right there. Keep it short: these recaps support the lesson, they do not replace any of it.'
+
 // A lesson of a 系统课 (core/syllabus.js) is taught as thoroughly as a good
 // textbook does it, on a longer board.
 const SYSTEM_LESSON = 'This lesson belongs to a complete, systematic course the size of a university course: teach it as thoroughly as a good textbook does. State definitions and notation precisely, as standard textbooks write them; derive results step by step and say why each step holds; work at least two examples fully on the board, from routine to harder; name the common mistakes and how to avoid them; and where the subject has them, show a circuit, a timing diagram, a short piece of code or a real device. Keep to the depth the lesson asks for.'
 
 // context: { before, after } from lessonContext. answers: the learner's
 // answers to the questions asked when the course was designed. system: the
-// lesson is a 系统课's; known: what its learner ticked as known.
-export function lessonPrompt({ course, unit, lecture, lesson, language, learner, passages, previous, directive, style, context, answers, system = false, known }) {
+// lesson is a 系统课's; known: what its learner ticked as known. shaky: what
+// it builds on that the learner has yet to get.
+export function lessonPrompt({ course, unit, lecture, lesson, language, learner, passages, previous, directive, style, context, answers, system = false, known, shaky }) {
   const minutes = lesson.estMinutes || (system ? 25 : 15)
   const steps = system ? Math.min(24, Math.max(10, Math.round(minutes * 0.75))) : Math.min(18, Math.max(7, Math.round(minutes * 0.7)))
   return {
@@ -590,13 +625,14 @@ export function lessonPrompt({ course, unit, lecture, lesson, language, learner,
       block('coming_next', context?.after),
       block('learner_answers', answers),
       block('learner_knows', known?.length ? known.join(', ') : ''),
+      block('shaky_prerequisites', shaky?.length ? shakyLines(shaky) : ''),
       learnerBlock(learner),
       block('source_passages', passages),
       style ? block('style_request', style) : '',
       DIRECTIVES[directive] ?? '',
       DEPTH_GUIDANCE[lesson.depth] ?? '',
       system ? SYSTEM_LESSON : '',
-      `Teach this lesson in about ${steps} steps (~${minutes} minutes).${groundRule(context, answers, known)}
+      `Teach this lesson in about ${steps} steps (~${minutes} minutes).${groundRule(context, answers, known)}${shaky?.length ? SHAKY_RULE : ''}
 - Open with a hook: a question, a surprising fact, or a concrete situation the idea explains. Connect to the previous lesson when there is one.${learner?.profile?.name ? ' Call the learner by name once, in the opening step.' : ''}
 - Build intuition before formalism; then make it precise; then work at least one example fully on the board.
 - Draw a diagram, chart or plot whenever a picture makes the idea click; a plot with a slider is often the clearest way to show how a formula behaves.

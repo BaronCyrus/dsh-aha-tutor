@@ -22,6 +22,7 @@ import {
   normalizePractice,
   normalizeProject,
   normalizeQuestionnaire,
+  numberedOutline,
   outlineForPrompt,
   outlineOverflow,
   overflowProblem,
@@ -32,6 +33,7 @@ import { assertId, newId } from '../core/ids.js'
 import { extractJson } from '../core/json-extract.js'
 import { bindBlueprint, bindSkeleton, keepSources, lessonQuery, sourceIndex, sourceRefs, sourcesOf, stripSources } from '../core/lesson-sources.js'
 import { daysBetween, toDay } from '../core/planner.js'
+import { lacksRequires, namedRequires } from '../core/prerequisites.js'
 import { deckStatus } from '../core/srs.js'
 import { courseSkeleton, isSystemCourse, keepTicks, normalizeSkeleton, pendingUnits, skeletonFields, skeletonOf, skeletonOverflow, unitLessonCap, withPrerequisites, writtenBefore } from '../core/syllabus.js'
 import { formatPassages, spreadPassages } from '../core/retrieval.js'
@@ -41,7 +43,7 @@ import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
 import { createMistakes } from './mistakes.js'
 import { createPictures } from './pictures.js'
-import { blueprintPrompt, bridgeLessonPrompt, detectLanguage, materialsRevisePrompt, practicePrompt, projectsPrompt, questionnairePrompt, revisePrompt, reviseRoutePrompt, reworkPrompt, skeletonPrompt, skeletonRevisePrompt, unitPrompt } from './prompts.js'
+import { blueprintPrompt, bridgeLessonPrompt, detectLanguage, materialsRevisePrompt, practicePrompt, projectsPrompt, questionnairePrompt, requiresPrompt, revisePrompt, reviseRoutePrompt, reworkPrompt, skeletonPrompt, skeletonRevisePrompt, unitPrompt } from './prompts.js'
 import { createToc } from './toc.js'
 
 const TIMELINES = ['intensive', 'balanced', 'relaxed']
@@ -609,6 +611,39 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     }, { key: `bridge:${courseId}:${lessonId}`, meta: { courseId } })
   }
 
+  // What each lesson builds on, for a course designed before its lessons
+  // said so: one call in the background, asked for when a lesson is opened,
+  // so that the lessons after it can be checked (see core/prerequisites.js).
+  // The course keeps the answer, and is not asked for again; after a call
+  // that failed, not before DSH starts again. Null when there is nothing to do.
+  const namingRequires = new Set()
+  function nameRequires(course) {
+    if (course.status !== 'ready' || namingRequires.has(course.id) || !lacksRequires(course)) return null
+    namingRequires.add(course.id)
+    return jobs.start('course/requires', async api => {
+      const outline = numberedOutline(course, { maxChars: 24_000 })
+      const named = await generateJson(llm, {
+        purpose: 'teach',
+        effort: 'lowest',
+        prompt: requiresPrompt({ course, outline }),
+        maxTokens: 2000 + flattenLessons(course).length * 60,
+        signal: api.signal,
+        normalize: (raw, { last = false } = {}) => {
+          const { named: names, wrong } = namedRequires(course, raw)
+          const kept = Object.values(names).flat().length
+          if (!kept || (!last && wrong > kept)) throw new Error('Most of these are not ideas of an earlier lesson. For each lesson name what it needs from lessons before it: the number of the earlier lesson, then the name as in its brackets. Never what the lesson teaches itself.')
+          return names
+        },
+      })
+      // Into the course as it is by now, which may have been changed meanwhile.
+      await store.updateJson(store.paths.course(course.id), null, current => {
+        if (!current) throw new TutorError('not-found', 'Course not found')
+        return { ...current, requires: named, requiresAt: stamp() }
+      })
+      return { lessons: Object.keys(named).length }
+    }, { key: `requires:${course.id}`, meta: { courseId: course.id } })
+  }
+
   function revise({ courseId, instruction }) {
     const request = text(instruction, 1500)
     if (!request) throw new TutorError('empty-change', 'Describe the change you want')
@@ -727,7 +762,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
           outline: outlineForPrompt(course, { maxChars: 4000 }),
           unitTitle: text(unitTitle, 120),
           lectureTitle: text(lectureTitle, 120),
-          lesson: { title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, concepts: lesson.concepts.map(concept => concept.name), estMinutes: lesson.estMinutes },
+          lesson: { title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, concepts: lesson.concepts.map(concept => concept.name), requires: lesson.requires ?? [], estMinutes: lesson.estMinutes },
           mode: split ? 'split' : 'deepen',
           language: course.language,
         }),
@@ -927,7 +962,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
 
   const toc = createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit, stamp })
 
-  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, toc, writeLecturePractice, confirm, update, remove, exportPack, importPack })
+  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, nameRequires, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, toc, writeLecturePractice, confirm, update, remove, exportPack, importPack })
 }
 
 function sanitizeAnswers(questionnaire, answers) {

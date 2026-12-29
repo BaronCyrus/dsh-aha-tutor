@@ -228,6 +228,15 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return refs.map(({ kept, ...ref }) => ref)
   }
 
+  // An answer was taken back: the photos it claimed (mine tells which) are
+  // as they were before it, free for another answer and swept in a day when
+  // none takes them.
+  async function release(ids, mine) {
+    for (const id of ids) {
+      if ((await get(id))?.owner) await store.updateJson(store.paths.picture(id), null, meta => (meta?.owner && mine(meta.owner) ? { ...meta, owner: null, claimedAt: null } : meta))
+    }
+  }
+
   // Photos put to a question of a mock paper (owner: { examId, paperId,
   // key }) belong to the exam from then on, so that a paper left for days
   // keeps them; a photo already put to another question is refused.
@@ -367,5 +376,5 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return store.updateJson(store.paths.picture(id), null, meta => (meta ? { ...meta, ...fields } : meta))
   }
 
-  return Object.freeze({ upload, get, list, blob, discard, forQuestion, forAnswer, claimAnswer, claimPaper, forExam, claimExam, removeExam, existing, prepare, images, claim, removeThread, removeCourse, removeUnused, sweep, remember })
+  return Object.freeze({ upload, get, list, blob, discard, forQuestion, forAnswer, claimAnswer, release, claimPaper, forExam, claimExam, removeExam, existing, prepare, images, claim, removeThread, removeCourse, removeUnused, retainedExam, sweep, remember })
 }

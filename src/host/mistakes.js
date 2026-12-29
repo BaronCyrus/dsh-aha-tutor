@@ -4,7 +4,7 @@
 // book is read for the course page and for review sessions.
 
 import { conceptIndex, findLesson } from '../core/course-model.js'
-import { answeredRight, fixMistakes, itemSig, listMistakes, noteAnswer } from '../core/mistakes.js'
+import { answeredRight, dropAnswer, fixMistakes, itemSig, listMistakes, noteAnswer } from '../core/mistakes.js'
 import { TutorError } from './generate.js'
 
 export function createMistakes({ store }) {
@@ -54,6 +54,11 @@ export function createMistakes({ store }) {
   // A check fixed a question, or graded answers to it again (see fixMistakes).
   async function fixed(courseId, change) {
     return update(courseId, current => fixMistakes(current, change))
+  }
+
+  // An answer given by mistake was taken back (see dropAnswer).
+  async function takeBack(courseId, evidenceId) {
+    return update(courseId, current => dropAnswer(current, evidenceId))
   }
 
   // A question kept in the book (key and sig), for a check of it when the
@@ -107,5 +112,5 @@ export function createMistakes({ store }) {
     })
   }
 
-  return Object.freeze({ read, note, fixed, place, entries, list, dropExam })
+  return Object.freeze({ read, note, fixed, takeBack, place, entries, list, dropExam })
 }

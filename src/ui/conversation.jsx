@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { CrashNotice, ErrorBoundary } from './boundary.js'
 import { Classroom } from './Classroom.jsx'
 import { openMainScreen, useAppValue } from './context.js'
 import { AppContext, useApp } from './hooks.js'
-import { ItemCard } from './ItemCard.jsx'
-import { quizReport } from './item-check.js'
+import { ItemCard, SlipLine } from './ItemCard.jsx'
+import { lastSlip, quizReport, takenBackResults } from './item-check.js'
+import { sessionStats } from './practice.js'
 import { errorText, Spinner } from './components.jsx'
 
 // ── side-panel whiteboard (conversation sessions) ───────────────────────────
@@ -123,24 +124,32 @@ function ToolBody({ toolName, phase, block, dsh, inputActions, t, callId }) {
 // The teacher's quiz in the chat. When it is done, the learner sends back
 // each answer with the key and the grading (see quizReport), so the teacher
 // can correct the mistakes in the next turn.
-function QuizCard({ items, topic, inputActions }) {
+export function QuizCard({ items, topic, inputActions }) {
   const { t, language } = useApp()
   const [index, setIndex] = useState(0)
   const [results, setResults] = useState([])
+  const drafts = useRef([])
   const item = items[index]
   const report = useMemo(() => quizReport(t, { topic, items, results }), [t, topic, items, results])
+  // An answer given by mistake counts for nothing, and its question is open
+  // again.
+  const takeBack = at => setResults(current => takenBackResults(current, at))
+  const slip = lastSlip(results, index)
+  const slipLine = slip ? <SlipLine key={slip.index} n={slip.index + 1} onTakeBack={() => { takeBack(slip.index); setIndex(slip.index) }} /> : null
   if (!item) {
-    const correct = results.filter(result => result.correct).length
-    const unscored = results.filter(result => result.unscored).length
+    const { correct, unscored } = sessionStats(results)
     return <div className="aha-col">
+      {slipLine}
       <b>{t('practiceDone', { correct, total: items.length })}{unscored ? t('practiceUnscored', { count: unscored }) : ''}</b>
       {inputActions?.setDraft ? <div><button type="button" className="aha-btn" data-kind="primary" data-size="sm" onClick={() => inputActions.setDraft(report)}>{t('submit')}</button></div> : null}
     </div>
   }
   return <div className="aha-col">
     <span className="aha-hint">{t('checkTitle')} · {index + 1}/{items.length}</span>
-    <ItemCard key={index} item={item} language={language === 'zh' ? 'zh-CN' : 'en'} compact
-      onResult={result => setResults(current => [...current, { ...result, index }])}
+    {slipLine}
+    <ItemCard key={index} item={item} language={language === 'zh' ? 'zh-CN' : 'en'} compact draft={drafts.current[index] ??= {}}
+      onTakeBack={() => takeBack(index)} takenBack={results.some(result => result.index === index && result.takenBack)}
+      onResult={result => setResults(current => [...current.filter(entry => entry.index !== index), { ...result, index }])}
       onContinue={() => setIndex(value => value + 1)} />
   </div>
 }

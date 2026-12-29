@@ -244,6 +244,15 @@ test('an exam without a course: requirements, a structure, a checked paper, a ti
     const book = await store.readJson(store.paths.examMistakes(examId), null)
     assert.equal(book.items.find(entry => entry.source.itemId === 'q2').attempts.length, 2)
 
+    // One given by mistake, with a photo, is taken back: the book is as it was, and the photo is free again.
+    const photo = (await finish(jobs, pictures.upload({ name: 'work.png', bytes: PNG, answer: true }))).picture.id
+    const slip = await exams.mistakeAnswer({ examId, source: row.source, response: optionOf(q('q2'), '1'), pictureIds: [photo], score: 0, correct: false, sig: row.sig })
+    assert.equal((await store.readJson(store.paths.examMistakes(examId), null)).items.find(entry => entry.source.itemId === 'q2').attempts.length, 3)
+    for (let call = 0; call < 2; call += 1) await exams.takeBack({ examId, evidenceId: slip.evidenceId })
+    assert.deepEqual(await store.readJson(store.paths.examMistakes(examId), null), book)
+    assert.equal((await store.readJson(store.paths.picture(photo), null)).owner, null)
+    await assert.rejects(exams.takeBack({ examId: 'exm_nosuchexam', evidenceId: slip.evidenceId }), { code: 'not-found' })
+
     // Taken off the plan, the exam leaves nothing behind.
     await learner.removeExam({ id: examId })
     assert.equal(await store.exists(store.paths.examDir(examId)), false)

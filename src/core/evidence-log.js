@@ -1,7 +1,8 @@
 // The recent evidence behind each concept's mastery, kept so that an answer
-// graded wrongly can be graded again exactly: the concept and its review
-// card go back to how they were before that answer, take it with its new
-// score, then take every later answer again, in order and at its own time.
+// graded wrongly can be graded again exactly, and one given by mistake taken
+// back: the concept and its review card go back to how they were before that
+// answer, take it with its new score (or not at all), then take every later
+// answer again, in order and at its own time.
 
 import { applyEvidence, createConceptState } from './mastery.js'
 import { createCard, gradeFromScore, review } from './srs.js'
@@ -53,12 +54,45 @@ export function answersTo(progress, key, except = null) {
   return (Array.isArray(progress?.evidenceLog) ? progress.evidenceLog : []).filter(entry => entry.item?.key === key && entry.id !== except && scored(entry.evidence))
 }
 
-// Grade a logged answer again. patch changes its evidence (a new score, and
-// no error tag once it is right). Every piece of evidence adds one line to a
+// The concepts of the logged answer at index, worked out again from how each
+// was before it: with evidence in its place (null: without that answer),
+// then with every later answer. Every piece of evidence adds one line to a
 // concept's history, so the lines from that answer on are the last ones and
 // are written again. known(conceptId) gives a concept's name, or null for
-// one the course no longer has. Returns the concepts it changed, or null
-// when the answer is no longer in the log or has no score.
+// one the course no longer has. Returns the concepts it changed.
+function replay(progress, log, index, evidence, known) {
+  const entry = log[index]
+  const later = log.slice(index + 1)
+  progress.concepts ??= {}
+  progress.reviews ??= {}
+  const changed = []
+  for (const conceptId of entry.conceptIds ?? []) {
+    const name = known(conceptId)
+    const base = entry.before?.[conceptId]
+    if (name === null || name === undefined || (!base && !evidence)) continue
+    const after = later.filter(item => item.conceptIds?.includes(conceptId))
+    const history = (progress.concepts[conceptId]?.history ?? []).slice(0, -1 - after.length)
+    let state = base?.state ? { ...base.state, history } : null
+    let card = base?.card ?? null
+    const take = (one, at) => ({ state, card } = takeEvidence(state ?? { ...createConceptState(conceptId, name), history }, card, one, Date.parse(at)))
+    if (evidence) take(evidence, entry.at)
+    for (const item of after) {
+      item.before = { ...item.before, [conceptId]: stateBefore(state, card) }
+      take(item.evidence, item.at)
+    }
+    // Not seen before that answer, nor since: not seen at all.
+    if (state) progress.concepts[conceptId] = state
+    else delete progress.concepts[conceptId]
+    if (card) progress.reviews[conceptId] = card
+    else delete progress.reviews[conceptId]
+    changed.push(conceptId)
+  }
+  return changed
+}
+
+// Grade a logged answer again. patch changes its evidence (a new score, and
+// no error tag once it is right). Returns the concepts it changed (see
+// replay), or null when the answer is no longer in the log or has no score.
 export function correctEvidence(progress, id, patch, { known = conceptId => conceptId, at = new Date().toISOString() } = {}) {
   const log = Array.isArray(progress.evidenceLog) ? progress.evidenceLog : []
   const index = log.findIndex(entry => entry.id === id)
@@ -66,28 +100,21 @@ export function correctEvidence(progress, id, patch, { known = conceptId => conc
   const entry = log[index]
   const evidence = { ...entry.evidence, ...patch }
   if (!scored(entry.evidence) || !scored(evidence)) return null
-  const later = log.slice(index + 1)
-  progress.concepts ??= {}
-  progress.reviews ??= {}
-  const changed = []
-  for (const conceptId of entry.conceptIds ?? []) {
-    const name = known(conceptId)
-    if (name === null || name === undefined) continue
-    const after = later.filter(item => item.conceptIds?.includes(conceptId))
-    const history = progress.concepts[conceptId]?.history ?? []
-    const base = entry.before?.[conceptId]
-    let state = { ...(base?.state ?? createConceptState(conceptId, name)), history: history.slice(0, Math.max(0, history.length - 1 - after.length)) }
-    let card = base?.card ?? null
-    ;({ state, card } = takeEvidence(state, card, evidence, Date.parse(entry.at)))
-    for (const item of after) {
-      item.before = { ...item.before, [conceptId]: stateBefore(state, card) }
-      ;({ state, card } = takeEvidence(state, card, item.evidence, Date.parse(item.at)))
-    }
-    progress.concepts[conceptId] = state
-    if (card) progress.reviews[conceptId] = card
-    changed.push(conceptId)
-  }
+  const conceptIds = replay(progress, log, index, evidence, known)
   entry.corrected = { score: entry.corrected?.score ?? entry.evidence.score, at }
   entry.evidence = evidence
-  return { conceptIds: changed }
+  return { conceptIds }
+}
+
+// Take back a logged answer given by mistake: its concepts and their reviews
+// are as if it had never been given, and it leaves the log. Returns the
+// concepts it changed and the answer's photos, or null when the answer is no
+// longer in the log or has no score.
+export function withdrawEvidence(progress, id, { known = conceptId => conceptId } = {}) {
+  const log = Array.isArray(progress.evidenceLog) ? progress.evidenceLog : []
+  const index = log.findIndex(entry => entry.id === id)
+  if (index < 0 || !scored(log[index].evidence)) return null
+  const conceptIds = replay(progress, log, index, null, known)
+  const [entry] = log.splice(index, 1)
+  return { conceptIds, pictures: entry.item?.pictures ?? [] }
 }

@@ -71,24 +71,26 @@ export function givenAnswer(result) {
 // many were right, then each question with their answer, the key when they
 // missed it and the grading of an open answer, so the teacher can correct
 // each mistake. results: the answers, each with the index of its question;
-// a question without one was skipped, and one the teacher was not sure
-// about has no mark.
+// a question without one was skipped, one the teacher was not sure about
+// has no mark, and one taken back as given by mistake says so, with the
+// answer given after that.
 export function quizReport(t, { topic = '', items = [], results = [] } = {}) {
   const byIndex = new Map(results.map(result => [result.index, result]))
-  const correct = results.filter(result => result.correct).length
+  const correct = results.filter(result => result.correct && !result.takenBack).length
   // The topic is the teacher's own wording of the quiz, often a long brief.
   const lines = [`${topic ? `${clip(topic, 40)} ` : ''}${t('practiceDone', { correct, total: items.length })}`]
   items.forEach((item, index) => {
     lines.push(`${index + 1}. ${clip(item.prompt, 120)}`)
     const result = byIndex.get(index)
-    if (!result) {
-      lines.push(`   ${t('quizReportSkipped')}`)
+    if (!result || (result.takenBack && result.score === undefined)) {
+      lines.push(`   ${t(result ? 'quizReportTakenBack' : 'quizReportSkipped')}`)
       return
     }
     const mark = result.unscored ? '？' : result.correct ? '✔' : result.partial ? '◐' : '✘'
     lines.push(`   ${mark} ${t('quizReportGiven', { answer: spelledAnswer(item, result.given ?? result.response, true) || '—' })}`)
     const key = result.correct ? '' : spelledAnswer(item)
     if (key) lines.push(`   ${t(OPEN_KINDS.includes(item.kind) ? 'quizReportModel' : 'quizReportKey', { answer: key })}`)
+    if (result.takenBack) lines.push(`   ${t('quizReportRetaken')}`)
     if (result.unscored) lines.push(`   ${t('quizReportUnsure', { text: clip(result.doubt, 240) })}`)
     else if (result.feedback) lines.push(`   ${t('quizReportFeedback', { text: clip(result.feedback, 240) })}`)
   })
@@ -173,6 +175,24 @@ export function checkDone(previous, value, result) {
     result: value?.result ? regradedResult(result, value.result) : previous?.result ?? null,
     earlier: (previous?.earlier ?? 0) + (Number(value?.earlier) || 0),
   }
+}
+
+// Whether an answer can be taken back as given by mistake: one that counted
+// against the learner. A question taken back once counts for nothing after
+// that, so there is nothing left to take back.
+export const canTakeBack = result => Boolean(result) && !result.correct && !result.unscored && !result.takenBack
+
+// The round's results with one answer taken back: the question is open
+// again, and neither that answer nor a new one to it counts.
+export function takenBackResults(results, index) {
+  return results.map(entry => (entry.index === index ? { index, takenBack: true } : entry))
+}
+
+// The last answer given when the learner has gone on from it and it can
+// still be taken back: until the next one is given.
+export function lastSlip(results, index) {
+  const last = results.at(-1)
+  return last && last.index !== index && canTakeBack(last) ? last : null
 }
 
 // The round's results with one answer graded again (results are listed in

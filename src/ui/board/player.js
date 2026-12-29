@@ -282,6 +282,11 @@ export function createPlayer({ speech, onChange, onNarration, now = () => perfor
       answered.add(checkId)
       if (state.status === 'check') advance()
     },
+    // The answer was taken back: the check is asked again when the lesson
+    // comes to its step again.
+    reopen(checkId) {
+      answered.delete(checkId)
+    },
     setRate(value) {
       const nextRate = Math.min(2, Math.max(0.5, Number(value) || 1))
       if (run && (state.status === 'playing' || state.status === 'paused')) {

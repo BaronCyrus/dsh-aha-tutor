@@ -5,7 +5,7 @@ import { isPictureFile, QUESTION_PICTURES } from '../core/pictures.js'
 import { ErrorLine } from './components.jsx'
 import { useApp } from './hooks.js'
 import { Icon } from './icons.jsx'
-import { fixedLines, ITEM_VERDICT_KEYS } from './item-check.js'
+import { canTakeBack, fixedLines, ITEM_VERDICT_KEYS } from './item-check.js'
 import { RichText } from './markdown.jsx'
 import { PictureChips, TurnPictures, unusableAlone, useFileDrop, usePictureUploads } from './pictures.jsx'
 import { plotSvg } from './plot.js'
@@ -13,6 +13,9 @@ import { sanitizeSvg } from './sanitize.js'
 import { VoiceButton } from './VoiceButton.jsx'
 
 const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'confGuess']]
+
+// A question before anything is put in.
+const blankResponse = item => (item.kind === 'order' ? item.options.map(option => option.id) : item.kind === 'multi' ? [] : '')
 
 // One question. onResult({ score, correct, confidence, timeMs, hintsUsed,
 // errorTag, misconception, response, given }) fires once when the answer is
@@ -32,12 +35,20 @@ const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'c
 // the learner sees what it asks and adds to the answer, or sees the model
 // answer with nothing counted (a result with unscored: true and the
 // question as doubt).
-export function ItemCard({ item: asked, language, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, check = null, allowPictures = false }) {
+//
+// onTakeBack(), when given, offers 「点错了，撤回」 on an answer that was not
+// right. Once it is done, whoever keeps the round says so with takenBack:
+// the question is open again with the answer as it was given, and what it
+// gets now counts for nothing (its result has takenBack: true). comesBack:
+// a missed question is asked again another day, which the learner is told.
+// draft: an object that keeps what the learner put in, for a round that may
+// come back to the question.
+export function ItemCard({ item: asked, language, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, onTakeBack, takenBack = false, comesBack = false, draft = null, check = null, allowPictures = false }) {
   const { api, t } = useApp()
   const item = check?.item ?? asked
-  const [response, setResponse] = useState(item.kind === 'multi' || item.kind === 'order' ? [] : '')
-  const [confidence, setConfidence] = useState(null)
-  const [hints, setHints] = useState(0)
+  const [response, setResponse] = useState(() => draft?.response ?? blankResponse(asked))
+  const [confidence, setConfidence] = useState(draft?.confidence ?? null)
+  const [hints, setHints] = useState(draft?.hints ?? 0)
   const [ownResult, setResult] = useState(null)
   // false, 'first', or 'again' while the teacher looks more closely.
   const [grading, setGrading] = useState(false)
@@ -45,17 +56,24 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
   // answer it was about.
   const [asking, setAsking] = useState(null)
   const [error, setError] = useState(null)
+  const [undoing, setUndoing] = useState(false)
   const [nudge, setNudge] = useState(false)
   // The note of "Something wrong with this question?" while its box is open.
   const [doubt, setDoubt] = useState(null)
   const started = useRef(Date.now())
   const result = ownResult && check?.result ? check.result : ownResult
-  // In a card that scrolls (a check in class) what the teacher asks, or the
-  // answer shown instead, would be out of sight below.
+  const reopened = takenBack && !result
+  // How sure the learner is matters only for an answer that counts.
+  const asksSure = askConfidence && !takenBack
+  // What the teacher asks, or the answer shown instead, may be out of sight
+  // below; in a card that scrolls (a check in class) so may any result.
   const said = useRef(null)
-  useEffect(() => { if (asking || result?.unscored) said.current?.scrollIntoView?.({ block: 'nearest' }) }, [asking, result?.unscored])
+  useEffect(() => {
+    if (asking || result?.unscored || reopened || (result && said.current?.closest?.('.aha-checkCard'))) said.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [asking, result, reopened])
   const written = item.kind === 'short' || item.kind === 'work'
-  const uploads = usePictureUploads([], { answer: true })
+  const uploads = usePictureUploads(draft?.pictures, { answer: true })
+  useEffect(() => { if (draft) Object.assign(draft, { response, confidence, hints, pictures: uploads.ready }) })
   const picker = useRef(null)
   const camera = useRef(null)
   const canAttach = allowPictures && written && !result
@@ -71,8 +89,11 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     event.currentTarget.value = ''
   }
 
+  const shown = useRef(asked)
   useEffect(() => {
-    setResponse(asked.kind === 'multi' || asked.kind === 'order' ? (asked.kind === 'order' ? asked.options.map(option => option.id) : []) : '')
+    if (shown.current === asked) return
+    shown.current = asked
+    setResponse(blankResponse(asked))
     setConfidence(null)
     setHints(0)
     setResult(null)
@@ -89,10 +110,10 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
   const answered = item.kind === 'multi' ? response.length > 0 : item.kind === 'order' ? true : String(response).trim() !== '' || readable
   const given = JSON.stringify([response, uploads.ready.map(picture => picture.id)])
   // Asked back, the same answer again would only be asked about again.
-  const ready = answered && !uploads.busy && !uploads.items.some(entry => entry.status === 'failed') && (!askConfidence || confidence) && asking?.given !== given
+  const ready = answered && !uploads.busy && !uploads.items.some(entry => entry.status === 'failed') && (!asksSure || confidence) && asking?.given !== given
 
   function finish(outcome, timeMs) {
-    const full = { ...outcome, response: typeof response === 'string' ? response : undefined, given: response, confidence: confidence ?? undefined, timeMs, hintsUsed: hints }
+    const full = { ...outcome, response: typeof response === 'string' ? response : undefined, given: response, confidence: confidence ?? undefined, timeMs, hintsUsed: hints, ...(takenBack ? { takenBack: true } : {}) }
     setAsking(null)
     setResult(full)
     onResult?.(full)
@@ -145,6 +166,22 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     finish(outcome, timeMs)
   }
 
+  // Given by mistake: what the answer changed is put back first, then the
+  // question is open again.
+  async function takeBack() {
+    if (undoing) return
+    setUndoing(true)
+    setError(null)
+    try {
+      await onTakeBack()
+      setResult(null)
+      setDoubt(null)
+    } catch (failure) {
+      setError(failure)
+    }
+    setUndoing(false)
+  }
+
   function sendDoubt(event) {
     event?.preventDefault()
     if (doubt === null) return
@@ -177,7 +214,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
         } else if (state.ready) {
           event.preventDefault()
           state.submit()
-        } else if (state.answered && askConfidence && !state.confidence) {
+        } else if (state.answered && asksSure && !state.confidence) {
           setNudge(true)
         }
         return
@@ -196,7 +233,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [keyboard, item, askConfidence])
+  }, [keyboard, item, asksSure])
   const move = (index, delta) => setResponse(current => {
     const next = [...current]
     const target = index + delta
@@ -211,6 +248,13 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
     if (expected.includes(option.id)) return 'right'
     const picked = Array.isArray(response) ? response.includes(option.id) : response === option.id
     return picked ? 'wrong' : undefined
+  }
+
+  const checking = check?.status === 'checking'
+  const flags = {
+    explain: Boolean(onExplain),
+    challenge: Boolean(onChallenge) && doubt === null && !checking,
+    takeBack: Boolean(onTakeBack) && canTakeBack(result) && doubt === null && !checking,
   }
 
   const fixed = item.fixed ? fixedLines(t, item) : []
@@ -273,7 +317,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       {hints < item.hints.length ? <div><button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setHints(count => count + 1)}>{t('hint')} ({hints + 1}/{item.hints.length})</button></div> : null}
     </div> : null}
 
-    {askConfidence && !result ? <div className="aha-row aha-confidence" style={{ gap: 6 }} data-nudge={nudge && !confidence ? 'true' : undefined}>
+    {asksSure && !result ? <div className="aha-row aha-confidence" style={{ gap: 6 }} data-nudge={nudge && !confidence ? 'true' : undefined}>
       <span className="aha-hint">{t('confidence')}</span>
       {CONFIDENCE.map(([value, key]) => <button key={value} type="button" className="aha-chip" data-active={confidence === value} onClick={() => { setConfidence(value); setNudge(false) }}>{t(key)}</button>)}
     </div> : null}
@@ -283,9 +327,12 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       <b>{t('unsureTitle')}</b>
       <RichText text={asking.question} compact />
       <span className="aha-hint">{t('unsureHint')}</span>
+    </div> : reopened ? <div ref={said} className="aha-feedback aha-takenBack" role="status">
+      <b>{t('takenBack')}</b>
+      <span className="aha-hint">{t(comesBack ? 'takenBackHint' : 'takenBackHintPlain')}</span>
     </div> : null}
     {result ? <div ref={said} className="aha-feedback" data-ok={result.unscored ? undefined : result.correct ? 'true' : result.partial ? undefined : 'false'}>
-      <b>{result.unscored ? t('unsureResult') : result.correct ? t('correct') : result.partial ? t('partial') : t('incorrect')}{result.regraded ? t('regraded') : ''}</b>
+      <b>{result.unscored ? t('unsureResult') : result.correct ? t('correct') : result.partial ? t('partial') : t('incorrect')}{result.regraded ? t('regraded') : ''}{result.takenBack && !result.unscored ? t('notCounted') : ''}</b>
       {result.feedback ? <RichText text={result.feedback} compact /> : null}
       {result.unscored && item.answer ? <div className="aha-modelAnswer"><span className="aha-hint">{t('reportModelAnswer')}</span><RichText text={String(item.answer)} compact /></div> : null}
       {item.explanation ? <RichText text={item.explanation} compact /> : null}
@@ -296,9 +343,10 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
         {result.fix ? <><span className="aha-hint">{t('fixedStep')}</span><RichText text={result.fix} compact /></> : null}
       </div> : null}
       {item.kind !== 'short' && item.kind !== 'work' && !result.correct ? <RichText text={answerLabel(item)} compact className="aha-hint" /> : null}
-      {onExplain || (onChallenge && doubt === null && check?.status !== 'checking') ? <div className="aha-feedbackActions">
-        {onExplain ? <button type="button" className="aha-itemFlag aha-explainFlag" data-strong={result.correct || result.unscored ? undefined : 'true'} onClick={() => onExplain()}>👩‍🏫 {t('explainThis')}</button> : null}
-        {onChallenge && doubt === null && check?.status !== 'checking' ? <button type="button" className="aha-itemFlag" data-strong={result.unscored ? 'true' : undefined} onClick={() => setDoubt('')}>🧐 {t(result.unscored ? 'unsureCheck' : 'itemChallenge')}</button> : null}
+      {flags.explain || flags.challenge || flags.takeBack ? <div className="aha-feedbackActions">
+        {flags.explain ? <button type="button" className="aha-itemFlag aha-explainFlag" data-strong={result.correct || result.unscored ? undefined : 'true'} onClick={() => onExplain()}>👩‍🏫 {t('explainThis')}</button> : null}
+        {flags.challenge ? <button type="button" className="aha-itemFlag" data-strong={result.unscored ? 'true' : undefined} onClick={() => setDoubt('')}>🧐 {t(result.unscored ? 'unsureCheck' : 'itemChallenge')}</button> : null}
+        {flags.takeBack ? <button type="button" className="aha-itemFlag" title={t(comesBack ? 'takeBackTip' : 'takeBackTipPlain')} disabled={undoing} onClick={takeBack}>↩ {t('takeBack')}</button> : null}
       </div> : null}
     </div> : null}
 
@@ -315,7 +363,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       </div>
     </form> : null}
 
-    {result && check ? <div className="aha-itemCheck" data-verdict={check.status === 'done' ? check.verdict : undefined} role="status">
+    {result && check?.status ? <div className="aha-itemCheck" data-verdict={check.status === 'done' ? check.verdict : undefined} role="status">
       <span className="aha-hint">{t('itemCheckTitle')}</span>
       {check.status === 'checking' ? <span className="aha-row" style={{ gap: 6 }}><span className="aha-spinner" />{t('itemChecking')}</span> : null}
       {check.status === 'done' ? <>
@@ -334,8 +382,32 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       {!result ? <button type="button" className="aha-btn" data-kind="primary" disabled={!ready || Boolean(grading)} onClick={submit}>{grading ? <><span className="aha-spinner" />{t(grading === 'again' ? 'gradingAgain' : 'grading')}</> : t(asking ? 'unsureResubmit' : 'submit')}</button> : null}
       {!result && asking ? <button type="button" className="aha-btn" disabled={Boolean(grading)} onClick={reveal}>{t('unsureReveal')}</button> : null}
       {result && onContinue ? <button type="button" className="aha-btn" data-kind="primary" onClick={onContinue}>{continueLabel ?? t('continue')}</button> : null}
-      {!result && !asking && onContinue ? <button type="button" className="aha-btn" data-kind="ghost" disabled={Boolean(grading)} onClick={onContinue}>{t('skip')}</button> : null}
+      {!result && !asking && onContinue ? <button type="button" className="aha-btn" data-kind={takenBack ? undefined : 'ghost'} disabled={Boolean(grading)} onClick={onContinue}>{takenBack ? continueLabel ?? t('continue') : t('skip')}</button> : null}
     </div>
+  </div>
+}
+
+// Above the next question: the last answer (to question n) was not right,
+// and can still be taken back until the next one is given. onTakeBack()
+// takes the learner back to it.
+export function SlipLine({ n, onTakeBack }) {
+  const { t } = useApp()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  async function takeBack() {
+    setBusy(true)
+    setError(null)
+    try {
+      await onTakeBack()
+    } catch (failure) {
+      setError(failure)
+      setBusy(false)
+    }
+  }
+  return <div className="aha-slip" role="status">
+    <span className="aha-hint">{t('takeBackAsk', { n })}</span>
+    <button type="button" className="aha-itemFlag" disabled={busy} onClick={takeBack}>↩ {t('takeBackDo')}</button>
+    <ErrorLine error={error} />
   </div>
 }
 

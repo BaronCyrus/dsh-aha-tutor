@@ -230,6 +230,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
       if (!GRADES.includes(payload.grade)) throw new TutorError('invalid', 'Invalid grade')
       return lessons.reviewCard({ courseId: need(payload, 'courseId', 'crs'), unitId: optional(payload, 'unitId', 'unt'), cardId: String(payload.cardId ?? '').slice(0, 12), grade: payload.grade })
     },
+    'course/card-take-back': payload => lessons.reviewCard({ courseId: need(payload, 'courseId', 'crs'), unitId: optional(payload, 'unitId', 'unt'), cardId: String(payload.cardId ?? '').slice(0, 12), undo: true }),
 
     'lesson/get': payload => lessons.get({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les') }),
     'lesson/prepare': payload => lessons.prepare({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), force: payload.force === true, style: payload.style }),
@@ -260,6 +261,13 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
       },
     }),
     'lesson/grade': payload => lessons.grade({ item: payload.item, response: answerOf(payload.response), ...answerPictures(payload), language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined, doubt: typeof payload.doubt === 'string' ? payload.doubt.slice(0, 300) : '' }),
+    // An answer given by mistake (evidenceId: what recording it returned), in a
+    // course or in a round of an exam's own mistakes.
+    'item/take-back': payload => {
+      const evidenceId = need(payload, 'evidenceId', 'evd')
+      if (payload.examId !== undefined) return exams.takeBack({ examId: need(payload, 'examId', 'exm'), evidenceId })
+      return lessons.takeBack({ courseId: need(payload, 'courseId', 'crs'), evidenceId })
+    },
     'item/challenge': payload => ({ job: lessons.challengeItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), evidenceId: optional(payload, 'evidenceId', 'evd'), note: typeof payload.note === 'string' ? payload.note : '', ...sigOf(payload) }) }),
     'item/explain': payload => ({ job: lessons.explainItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), book: payload.book === true, newThreadId: optional(payload, 'newThreadId', 'thd'), ...sigOf(payload) }) }),
     'lesson/correct': payload => ({ job: lessons.correct({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, item: payload.item, response: payload.response, ...answerPictures(payload), grade: payload.grade }) }),
@@ -353,6 +361,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
       if (!GRADES.includes(payload.grade)) throw new TutorError('invalid', 'Invalid grade')
       return studio.reviewDeckCard({ id: need(payload, 'id', 'dck'), cardId: String(payload.cardId ?? '').slice(0, 12), grade: payload.grade })
     },
+    'items/card-take-back': payload => studio.reviewDeckCard({ id: need(payload, 'id', 'dck'), cardId: String(payload.cardId ?? '').slice(0, 12), undo: true }),
     'assist/ask': payload => ({ job: studio.assist({ mode: payload.mode, request: payload.request, materialIds: idList(payload.materialIds, 'mat'), pictureIds: idList(payload.pictureIds, 'pic', QUESTION_PICTURES), threadId: optional(payload, 'threadId', 'thd'), newThreadId: optional(payload, 'newThreadId', 'thd') }) }),
     // Pictures pasted into a question: base64 here only on hosts without the
     // HTTP upload route.

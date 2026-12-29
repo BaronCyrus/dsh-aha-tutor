@@ -9,10 +9,13 @@ import { addDays, parseDay, toDay } from '../core/planner.js'
 // The i18n key of each mastery stage.
 export const STAGE_LABELS = Object.freeze({ none: 'stageNone', weak: 'stageWeak', learning: 'stageLearning', proficient: 'stageProficient', mastered: 'stageMastered' })
 
-// results: what each answered item reported ({ score, correct }); one the
-// teacher was not sure about (unscored) counts for nothing.
+// An answer counts for nothing when the teacher was not sure about it
+// (unscored), or it was taken back as given by mistake (takenBack).
+export const counted = result => Boolean(result) && !result.unscored && !result.takenBack
+
+// results: what each answered item reported ({ score, correct }).
 export function sessionStats(results) {
-  const answered = results.filter(result => result && !result.unscored)
+  const answered = results.filter(counted)
   const accuracy = answered.length ? answered.reduce((sum, result) => sum + (Number(result.score) || 0), 0) / answered.length : 0
   let run = 0
   let best = 0
@@ -27,7 +30,7 @@ export function sessionStats(results) {
     stars: accuracy >= 0.9 ? 3 : accuracy >= 0.6 ? 2 : 1,
     streak: run,
     bestStreak: best,
-    unscored: results.filter(result => result?.unscored).length,
+    unscored: results.filter(result => result && !counted(result)).length,
   }
 }
 

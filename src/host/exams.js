@@ -699,6 +699,18 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
     return { evidenceId: id }
   }
 
+  // Such an answer, given by mistake, taken back. The photos it alone used
+  // are free for another try.
+  async function takeBack({ examId, evidenceId }) {
+    await entry(examId)
+    const photos = await papers.bookTakeBack(examId, evidenceId)
+    if (photos.length) {
+      const used = await pictures.retainedExam(examId)
+      await pictures.release(photos.map(ref => ref.id).filter(id => !used.has(id)), owner => owner.examId === examId).catch(() => undefined)
+    }
+    return { mastery: {}, needs: {}, recommendation: null }
+  }
+
   // ── around the exam ───────────────────────────────────────────────────────
 
   // The exams ahead that belong to a course, for its page.
@@ -741,5 +753,5 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
     await store.removeDir(store.paths.examDir(examId))
   }
 
-  return Object.freeze({ get, saveRequirements, structure, saveStructure, revise, applyProposal, discardProposal, createPaper, getPaper, saveAttempt, handIn, regrade, mistakeRound, mistakeAnswer, forCourse, planInfo, removed })
+  return Object.freeze({ get, saveRequirements, structure, saveStructure, revise, applyProposal, discardProposal, createPaper, getPaper, saveAttempt, handIn, regrade, mistakeRound, mistakeAnswer, takeBack, forCourse, planInfo, removed })
 }

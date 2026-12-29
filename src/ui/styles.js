@@ -455,6 +455,11 @@ a.aha-btn{text-decoration:none}
 /* "Something wrong with this question?", the teacher's check of it, and a question it fixed. */
 .aha-itemFlag{display:block;margin:6px 0 0 auto;padding:0 10px;border:1px solid var(--aha-border);border-radius:999px;background:var(--aha-surface);color:var(--aha-muted);font:inherit;font-size:${px(13.5)};line-height:${px(25.5)};white-space:nowrap;cursor:pointer}
 .aha-itemFlag:hover{color:var(--aha-text);border-color:var(--aha-muted)}
+/* An answer given by mistake, taken back: on its question, above the next one, and for flashcards. */
+.aha-takenBack{display:flex;flex-direction:column;gap:2px}
+.aha-slip{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.aha-slip .aha-itemFlag,.aha-cardUndo{margin:0}
+.aha-itemFlag:disabled{opacity:.55;cursor:default}
 /* 「讲这题」 beside it: stronger when the answer was not right. */
 .aha-feedbackActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:6px}
 .aha-feedbackActions .aha-itemFlag{margin:0}

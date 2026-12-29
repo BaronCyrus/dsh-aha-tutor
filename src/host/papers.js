@@ -8,7 +8,7 @@
 import { itemKey } from '../core/evidence-log.js'
 import { askedItem, findPaperItem, gradeOf, isOpenItem, objectivePoints, paperScore, roundHalf, sameAnswer } from '../core/exam.js'
 import { newId } from '../core/ids.js'
-import { dueMistakes, fixMistakes, itemSig, listMistakes, MISTAKE_ROUND, mistakeState, noteAnswer } from '../core/mistakes.js'
+import { dropAnswer, dueMistakes, fixMistakes, itemSig, listMistakes, MISTAKE_ROUND, mistakeState, noteAnswer } from '../core/mistakes.js'
 import { TutorError } from './generate.js'
 
 export { askedItem }
@@ -196,6 +196,14 @@ export function createPapers({ store }) {
     return bookUpdate(examId, entries => noteAnswer(entries, { ...answer, key, sig, source: bookSource(answer.source), lessonId: null, unitId: null }, item))
   }
 
+  // An answer in a round of the exam's own mistakes, taken back (id: its
+  // evidence id). Returns its photos.
+  async function bookTakeBack(examId, id) {
+    const attempt = (await bookRead(examId)).flatMap(entry => entry.attempts).find(entry => entry.id === id)
+    await bookUpdate(examId, entries => dropAnswer(entries, id))
+    return attempt?.pictures ?? []
+  }
+
   async function bookList(examId) {
     return listMistakes(await bookRead(examId))
   }
@@ -232,5 +240,5 @@ export function createPapers({ store }) {
     return { item: entry.item, save }
   }
 
-  return Object.freeze({ place, checked, keep, examEntry, bookRead, bookNote, bookList, bookRound, bookPlace, bookUpdate })
+  return Object.freeze({ place, checked, keep, examEntry, bookRead, bookNote, bookTakeBack, bookList, bookRound, bookPlace, bookUpdate })
 }

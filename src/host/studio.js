@@ -6,7 +6,7 @@ import { orderOptions } from '../core/choice-order.js'
 import { LIMITS, materialQuizRange, materialsTitle, normalizeCards, normalizeCheatsheet, normalizePractice, partCardRange, shareRange, takeEvenly, text, thinEvenly, uniqueCards } from '../core/course-model.js'
 import { assertId, isId, newId } from '../core/ids.js'
 import { pictureAsk, QUESTION_PICTURES } from '../core/pictures.js'
-import { createCard, review } from '../core/srs.js'
+import { rateCard, unrateCard } from '../core/srs.js'
 import { checkRange, checkSheet, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownBoard, shownSheet } from '../core/citations.js'
 import { buildIndex, documentParts, formatPassages, materialParts, passageRange, search, snippetOf, spreadPassages } from '../core/retrieval.js'
 import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readLearner, readMaterials } from './context.js'
@@ -511,15 +511,16 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     return { item }
   }
 
-  async function reviewDeckCard({ id, cardId, grade }) {
+  // undo: take back the deck's last rating, when it was this card's.
+  async function reviewDeckCard({ id, cardId, grade, undo = false }) {
     const item = await store.updateJson(store.paths.item('decks', assertId(id, 'dck')), null, value => {
       if (!value?.cards?.some(card => card.id === cardId)) throw new TutorError('not-found', 'Card not found')
-      value.srs ??= {}
-      value.srs[cardId] = review(value.srs[cardId] ?? createCard(cardId, now().getTime()), grade, now().getTime())
+      if (undo) unrateCard(value, cardId)
+      else rateCard(value, cardId, grade, now().getTime())
       value.updatedAt = stamp()
       return value
     })
-    return { srs: item.srs[cardId] }
+    return { srs: item.srs?.[cardId] ?? null }
   }
 
   // ── instant help on the board ────────────────────────────────────────────

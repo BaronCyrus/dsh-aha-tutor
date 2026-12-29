@@ -92,6 +92,28 @@ export function deckStatus(deck, now = Date.now()) {
   return { total: cards.length, due, fresh: cards.filter(card => !states[card.id]).length }
 }
 
+// Rate a card of a deck. The deck keeps what the card was before
+// (lastRated), so that a rating given by mistake can be taken back until
+// the next one. Returns the card's schedule.
+export function rateCard(deck, cardId, grade, now = Date.now()) {
+  deck.srs ??= {}
+  const before = deck.srs[cardId] ?? null
+  deck.srs[cardId] = review(before ?? createCard(cardId, now), grade, now)
+  deck.lastRated = { cardId, before }
+  return deck.srs[cardId]
+}
+
+// Take back a deck's last rating when it was this card's: the card is due as
+// it was before, or not seen yet. Returns whether there was one.
+export function unrateCard(deck, cardId) {
+  if (deck?.lastRated?.cardId !== cardId) return false
+  const { before } = deck.lastRated
+  if (before) deck.srs[cardId] = before
+  else delete deck.srs[cardId]
+  delete deck.lastRated
+  return true
+}
+
 // Map a mastery check result onto a review grade, so concepts the learner
 // struggled with come back sooner.
 export function gradeFromScore(score, confidence) {

@@ -4,12 +4,12 @@ import { Empty, ErrorLine, errorText, JobProgress, MasteryNeeds, pageWords, Spin
 import { ApiError } from '../api.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
-import { checkDone, checkNotice, explainRequest, givenAnswer, itemSource, regradedResult, regradeResults, shownGrade, verdictOf } from '../item-check.js'
-import { ItemCard } from '../ItemCard.jsx'
+import { checkDone, checkNotice, explainRequest, givenAnswer, itemSource, lastSlip, regradedResult, regradeResults, shownGrade, takenBackResults, verdictOf } from '../item-check.js'
+import { ItemCard, SlipLine } from '../ItemCard.jsx'
 import { RichText } from '../markdown.jsx'
 import { TurnPictures } from '../pictures.jsx'
 import { TeX } from '../math.jsx'
-import { nextStepFor, sessionStats, STAGE_LABELS } from '../practice.js'
+import { counted, nextStepFor, sessionStats, STAGE_LABELS } from '../practice.js'
 import { conceptIndex, flattenLessons, lessonAfter, nextLesson } from '../../core/course-model.js'
 import { masteryStage, stageForPercent } from '../../core/mastery.js'
 import { itemSig } from '../../core/mistakes.js'
@@ -42,6 +42,10 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
   const [checks, setChecks] = useState({})
   const [notices, setNotices] = useState([])
   const evidence = useRef(new Map())
+  // What the learner put into each question, by its index: a question taken
+  // back is open again as it was answered.
+  const drafts = useRef(new Map())
+  const draftOf = at => drafts.current.get(at) ?? drafts.current.set(at, {}).get(at)
   // 「讲这题」: the question whose board is open over the page (its index),
   // and each explanation started this round, shown again when reopened.
   const [explaining, setExplaining] = useState(null)
@@ -104,8 +108,36 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
 
   const item = set?.items[index]
   const record = result => {
+    if (result.takenBack) {
+      // Answered again once it was taken back: practice, kept nowhere.
+      setResults(current => current.map(entry => (entry.index === index ? { ...result, index } : entry)))
+      return
+    }
     setResults(current => [...current, { ...result, index }])
     if (!result.unscored) save(index, item, result)
+  }
+
+  // An answer given by mistake: what it changed is put back, and its question
+  // is open again.
+  async function takeBack(at) {
+    const started = round.current
+    const asked = set.items[at]
+    const evidenceId = await (evidence.current.get(at) ?? null)
+    const from = asked.context?.courseId ?? courseId
+    const value = evidenceId ? await api.call('item/take-back', { evidenceId, ...(from ? { courseId: from } : { examId: asked.context?.examId }) }) : null
+    if (round.current !== started) return
+    evidence.current.delete(at)
+    // The question stays as a check fixed it; what the check said of the
+    // answer goes.
+    setChecks(({ [at]: check, ...rest }) => (check?.item ? { ...rest, [at]: { item: check.item } } : rest))
+    setResults(current => takenBackResults(current, at))
+    if (!value) return
+    // The summary leaves out the concepts no other answer of the round was to.
+    const touched = new Set(latest.current.results.filter(result => result.index !== at && counted(result)).flatMap(result => set.items[result.index]?.conceptIds ?? []))
+    const settled = next => current => Object.fromEntries(Object.entries({ ...current, ...next }).filter(([id]) => !(id in next) || touched.has(id)))
+    setAfter(settled(value.mastery))
+    setNeeds(settled(value.needs))
+    setRecommendation(touched.size ? value.recommendation : null)
   }
 
   // Keep an answer where its question belongs. One the teacher was not sure
@@ -180,7 +212,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       }
       setChecks(current => ({ ...current, [at]: checkDone(current[at], value, latest.current.results.find(result => result.index === at)) }))
       if (value?.result) setResults(current => regradeResults(current, at, value.result))
-      if (value?.result && answered.unscored) save(at, keepContext(value.item ?? checks[at]?.item ?? asked, asked), regradedResult(answered, value.result))
+      if (value?.result && answered.unscored && !answered.takenBack) save(at, keepContext(value.item ?? checks[at]?.item ?? asked, asked), regradedResult(answered, value.result))
       moved(value)
       if (latest.current.index !== at) notify(checkNotice(t, { index: at, verdict: verdictOf(value, answered), regraded: Boolean(value?.result) && !answered.unscored, earlier: value?.earlier ?? 0 }))
     } catch (failure) {
@@ -199,6 +231,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     setExplaining(null)
     explained.current = new Map()
     evidence.current = new Map()
+    drafts.current = new Map()
     setIndex(0)
     setResults([])
     setRecommendation(null)
@@ -235,6 +268,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
   const place = { courseId, lessonId, unitId, deckId, conceptId }
   // The question as the learner sees it now: fixed by a check, or not.
   const shownItem = at => (checks[at]?.item ? keepContext(checks[at].item, set.items[at]) : set.items[at])
+  const slip = lastSlip(results, index)
   const explainingNow = explaining === null ? null : explainRequest(place, shownItem(explaining), results.find(result => result.index === explaining), { lessonId: set.lessonId })
   return <div className="aha-page" style={{ maxWidth: 760 }}>
     <div className="aha-spread">
@@ -250,6 +284,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       {notice.retry ? <button type="button" className="aha-btn" data-size="sm" onClick={() => { dismiss(notice.key); notice.retry() }}>{t('retry')}</button> : null}
       <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('close')} onClick={() => dismiss(notice.key)}>×</button>
     </div>)}
+    {slip && checks[slip.index]?.status !== 'checking' ? <SlipLine key={slip.index} n={slip.index + 1} onTakeBack={async () => { await takeBack(slip.index); setIndex(slip.index) }} /> : null}
     {item?.context ? <p className="aha-hint">{[item.context.exam ? item.context.exam.title : '', item.context.courseTitle, item.context.conceptName, item.context.mistake ? t('mistakeContext', { count: item.context.mistake.wrong }) : ''].filter(Boolean).join(' · ')}</p> : null}
     {!done ? <>
       {item.context?.mistake?.pictures?.length ? <details key={index} className="aha-previousAnswer">
@@ -258,7 +293,8 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       </details> : null}
       <div className="aha-card"><ItemCard key={`${index}`} item={item} language={set.language} allowPictures onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null}
         onExplain={itemSource(place, item) ? () => setExplaining(index) : undefined}
-        onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null} /></div>
+        onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null}
+        onTakeBack={() => takeBack(index)} takenBack={results.some(result => result.index === index && result.takenBack)} comesBack={!deckId} draft={draftOf(index)} /></div>
       <p className="aha-hint">{t('keysHint')}</p>
     </> : <PracticeSummary set={set} stats={stats} context={context} after={after} needs={needs} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
       onRetry={mistakes || examId ? undefined : startOver} onNewSet={(unitId || conceptId) && !review && !deckId ? newSet : undefined} onNextRound={(mistakes || examId) && set.more ? nextRound : undefined} backTab={mistakes ? 'practice' : undefined} examId={review ? examId : undefined} />}
@@ -353,12 +389,16 @@ function PracticeSummary({ set, stats, context, after, needs, recommendation, co
 // due cards of every unit, and the whole-course deck of earlier versions),
 // or a deck from the library (deckId). Cards are known by their deck and id.
 export function CardsScreen({ courseId, unitId, deckId }) {
-  const { api, t } = useApp()
+  const { api, t, toast } = useApp()
   const job = useJob()
   const [view, setView] = useState(null)
   const [error, setError] = useState(null)
   const [flipped, setFlipped] = useState(false)
   const [queue, setQueue] = useState(null)
+  // The card rated last, while its rating can be taken back ({ card, queue as
+  // it was, saved }), and whether that is going on.
+  const [last, setLast] = useState(null)
+  const [undoing, setUndoing] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -389,19 +429,29 @@ export function CardsScreen({ courseId, unitId, deckId }) {
   }, [courseId, unitId, deckId])
 
   const current = useMemo(() => view?.cards.find(card => card.key === queue?.[0]), [view, queue])
-  async function grade(value) {
+  const keptAt = card => (deckId ? { id: deckId, cardId: card.id } : { courseId, ...(card.unitId ? { unitId: card.unitId } : {}), cardId: card.id })
+  function grade(value) {
     if (!current) return
     setFlipped(false)
-    setQueue(list => {
-      const rest = list.slice(1)
-      return value === 'again' ? [...rest, current.key] : rest
-    })
+    setQueue(value === 'again' ? [...queue.slice(1), current.key] : queue.slice(1))
+    // One that is not saved is put right by the next review.
+    const saved = api.call(deckId ? 'items/card-review' : 'course/card-review', { ...keptAt(current), grade: value }).then(() => true, () => false)
+    setLast({ card: current, queue, saved })
+  }
+
+  // A rating given by mistake: back to that card, its answer in sight, to
+  // rate it again.
+  async function takeBack() {
+    setUndoing(true)
     try {
-      if (deckId) await api.call('items/card-review', { id: deckId, cardId: current.id, grade: value })
-      else await api.call('course/card-review', { courseId, ...(current.unitId ? { unitId: current.unitId } : {}), cardId: current.id, grade: value })
-    } catch {
-      // the next review fixes it
+      if (await last.saved) await api.call(deckId ? 'items/card-take-back' : 'course/card-take-back', keptAt(last.card))
+      setQueue(last.queue)
+      setFlipped(true)
+      setLast(null)
+    } catch (failure) {
+      toast(errorText(t, failure))
     }
+    setUndoing(false)
   }
 
   if (error) return <div className="aha-page"><ErrorLine error={error} /></div>
@@ -431,9 +481,10 @@ export function CardsScreen({ courseId, unitId, deckId }) {
       </div>
       <p className="aha-hint" style={{ textAlign: 'center' }}>{[where, current.tag, t('flip')].filter(Boolean).join(' · ')}</p>
       {flipped ? <div className="aha-row" style={{ justifyContent: 'center' }}>
-        {[['again', 'again'], ['hard', 'hard'], ['good', 'good'], ['easy', 'easy']].map(([value, label]) => <button key={value} type="button" className="aha-btn" data-kind={value === 'good' ? 'primary' : undefined} onClick={() => grade(value)}>{t(label)}</button>)}
+        {[['again', 'again'], ['hard', 'hard'], ['good', 'good'], ['easy', 'easy']].map(([value, label]) => <button key={value} type="button" className="aha-btn" data-kind={value === 'good' ? 'primary' : undefined} disabled={undoing} onClick={() => grade(value)}>{t(label)}</button>)}
       </div> : null}
     </> : <Empty>{view.cards.length ? t('cardsDone') : t('cardReviewEmpty')}</Empty>}
+    {last ? <div className="aha-row" style={{ justifyContent: 'center' }}><button type="button" className="aha-itemFlag aha-cardUndo" disabled={undoing} onClick={takeBack}>↩ {t('cardTakeBack')}</button></div> : null}
   </div>
 }
 

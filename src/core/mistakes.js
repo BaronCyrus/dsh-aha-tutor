@@ -11,7 +11,8 @@ import { addDays, parseDay, toDay } from './planner.js'
 
 // Mistakes kept per course: every open one first, then the latest resolved.
 export const MISTAKES_KEPT = 200
-// Answers kept per mistake (its last wrong answer always stays).
+// Answers kept per mistake (its last two wrong answers always stay, the one
+// before the last for when the last is taken back).
 export const ATTEMPTS_KEPT = 12
 // Due mistakes in one round of redoing them.
 export const MISTAKE_ROUND = 10
@@ -93,12 +94,13 @@ export function dueMistakes(entries, now = Date.now()) {
 
 // A mistake with its answers in time order and at most ATTEMPTS_KEPT of
 // them: the oldest go first (counted in wrongBefore when wrong), never the
-// last wrong one.
+// last two wrong ones.
 function settle(entry, attempts) {
   const list = [...attempts].sort((a, b) => time(a.at) - time(b.at))
   let wrongBefore = Number(entry.wrongBefore) || 0
   while (list.length > ATTEMPTS_KEPT) {
-    const drop = list.findLastIndex(attempt => !attempt.correct) === 0 ? 1 : 0
+    const stays = list.filter(attempt => !attempt.correct).slice(-2)
+    const drop = list.findIndex(attempt => !stays.includes(attempt))
     if (!list[drop].correct) wrongBefore += 1
     list.splice(drop, 1)
   }
@@ -141,6 +143,19 @@ export function noteAnswer(entries, answer, item = null) {
   if (attempt.correct && mistakeState(entry)?.resolvedAt) return null
   const next = settle({ ...entry, ...(answer.conceptIds?.length ? { conceptIds: answer.conceptIds } : {}) }, [...entry.attempts, attempt])
   return kept(book.map((existing, position) => (position === index ? next : existing)))
+}
+
+// An answer given by mistake, taken back (id: its evidence id): its question
+// is as it was before that answer, and leaves the book when nothing else
+// made it a mistake. Returns the book, or null when no mistake has it.
+export function dropAnswer(entries, id) {
+  const book = Array.isArray(entries) ? entries : []
+  const given = entry => entry.attempts.find(attempt => attempt.id === id)
+  if (!id || !book.some(given)) return null
+  return kept(book.map(entry => {
+    const taken = given(entry)
+    return taken ? settle({ ...entry, firstAt: entry.firstAt === taken.at ? null : entry.firstAt }, entry.attempts.filter(attempt => attempt !== taken)) : entry
+  }))
 }
 
 // A question a check fixed (before → item; fixed: whether the check

@@ -14,7 +14,7 @@ import { ErrorLine, errorText, Spinner } from './components.jsx'
 import { openMainScreen } from './context.js'
 import { useApp, useDarkMode, useLasting, usePersistentState } from './hooks.js'
 import { ItemCard } from './ItemCard.jsx'
-import { givenAnswer } from './item-check.js'
+import { canTakeBack, givenAnswer } from './item-check.js'
 import { PREP_DELAY_MS } from './prep.js'
 import { PrepProgress } from './PrepProgress.jsx'
 import { revealTop } from './scroll.js'
@@ -50,7 +50,7 @@ const opening = say => {
 // tour: offer the first-run tour (not in the narrow conversation board).
 // talkKey: V asks by voice (not on the conversation board, where V is typing).
 export function Classroom({ scope, title, crumb, steps: initialSteps = [], stream = null, asides: savedAsides = [], objectives = [], language, startIndex = 0, autoplay = true, onPosition, onEnded, onStreamDone, header, stageClass, recordChecks = true, checkRecord = null, reveal, tour = true, talkKey = true }) {
-  const { api, t, speech, settings, dsh } = useApp()
+  const { api, t, speech, settings, dsh, toast } = useApp()
   const dark = useDarkMode()
   const boardTheme = settings.boardTheme === 'dark' || (settings.boardTheme !== 'light' && dark) ? 'dark' : 'light'
   const styleLabel = style => t(STYLES.find(([value]) => value === style)?.[1] ?? 'reexplain')
@@ -94,6 +94,12 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   const [question, setQuestion] = useState('')
   const [pendingAside, setPendingAside] = useState(null)
   const [checkResult, setCheckResult] = useState(null)
+  // The last check that counted and was not right ({ checkId, courseId,
+  // evidence: its evidence id once kept }), which can be taken back until the
+  // next one is answered; and the checks taken back, whose answers count for
+  // nothing from then on.
+  const [slip, setSlip] = useState(null)
+  const [takenChecks, setTakenChecks] = useState([])
   const [correcting, setCorrecting] = useState(null)
   const correctionStarted = useRef(new Set())
   const [styleMenu, setStyleMenu] = useState(false)
@@ -479,23 +485,41 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   // A lesson's checks count toward its course; another board's only when it
   // names a course to count toward (checkRecord: { courseId, lessonId,
   // conceptIds }), and never for the mistake book.
+  const lesson = scope.kind === 'lesson'
+  const countsFor = !recordChecks ? null : lesson ? { courseId: scope.courseId, lessonId: scope.lessonId } : checkRecord
   function onCheckResult(result) {
     setCheckResult({ checkId: check?.id, result })
-    const lesson = scope.kind === 'lesson'
-    const target = lesson ? { courseId: scope.courseId, lessonId: scope.lessonId } : checkRecord
+    if (result.takenBack) return
+    setSlip(null)
     // An answer the teacher was not sure about counts for nothing.
-    if (!recordChecks || !target?.courseId || result.unscored) return
-    api.call('lesson/record', {
-      courseId: target.courseId,
-      ...(target.lessonId ? { lessonId: target.lessonId } : {}),
-      conceptIds: check?.conceptIds?.length ? check.conceptIds : target.conceptIds ?? [],
+    if (!countsFor?.courseId || result.unscored) return
+    const evidence = api.call('lesson/record', {
+      courseId: countsFor.courseId,
+      ...(countsFor.lessonId ? { lessonId: countsFor.lessonId } : {}),
+      conceptIds: check?.conceptIds?.length ? check.conceptIds : countsFor.conceptIds ?? [],
       evidence: { kind: 'check', score: result.score, correct: result.correct === true, partial: result.partial === true, confidence: result.confidence, hintsUsed: result.hintsUsed, timeMs: result.timeMs, expectedMs: 40_000, errorTag: result.errorTag, itemKind: check?.kind },
       // Which question it is: answered again the same day, it counts once.
       sig: itemSig(check),
       // A check on the board itself is kept there, so a later fix of it grades
       // this answer again, and a wrong answer goes to the mistake book.
       ...(lesson && current?.id && !current.aside ? { source: { kind: 'check', courseId: scope.courseId, lessonId: scope.lessonId, stepId: current.id }, ...givenAnswer(result) } : {}),
-    }).catch(() => { if (result.pictures?.length) setError({ code: 'answer-save-failed' }) })
+    }).then(value => value?.evidenceId ?? null, () => {
+      if (result.pictures?.length) setError({ code: 'answer-save-failed' })
+      return null
+    })
+    if (canTakeBack(result)) setSlip({ checkId: check?.id, courseId: countsFor.courseId, evidence })
+  }
+
+  // The last check was answered by mistake: what the answer changed is put
+  // back, and the check is open again, on screen or when the learner goes
+  // back to its step.
+  async function takeBackCheck() {
+    const evidenceId = await slip.evidence
+    if (evidenceId) await api.call('item/take-back', { courseId: slip.courseId, evidenceId })
+    setTakenChecks(current => [...current, slip.checkId])
+    setSlip(null)
+    setCheckResult(null)
+    player.reopen(slip.checkId)
   }
 
   const status = snapshot?.status ?? 'idle'
@@ -559,7 +583,8 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
           {preparing ? <PrepProgress prep={prep} label={bufferingLabel} first={!steps.length} hand={settings.boardFont !== 'standard'} /> : null}
           {check ? <div ref={checkCard} className="aha-checkCard">
             <div className="aha-spread"><b>{t('checkTitle')}</b></div>
-            <ItemCard key={check.id} item={check} language={language} allowPictures={scope.kind === 'lesson' && recordChecks && !current?.aside} onResult={onCheckResult} onContinue={continueCheck} continueLabel={needsCorrection ? t('seeCorrection') : undefined} keyboard />
+            <ItemCard key={check.id} item={check} language={language} allowPictures={scope.kind === 'lesson' && recordChecks && !current?.aside} onResult={onCheckResult} onContinue={continueCheck} continueLabel={needsCorrection ? t('seeCorrection') : undefined} keyboard
+              onTakeBack={countsFor?.courseId ? takeBackCheck : undefined} takenBack={takenChecks.includes(check.id)} comesBack={lesson && !current?.aside} />
           </div> : null}
         </div>
         {captions && caption ? <div className="aha-caption"><Inline text={caption} /></div> : <div className="aha-caption" />}
@@ -602,6 +627,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
             </div> : null}
           </span>
           <button type="button" className="aha-chip" data-tour="challenge" aria-expanded={Boolean(challenge)} onClick={() => (challenge ? setChallenge(null) : openChallenge(index))} disabled={!steps.length || writingAside}>🧐 {t('challenge')}</button>
+          {slip && slip.checkId !== check?.id ? <button type="button" className="aha-chip" title={t('takeBackTip')} onClick={() => { takeBackCheck().then(() => toast(t('takenBackCheck')), setError) }}>↩ {t('takeBackCheck')}</button> : null}
           {!panelOpen ? <button type="button" className="aha-chip" aria-expanded={false} onClick={() => setPanelOpen(true)}>📋 {t('showPanel')}</button> : null}
         </div>
       </div>

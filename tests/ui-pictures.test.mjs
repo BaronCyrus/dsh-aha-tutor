@@ -297,7 +297,7 @@ test('a course takes dropped pictures into the library; a short takes no files',
 }))
 
 // Exercise the actual answer card, including the handoff to record and explain.
-async function answerCard(kind, sight, text = null) {
+async function answerCard(kind, sight, { text = null, ...props } = {}) {
   const item = { id: 'i1', kind, prompt: '写出回复力。', answer: 'F=-kx' }
   const page = picture('pic_page0001', { sight, text })
   const results = []
@@ -316,12 +316,15 @@ async function answerCard(kind, sight, text = null) {
       return { score: 0.5, verdict: 'partial', feedback: '看方向。', wrongStep: 'F=kx', why: '少了负号。', fix: 'F=-kx', pictures: [{ id: page.id, seen: sight }] }
     },
   }
-  const renderer = await render(h(bundle.ItemCard, { item, allowPictures: true, askConfidence: false, onResult: result => results.push(result) }), { api })
+  const card = more => h(bundle.ItemCard, { item, allowPictures: true, askConfidence: false, onResult: result => results.push(result), ...props, ...more })
+  const renderer = await render(card(), { api })
   const button = label => renderer.root.find(node => node.type === 'button' && textOf(node) === label)
   const submit = () => button(zh.submit)
   const input = () => renderer.root.findByType('textarea')
   const file = new File(['body'], 'answer.png', { type: 'image/png' })
-  return { item, page, file, renderer, submit, input, results, requests, uploads }
+  // The same card, or one mounted anew, once something about it changed.
+  const now = more => act(async () => renderer.update(h(bundle.AppContext.Provider, { value: { t, language: 'zh', api } }, card(more))))
+  return { item, page, file, renderer, button, submit, input, now, results, requests, uploads }
 }
 
 test('pasting a screenshot into a work answer enables photo-only submission, a step correction and a saved-picture preview', withDocument(async () => {
@@ -343,9 +346,25 @@ test('pasting a screenshot into a work answer enables photo-only submission, a s
   assert.deepEqual(request.pictureIds, answer.pictureIds)
 }))
 
+test('the photos of an answer taken back are still there, also when the round comes back to the question', withDocument(async () => {
+  const draft = {}
+  const { page, file, renderer, button, submit, input, now, results, requests, uploads } = await answerCard('work', 'image', { draft, onTakeBack: async () => {} })
+  await act(async () => input().props.onPaste({ clipboardData: { files: [file], getData: () => '' }, preventDefault() {} }))
+  await flush()
+  await act(async () => submit().props.onClick())
+  await act(async () => button(`↩ ${zh.takeBack}`).props.onClick())
+  await now({ takenBack: true })
+  assert.equal(submit().props.disabled, false, 'ready to be graded again')
+  await now({ takenBack: true, key: 'back' })
+  assert.equal(submit().props.disabled, false)
+  await act(async () => submit().props.onClick())
+  assert.deepEqual([requests.map(request => request.pictureIds), uploads.length], [[[page.id], [page.id]], 1], 'the same photo, uploaded once')
+  assert.deepEqual(results.map(result => result.takenBack), [undefined, true])
+}))
+
 test('short answers with unreadable photos need words, while recognized text can stand alone', withDocument(async () => {
   for (const [sight, text, needsText] of [['none', null, true], ['text', '', true], ['text', 'F=-kx', false]]) {
-    const { renderer, file, submit, input, requests } = await answerCard('short', sight, text)
+    const { renderer, file, submit, input, requests } = await answerCard('short', sight, { text })
     const picker = renderer.root.find(node => node.type === 'input' && node.props.multiple)
     await act(async () => picker.props.onChange({ currentTarget: { files: [file], value: '' } }))
     await flush()

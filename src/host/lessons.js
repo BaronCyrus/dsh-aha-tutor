@@ -10,14 +10,14 @@ import { boardToPlainText } from '../core/board-script.js'
 import { orderOptions } from '../core/choice-order.js'
 import { checkSheet, mentionedPages, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownAside, shownBoard, shownSheet } from '../core/citations.js'
 import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, intakeSummary, lessonAfter, lessonBefore, lessonContext, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, thinKeeping, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
-import { answersTo, correctEvidence, itemKey, logEvidence, stateBefore, takeEvidence } from '../core/evidence-log.js'
+import { answersTo, correctEvidence, itemKey, logEvidence, stateBefore, takeEvidence, withdrawEvidence } from '../core/evidence-log.js'
 import { OBJECTIVE_KINDS } from '../core/grading.js'
 import { assertId, isId, newId } from '../core/ids.js'
 import { cleanResponse, earlierGrade, fixItem, itemForCheck, normalizeGrade, normalizeItemVerdict, regrade, responseText } from '../core/item-fix.js'
 import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
 import { createConceptState, isWrittenKind, masteryNeeds, masteryPercent, masteryStage, recommendNext } from '../core/mastery.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
-import { createCard, isDue, review } from '../core/srs.js'
+import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
 import { allChunks, masteryFor, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
@@ -531,6 +531,34 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     })
     if (!changed?.conceptIds.length) return null
     return standing(changed.conceptIds.map(id => next.concepts[id]).filter(Boolean), now().getTime())
+  }
+
+  // Take back an answer given by mistake, as if it had never been given: its
+  // question leaves the mistake book (or is there as it was before), its
+  // concepts and their reviews go back to before it and take every later
+  // answer again, and its photos are free for another try. A call that broke
+  // off can be made again: what is taken back already stays so. Returns how
+  // the concepts stand now, null for one no answer is left of.
+  async function takeBack({ courseId, evidenceId }) {
+    const course = await courses.readCourse(courseId)
+    const index = conceptIndex(course)
+    await mistakes.takeBack(course.id, evidenceId)
+    let taken = null
+    let progress = await readProgress(store, course.id)
+    if (progress.evidenceLog?.some(entry => entry.id === evidenceId)) {
+      progress = await store.updateJson(store.paths.progress(course.id), null, value => {
+        if (value) taken = withdrawEvidence(value, evidenceId, { known: id => index.get(id)?.name ?? null })
+        if (taken) pushEvent(value, { type: 'take-back', evidenceId, conceptIds: taken.conceptIds, at: stamp() })
+        return value
+      })
+    }
+    // Photos that cannot be freed only have to be attached again.
+    if (taken?.pictures.length) await pictures.release(taken.pictures.map(ref => ref.id), owner => owner.evidenceId === evidenceId).catch(() => undefined)
+    const states = (taken?.conceptIds ?? []).map(id => progress.concepts?.[id] ?? id)
+    const seen = states.filter(state => typeof state !== 'string')
+    const unseen = Object.fromEntries(states.filter(state => typeof state === 'string').map(id => [id, null]))
+    const { mastery, needs, recommendation } = standing(seen, now().getTime())
+    return { mastery: { ...mastery, ...unseen }, needs: { ...needs, ...unseen }, recommendation: seen.length ? recommendation : null }
   }
 
   // Where a question the learner challenged is kept (see keptPlace). sig
@@ -1264,16 +1292,17 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     return { cards: [...due.sort((a, b) => a.dueAt - b.dueAt).map(({ entry }) => entry), ...fresh] }
   }
 
-  // unitId names a unit's deck; without it, the whole-course deck.
-  async function reviewCard({ courseId, unitId, cardId, grade: answer }) {
+  // unitId names a unit's deck; without it, the whole-course deck. undo: take
+  // back the deck's last rating, when it was this card's.
+  async function reviewCard({ courseId, unitId, cardId, grade: answer, undo = false }) {
     const path = unitId ? store.paths.unitCards(assertId(courseId, 'crs'), unitId) : store.paths.cards(assertId(courseId, 'crs'))
     const deck = await store.updateJson(path, null, value => {
       if (!value?.cards?.some(card => card.id === cardId)) throw new TutorError('not-found', 'Card not found')
-      value.srs ??= {}
-      value.srs[cardId] = review(value.srs[cardId] ?? createCard(cardId, now().getTime()), answer, now().getTime())
+      if (undo) unrateCard(value, cardId)
+      else rateCard(value, cardId, answer, now().getTime())
       return value
     })
-    return { srs: deck.srs[cardId] }
+    return { srs: deck.srs?.[cardId] ?? null }
   }
 
   async function logEvent(courseId, event) {
@@ -1284,7 +1313,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }).catch(() => undefined)
   }
 
-  return Object.freeze({ get, prepare, ask, reexplain, challenge, challengeItem, explainItem, handout, record, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
+  return Object.freeze({ get, prepare, ask, reexplain, challenge, challengeItem, explainItem, handout, record, takeBack, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
 }
 
 // How the concepts of an answer stand after it: their mastery, what each

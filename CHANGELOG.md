@@ -2,6 +2,18 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **An answer given by mistake can be taken back.** A question you did not get right has 「点错了，撤回」 beside its result: in practice, unit quizzes, reviews and mistake rounds, in checks in class, in quizzes from the library and in the quiz of a chat. Its concepts, their reviews and the mistake notebook go back to how they were before that answer, and answers given since still count. One wrong click no longer starts the three right answers for 掌握 again.
+- The question opens again with your answer still in it. As the right answer has been shown by then, what you answer now is graded but does not count; the question comes back in a later practice or review. An answer can be taken back until you give the next one: from the next question, which keeps what you have put into it, or in class with 「撤回刚才的小测」 once the lesson has gone on.
+- **A flashcard rating can be taken back too.** 「撤回上一张」 brings back the card you rated last with its answer in sight, to rate it again.
+
+### Fixed
+
+- **The result of a check in class comes into view in a narrow window.** It was below the part of the card you see, which showed only the button to go on.
+
 ## 1.25.0 - 2026-12-28
 
 ### Added

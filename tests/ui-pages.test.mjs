@@ -336,11 +336,20 @@ page('in a narrow window a page covers the board: the lesson waits, and a questi
   await lesson.press('第2页', lesson.link('第2页'))
   assert.deepEqual([lesson.at(), lesson.playing()], ['2', false])
   assert.equal(lesson.renderer.root.findAll(node => node.props.role === 'separator').length, 0, 'nothing to divide')
-  await act(async () => { lesson.renderer.root.findAllByType('textarea').at(-1).props.onChange({ currentTarget: { value: '这是什么？' } }) })
-  await act(async () => { await lesson.renderer.root.find(node => node.type === 'form' && node.props.className === 'aha-askBox').props.onSubmit({ preventDefault() {} }) })
-  await settle()
+  const ask = async () => {
+    await act(async () => { lesson.renderer.root.findAllByType('textarea').at(-1).props.onChange({ currentTarget: { value: '这是什么？' } }) })
+    await act(async () => { await lesson.renderer.root.find(node => node.type === 'form' && node.props.className === 'aha-askBox').props.onSubmit({ preventDefault() {} }) })
+    await settle()
+  }
+  await ask()
   assert.deepEqual(lesson.sent('lesson/ask')[0].page, { materialId: BOOK, place: 3, image: '/9j/page3' })
   assert.equal(lesson.at(), undefined, 'the answer is on the board')
+  // So it is when the page is left out of the question.
+  await lesson.press('第2页', lesson.link('第2页'))
+  await lesson.press(zh.askPageDrop)
+  await ask()
+  assert.equal(lesson.sent('lesson/ask')[1].page, undefined)
+  assert.equal(lesson.at(), undefined)
 })
 
 page('the column a page was opened in is folded again when the page is closed', async render => {

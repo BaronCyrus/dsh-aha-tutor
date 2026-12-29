@@ -9,6 +9,7 @@ import { LIMITS } from '../../core/course-model.js'
 import { effectiveMix, LEVELS, MULTI_RULES, SECTION_KINDS, UNWRITTEN_KINDS } from '../../core/exam.js'
 import { isPictureFile, QUESTION_PICTURES } from '../../core/pictures.js'
 import { parseDay, toDay } from '../../core/planner.js'
+import { Askable } from '../ask-about.jsx'
 import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Modal, Progress, SourceList, Spinner, UploadZone } from '../components.jsx'
 import { addSection, daysLeft, editSection, moveSection, removeSection, roundPhase, roundShort, settled, structureDiff, structureRows } from '../exam.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
@@ -458,7 +459,7 @@ function ExamMistakes({ examId, view }) {
     {!view.course && open.length && !due ? <p className="aha-hint">{t('noMistakesDue')}</p> : null}
     {!view.course ? <div className="aha-col" style={{ gap: 0 }}>
       {open.slice(0, 6).map(row => <div key={`${row.key}~${row.sig}`} className="aha-examMistake">
-        <span className="aha-mistakePrompt"><RichText text={row.prompt} compact /></span>
+        <Askable as="span" from="mistake" title={view.exam.title} className="aha-mistakePrompt"><RichText text={row.prompt} compact /></Askable>
         <span className="aha-hint">{Date.parse(row.dueAt) <= Date.now() ? t('mistakeDueNow') : t('mistakeDueOn', { day: dayName(t, row.dueAt) })}</span>
       </div>)}
       {open.length > 6 ? <span className="aha-hint">{t('andMore', { count: open.length - 6 })}</span> : null}

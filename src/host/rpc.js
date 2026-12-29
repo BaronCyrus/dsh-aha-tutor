@@ -9,6 +9,7 @@ import { MATERIAL_REMOVE_BATCH } from '../core/library.js'
 import { OUTLINE_LIMITS } from '../core/outline.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { NOTE_CHARS, PROFILE_FIELDS } from '../core/profile.js'
+import { cleanQuote } from '../core/quote.js'
 import { TutorError } from './generate.js'
 import { publicCode, publicMessage } from './jobs.js'
 import { MAX_IMAGE_BYTES } from './materials.js'
@@ -122,6 +123,21 @@ function openPage(payload) {
   const page = payload?.page
   if (page === undefined || page === null) return undefined
   return { materialId: need(page, 'materialId', 'mat'), place: placeNumber(page.place), ...pagePicture(page.image) }
+}
+
+// What the learner selected to ask about. One that comes to nothing once
+// tidied is refused rather than left out: the question is about it.
+function selection(payload) {
+  if (payload?.quote === undefined || payload.quote === null) return undefined
+  const quote = cleanQuote(payload.quote)
+  if (!quote) throw new TutorError('invalid', 'Invalid selection')
+  return quote
+}
+
+// What something selected outside a class belongs to.
+function quoteScope(payload) {
+  const scope = payload?.scope && typeof payload.scope === 'object' ? payload.scope : {}
+  return { courseId: optional(scope, 'courseId', 'crs'), lessonId: optional(scope, 'lessonId', 'les'), unitId: optional(scope, 'unitId', 'unt'), materialIds: idList(scope.materialIds, 'mat') }
 }
 
 // The step a learner challenges: one of the board's own steps, a step of an
@@ -267,7 +283,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     // the learner knows everything before it).
     'lesson/start-anyway': payload => lessons.startAnyway({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), all: payload.all === true }),
     'lesson/prepare': payload => lessons.prepare({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), force: payload.force === true, style: payload.style }),
-    'lesson/ask': payload => ({ job: lessons.ask({ scope: scopeOf(payload), stepIndex: payload.stepIndex, question: payload.question, anchorStepId: payload.anchorStepId, page: openPage(payload) }) }),
+    'lesson/ask': payload => ({ job: lessons.ask({ scope: scopeOf(payload), stepIndex: payload.stepIndex, question: payload.question, anchorStepId: payload.anchorStepId, page: openPage(payload), quote: selection(payload) }) }),
     'lesson/reexplain': payload => ({ job: lessons.reexplain({ scope: scopeOf(payload), stepIndex: payload.stepIndex, style: STYLES.includes(payload.style) ? payload.style : 'example', anchorStepId: payload.anchorStepId }) }),
     'lesson/challenge': payload => ({ job: lessons.challenge({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, target: challengeTarget(payload), note: typeof payload.note === 'string' ? payload.note : '' }) }),
     'lesson/record': payload => lessons.record({
@@ -303,6 +319,7 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     },
     'item/challenge': payload => ({ job: lessons.challengeItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), evidenceId: optional(payload, 'evidenceId', 'evd'), note: typeof payload.note === 'string' ? payload.note : '', ...sigOf(payload) }) }),
     'item/explain': payload => ({ job: lessons.explainItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), book: payload.book === true, newThreadId: optional(payload, 'newThreadId', 'thd'), ...sigOf(payload) }) }),
+    'quote/explain': payload => ({ job: lessons.explainQuote({ quote: selection(payload), question: payload.question, scope: quoteScope(payload), page: openPage(payload), newThreadId: optional(payload, 'newThreadId', 'thd') }) }),
     'lesson/correct': payload => ({ job: lessons.correct({ scope: scopeOf(payload), stepIndex: payload.stepIndex, anchorStepId: payload.anchorStepId, item: payload.item, response: payload.response, ...answerPictures(payload), grade: payload.grade }) }),
     'lesson/position': payload => lessons.savePosition({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), stepIndex: payload.stepIndex }),
     'lesson/complete': payload => lessons.complete({ courseId: need(payload, 'courseId', 'crs'), lessonId: need(payload, 'lessonId', 'les'), selfRating: Number(payload.selfRating) || undefined, backTo: optional(payload, 'backTo', 'les') }),

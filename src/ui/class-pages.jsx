@@ -15,9 +15,10 @@ import { usePlaces } from './PageView.jsx'
 const same = (a, b) => Boolean(a && b && a.materialId === b.materialId && a.place && a.place === b.place)
 
 // scope: whose materials the board was written from. steps and position
-// ({ index, sentence, op }): what has been said so far. onOpen: a page is
-// about to open.
-export function useClassPages({ scope, steps, position, onOpen }) {
+// ({ index, sentence, op }): what has been said so far. first: the page to
+// begin at ({ materialId, place }), when that is not where the lesson starts.
+// onOpen: a page is about to open.
+export function useClassPages({ scope, steps, position, first = null, onOpen }) {
   const { api, t, toast } = useApp()
   const { books, start } = useBooks(scope)
   const key = JSON.stringify(scope)
@@ -26,7 +27,7 @@ export function useClassPages({ scope, steps, position, onOpen }) {
   // The page the teacher named last, the one the learner opened first, and
   // the one they turned to by hand since.
   const [taught, setTaught] = useState(null)
-  const [opened, setOpened] = useState(null)
+  const [opened, setOpened] = useState(first)
   const [turned, setTurned] = useState(null)
   // A page left out of the next question.
   const [without, setWithout] = useState(null)

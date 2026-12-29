@@ -234,8 +234,9 @@ a.aha-btn{text-decoration:none}
 .aha-lineRow[data-aside=true]{margin-left:10px;border-left:2px dashed var(--aha-ok)}
 .aha-line{display:flex;gap:6px;align-items:flex-start;flex:1;min-width:0;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:var(--aha-muted);font:inherit;font-size:${px(14)};line-height:${px(20.5)};text-align:left;cursor:pointer}
 .aha-lineRow[data-aside=true]>.aha-line{border-radius:0 8px 8px 0}
-.aha-line:hover:not(:disabled){background:var(--aha-hover)}
-.aha-line:disabled{cursor:default}
+.aha-line:hover:not([aria-disabled]){background:var(--aha-hover)}
+.aha-line[aria-disabled]{cursor:default}
+.aha-lineQuote{margin-right:.4em;color:var(--aha-muted);font-weight:400}
 .aha-line[data-current=true]{background:var(--aha-soft);color:var(--aha-text)}
 .aha-line[data-kind=question],.aha-line[data-kind=reexplain],.aha-line[data-kind=correction],.aha-line[data-kind=challenge]{color:var(--aha-text);font-weight:600}
 /* "Wrong?" on a transcript line: shown on hover or focus, always on touch screens. */
@@ -308,6 +309,20 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-askPage{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;padding:1px 4px 1px 8px;border-radius:999px;background:var(--aha-soft);color:var(--aha-muted);font-size:${px(13)};line-height:${px(20.5)};max-width:100%;min-width:0}
 .aha-askPage button{flex:none;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0 5px}
 .aha-askPage button:hover{color:var(--aha-text)}
+/* Asking about something selected: the buttons beside it (placed by AskLayer.jsx), or the question written there. */
+.aha-askBar{position:fixed;left:0;top:0;z-index:1200;display:flex;gap:2px;padding:4px;border:1px solid var(--aha-border);border-radius:12px;background:var(--aha-surface);color:var(--aha-text);box-shadow:0 8px 28px rgba(0,0,0,.22);font-size:${px(14)};line-height:${px(20.5)};white-space:nowrap}
+.aha-askBar>button{padding:5px 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.aha-askBar>button:hover{background:var(--aha-hover)}
+.aha-askBar[data-write=true]{flex-direction:column;gap:8px;width:min(340px,calc(100% - 24px));padding:10px;white-space:normal}
+.aha-askBar .aha-askActions{align-self:flex-end}
+.aha-askBar .aha-askQuote{padding-left:8px;border-left:3px solid color-mix(in srgb,#ffd64f 80%,transparent);color:var(--aha-muted);font-size:${px(13)};overflow-wrap:anywhere}
+.aha-askQuoted .aha-askQuote{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aha-askQuoted .katex{font-size:1em}
+/* What is being asked about stays marked while its question is written. */
+.aha ::highlight(aha-asked){background-color:color-mix(in srgb,#ffd64f 55%,transparent)}
+.aha-pageText ::highlight(aha-asked){background-color:rgba(255,214,10,.45);color:transparent}
+.aha-board [data-asked=true]{outline:2.4px solid var(--accent2);outline-offset:6px;border-radius:6px}
+.aha-board :is(li,tr)[data-asked=true]{outline-offset:2px;border-radius:4px}
 /* Narrow: the panel goes under the board and the classroom scrolls, with the panel's header peeking in at the bottom. A page covers the board instead. */
 @container classroom (max-width:900px){.aha-classBody{flex-direction:column;overflow-y:auto}.aha-classMain{flex:1 0 auto;min-height:calc(100% - 52px)}.aha-stage{min-height:300px}.aha-panel{flex:0 0 auto;width:auto}.aha-transcript{flex:0 1 auto;max-height:260px}.aha-panel[data-side=page]{position:absolute;inset:0;z-index:20;border-radius:12px}.aha-panel[data-side=page] .aha-pages .aha-pageFrame{flex:1 1 auto;height:auto}}
 .aha-checkCard{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:min(600px,calc(100% - 28px));border-radius:14px;background:var(--aha-surface);border:1px solid var(--aha-border);box-shadow:0 14px 40px rgba(0,0,0,.22);padding:12px 14px 0;display:flex;flex-direction:column;gap:8px;z-index:5;max-height:62%;overflow:auto}
@@ -537,6 +552,7 @@ button[data-page-link]:not(.aha-btn):hover{text-decoration-style:solid;color:var
 .aha-mistakeMeta .aha-mistakeExplain{margin:0 0 0 auto;line-height:${px(22)}}
 /* The board of 「讲这题」, over the page it was opened from. */
 .aha-explainBack{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.35)}
+.aha-explainBack[data-front=true]{z-index:1150}
 .aha-explain{display:flex;flex-direction:column;gap:10px;width:min(1240px,100%);height:min(900px,100%);padding:12px 14px 14px;border-radius:16px;border:1px solid var(--aha-border);background:var(--aha-bg);box-shadow:0 18px 50px rgba(0,0,0,.25);outline:none}
 .aha-explainBar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
 .aha-explainName{font-size:${px(15)}}
@@ -632,8 +648,15 @@ button[data-page-link]:not(.aha-btn):hover{text-decoration-style:solid;color:var
 @container board (max-width:640px){.aha-cols{grid-template-columns:1fr}.aha-boardScroll{padding:16px}.aha-frame{padding:16px}}
 /* The canvas view: every page as a frame on a desk that pans and zooms. */
 .aha-board[data-view=canvas]{background:var(--desk);background-image:none}
-.aha-canvas{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.aha-canvas{position:absolute;inset:0;overflow:clip;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .aha-canvas[data-panning=true]{cursor:grabbing}
+/* Pressed on words, the mouse selects them; anywhere else it drags the canvas (overflow:clip above: a selection dragged past the edge must not scroll it). */
+.aha-canvas :is(.aha-op,.aha-boardTitle){user-select:text;-webkit-user-select:text}
+.aha-canvas :is(svg,.aha-plotSliders,.aha-fixed){user-select:none;-webkit-user-select:none}
+.aha-canvas :is(.aha-boardTitle,.aha-op-h,.aha-op-p,.aha-op-list,.aha-op-note,.aha-op-table,.aha-figCaption) :is(span,strong,mark),.aha-canvas :is(.aha-op-code,.katex-html){cursor:text}
+.aha-canvas[data-panning=true] *{cursor:inherit}
+/* A selection dragged out of the board does not run on into the buttons. */
+.aha-canvasBar,.aha-pager,.aha-controls{user-select:none;-webkit-user-select:none}
 .aha-canvasWorld{position:absolute;left:0;top:0;transform-origin:0 0;display:flex;flex-direction:column;gap:28px;will-change:transform}
 .aha-frame{position:relative;padding:22px 30px 40px;border-radius:14px;background:var(--paper);background-image:radial-gradient(var(--grid) 1px,transparent 1.2px);background-size:22px 22px;border:1px solid color-mix(in srgb,var(--ink) 9%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.06),0 10px 28px rgba(0,0,0,.07)}
 .aha-board[data-theme=dark] .aha-frame{box-shadow:0 1px 2px rgba(0,0,0,.4),0 10px 28px rgba(0,0,0,.35)}
@@ -741,6 +764,7 @@ button[data-page-link]:not(.aha-btn):hover{text-decoration-style:solid;color:var
 .aha-barTrack{height:8px;border-radius:999px;background:var(--aha-soft);overflow:hidden}
 .aha-barFill{display:block;height:100%;border-radius:999px;background:var(--aha-brand)}
 .aha-reviewQuestion{border-left-width:4px}
+.aha-reviewQuestion .aha-btn{white-space:normal}
 .aha-reviewQuestion[data-state=right]{border-left-color:var(--aha-ok)}
 .aha-reviewQuestion[data-state=partial]{border-left-color:#d98a00}
 .aha-reviewQuestion[data-state=wrong]{border-left-color:var(--aha-bad)}

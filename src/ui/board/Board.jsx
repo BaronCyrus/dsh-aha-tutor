@@ -1,13 +1,16 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { defaultValues, formatPlotNumber, plotCurveLabels } from '../../core/plot.js'
+import { pictureQuote } from '../../core/quote.js'
 import { handFamilies, writesVietnamese } from '../../core/vietnamese.js'
+import { useAsk, useAskable } from '../ask-about.jsx'
 import { chartSvg } from '../charts.js'
 import { useApp } from '../hooks.js'
 import { TeX } from '../math.jsx'
 import { LinkedText, PagesContext } from '../page-links.jsx'
 import { plotSvg, preparePlot } from '../plot.js'
 import { animationDocument, reportedAnimationError, reportedAnimationHeight, sanitizeSvg } from '../sanitize.js'
+import { codeLine, selectingIn, wordsBetween } from '../selection.js'
 import { fitSvgElement } from '../svg-fit.js'
 import { followShift, fitRect, keepInView, wheelPixels, wheelZoomFactor, zoomAt, ZOOM_STEP } from './camera.js'
 import { fitFormula, formulaLines, writtenPart } from './fit.js'
@@ -134,7 +137,7 @@ function PlotFigure({ op, reveal, still, onInteract, labels }) {
   const written = reveal >= 1
   return <div className="aha-plot">
     <DrawnSvg markup={markup} reveal={reveal} caption="" />
-    {!still && op.params.length ? <div className="aha-plotSliders" data-written={written} aria-hidden={!written}>
+    {!still && op.params.length ? <div className="aha-plotSliders" data-no-quote="true" data-written={written} aria-hidden={!written}>
       {op.params.map((param, index) => <label key={param.name} className="aha-plotSlider">
         <span className="aha-plotName"><Inline text={param.label || param.name} /></span>
         <input type="range" min={param.min} max={param.max} step={param.step} value={values[index] ?? param.value} disabled={!written}
@@ -305,7 +308,7 @@ function OpView({ op, reveal, marks, aside, now, opRef, theme, still = false, an
   return <div ref={opRef} className="aha-op" data-t={op.t} data-aside={aside ? 'true' : undefined} data-now={now ? 'true' : undefined} data-op={op.id}>
     {body}
     {markDecor}
-    {fixed ? <span className="aha-fixed" title={fixed.title}>✎ {fixed.label}</span> : null}
+    {fixed ? <span className="aha-fixed" title={fixed.title} data-no-quote="true">✎ {fixed.label}</span> : null}
   </div>
 }
 
@@ -396,15 +399,20 @@ const PageFrame = memo(function PageFrame({ index, page, title, board, activeRef
   </section>
 }, (before, after) => before.signature === after.signature && before.page === after.page && before.activeRef === after.activeRef && before.board.theme === after.board.theme && before.label === after.label)
 
+// What is written can be asked about, not the tools around it.
+const WRITTEN = Object.freeze({ from: 'board', around: 240 })
+
 // One page at a time, with a pager; the page scrolls when it is taller than
-// the board.
-function PagedView({ board, layout, position, activePage, pencil, cover }) {
+// the board. held: something on it is being asked about and stays where it
+// is; recall: a new value goes back to the teacher's page.
+function PagedView({ board, layout, position, activePage, pencil, cover, held, recall }) {
   const { activeOp } = board
   const [viewPage, setViewPage] = useState(null)
-  useEffect(() => { setViewPage(null) }, [activePage])
+  useEffect(() => { setViewPage(null) }, [activePage, recall])
   const pageIndex = Math.min(layout.pages.length - 1, viewPage ?? activePage)
   const page = layout.pages[pageIndex]
   const stage = useRef(null)
+  useAskable(stage, WRITTEN)
   const activeRef = useRef(null)
 
   // Keep what is being written in view: a long page, or a narrow board that
@@ -413,12 +421,12 @@ function PagedView({ board, layout, position, activePage, pencil, cover }) {
   useEffect(() => {
     const container = stage.current
     const element = activeOp ? container?.querySelector(`[data-op="${activeOp.id}"]`) : null
-    if (!container || !element) return
+    if (!container || !element || held) return
     const box = element.getBoundingClientRect()
     const view = container.getBoundingClientRect()
     if (box.bottom > view.bottom - 24) container.scrollTo({ top: container.scrollTop + box.bottom - view.bottom + 56, behavior: 'smooth' })
     else if (box.top < view.top + 8) container.scrollTo({ top: Math.max(0, container.scrollTop - (view.top - box.top) - 24), behavior: 'smooth' })
-  }, [followKey, pageIndex])
+  }, [followKey, pageIndex, held])
   // A card over the board's bottom (a check): the last thing written, a
   // plot's sliders included, scrolls up above it.
   useEffect(() => {
@@ -445,20 +453,46 @@ function PagedView({ board, layout, position, activePage, pencil, cover }) {
 
 const MARGIN = 16
 
+// What was clicked: the canvas takes the mouse while it is down, so its
+// clicks all name the canvas.
+const clicked = event => document.elementFromPoint?.(event.clientX, event.clientY) ?? event.target
+
+// Whether the mouse is on written words rather than on the blank around
+// them. A formula counts as a whole: its letters stand apart.
+function onWords(event) {
+  const target = event.target
+  if (target.closest?.('pre')) return true
+  const near = box => event.clientX >= box.left - 2 && event.clientX <= box.right + 2 && event.clientY >= box.top - 1 && event.clientY <= box.bottom + 1
+  const formula = target.closest?.('.katex-html')
+  if (formula) return [...formula.children].some(part => near(part.getBoundingClientRect()))
+  const node = document.caretPositionFromPoint?.(event.clientX, event.clientY)?.offsetNode ?? document.caretRangeFromPoint?.(event.clientX, event.clientY)?.startContainer
+  if (node?.nodeType !== 3 || node.parentElement?.closest('svg')) return false
+  const range = document.createRange()
+  range.selectNodeContents(node)
+  return [...range.getClientRects()].some(near)
+}
+
 // Every page written so far as a frame, top to bottom, on a canvas that pans
 // and zooms. The camera follows the writing until the learner moves it, and
-// "back to the teacher" hands it back.
-function CanvasView({ board, layout, position, activePage, pencil, cover }) {
+// "back to the teacher" hands it back. Pressed on words, the mouse selects
+// them; anywhere else it drags the canvas. held and recall: as for PagedView.
+function CanvasView({ board, layout, position, activePage, pencil, cover, held, recall }) {
   const { t } = useApp()
   const { activeOp } = board
   const viewport = useRef(null)
   const world = useRef(null)
+  useAskable(world, WRITTEN)
   const activeRef = useRef(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [camera, setCamera] = useState({ x: MARGIN, y: MARGIN, k: 1, animate: false })
   const [following, setFollowing] = useState(true)
+  useEffect(() => { if (recall) setFollowing(true) }, [recall])
   const [panning, setPanning] = useState(false)
-  const state = useRef({ camera, size, pointers: new Map(), drag: null })
+  // The mouse is down on words, selecting some.
+  const [selecting, setSelecting] = useState(false)
+  const holding = held || selecting
+  // blank: the last press was not on words; dragged: it moved the canvas.
+  const state = useRef({ camera, size, pointers: new Map(), drag: null, dragged: false, blank: false })
   const shownPage = useRef(-1)
   state.current.camera = camera
   state.current.size = size
@@ -497,13 +531,45 @@ function CanvasView({ board, layout, position, activePage, pencil, cover }) {
     return () => element.removeEventListener('wheel', onWheel)
   }, [])
 
-  // Drag with a mouse or one finger to pan; two fingers pinch to zoom.
+  useEffect(() => {
+    if (!selecting) return undefined
+    const done = () => setSelecting(false)
+    window.addEventListener('pointerup', done)
+    window.addEventListener('pointercancel', done)
+    return () => {
+      window.removeEventListener('pointerup', done)
+      window.removeEventListener('pointercancel', done)
+    }
+  }, [selecting])
+
+  // Drag with a mouse or one finger to pan; two fingers pinch to zoom. A
+  // finger always pans: holding it still selects.
   const onPointerDown = event => {
+    Object.assign(state.current, { dragged: false, blank: false })
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (event.target.closest?.('button,a,input,textarea,select,iframe,.aha-canvasBar')) return
+    if (event.pointerType === 'mouse' && onWords(event)) {
+      setSelecting(true)
+      return
+    }
+    state.current.blank = true
     state.current.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (!state.current.drag) state.current.drag = { x: event.clientX, y: event.clientY, moved: false }
     viewport.current?.setPointerCapture?.(event.pointerId)
+  }
+  // Dragging the canvas selects nothing, and the keyboard comes back to the
+  // lesson as it does on any other press.
+  const onMouseDown = event => {
+    if (!state.current.drag) return
+    event.preventDefault()
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur()
+  }
+  // Letting go after a drag is not a click on what is there (see Board). A
+  // click beside the words lets go of those selected, which the browser does
+  // not do by itself on what cannot be selected.
+  const onClick = event => {
+    if (state.current.dragged) event.preventDefault()
+    else if (state.current.blank) window.getSelection?.()?.removeAllRanges()
   }
   const onPointerMove = event => {
     const { pointers, drag } = state.current
@@ -513,6 +579,7 @@ function CanvasView({ board, layout, position, activePage, pencil, cover }) {
     if (pointers.size === 1) {
       if (!drag.moved && Math.hypot(current.x - drag.x, current.y - drag.y) < 4) return
       drag.moved = true
+      state.current.dragged = true
       setPanning(true)
       pointers.set(event.pointerId, current)
       move(camera0 => ({ ...camera0, x: camera0.x + current.x - previous.x, y: camera0.y + current.y - previous.y }), { manual: true })
@@ -540,7 +607,9 @@ function CanvasView({ board, layout, position, activePage, pencil, cover }) {
 
   const fit = (rect, maxZoom) => move(fitRect(state.current.size, rect, { margin: MARGIN, maxZoom }), { animate: true, manual: true })
   const onDoubleClick = event => {
-    const frame = event.target.closest?.('.aha-frame')
+    // On words, a double click selects one.
+    if (selectingIn(viewport.current)) return
+    const frame = clicked(event).closest?.('.aha-frame')
     if (frame) fit({ x: frame.offsetLeft, y: frame.offsetTop, width: frame.offsetWidth, height: frame.offsetHeight })
   }
   const zoomBy = factor => move(current => zoomAt(current, state.current.size.width / 2, state.current.size.height / 2, factor), { animate: true, manual: true })
@@ -556,7 +625,7 @@ function CanvasView({ board, layout, position, activePage, pencil, cover }) {
   // left: a plot's sliders stay in reach.
   const followKey = activeOp ? `${activeOp.id}:${Math.round((position?.progress ?? 0) * 4)}` : `page:${activePage}`
   useLayoutEffect(() => {
-    if (!following || !position || !size.height) return
+    if (!following || !position || !size.height || holding) return
     const frame = world.current?.querySelector(`[data-frame="${activePage}"]`)
     if (!frame) return
     const targetId = activeOp?.t === 'mark' ? activeOp.ref : activeOp?.id
@@ -576,12 +645,12 @@ function CanvasView({ board, layout, position, activePage, pencil, cover }) {
       if (y === current.y && base === current) return current
       return { ...base, y, animate: true }
     })
-  }, [followKey, activePage, following, size.width, size.height, cover])
+  }, [followKey, activePage, following, size.width, size.height, cover, holding])
 
   const shown = layout.pages.map((page, index) => index).filter(index => !position || index <= activePage)
   return <>
     <div ref={viewport} className="aha-canvas" data-panning={panning ? 'true' : undefined}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={onDoubleClick}>
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onMouseDown={onMouseDown} onClick={onClick} onDoubleClick={onDoubleClick}>
       <div ref={world} className="aha-canvasWorld" style={{ width: frameWidth, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.k})`, transition: camera.animate ? 'transform .45s ease' : 'none' }}>
         {shown.map(index => <PageFrame key={index} index={index} page={layout.pages[index]} title={board.titles.get(index)} board={board}
           signature={pageSignature(layout.pages[index], board.titles.get(index), board)} activeRef={index === activePage ? activeRef : null} label={t('canvasPage', { n: index + 1 })} />)}
@@ -606,8 +675,15 @@ function CanvasView({ board, layout, position, activePage, pencil, cover }) {
 // onInteract: the learner touched something on the board (a plot's slider).
 // cover: how many pixels of the board's bottom a card hides (a check); what
 // was written last is kept above it.
-export function Board({ steps, position, theme = 'light', font = 'hand', buffering = false, bufferingLabel = '', view = 'canvas', onInteract, cover = 0 }) {
+// hold: something on the board is being asked about: it stays where it is,
+// whatever the teacher writes meanwhile. recall: a new number brings the
+// learner back to the teacher, wherever they moved the board to (an answer
+// begins). The words on the board can be selected to ask about; a click takes
+// a whole line (of a list, a table or code, too), formula or figure.
+export function Board({ steps, position, theme = 'light', font = 'hand', buffering = false, bufferingLabel = '', view = 'canvas', onInteract, cover = 0, hold = false, recall = 0 }) {
   const { t } = useApp()
+  const asking = useAsk()
+  const element = useRef(null)
   const layout = useMemo(() => layoutBoard(steps), [steps])
   const text = useMemo(() => (font === 'hand' ? boardText(steps) : ''), [steps, font])
   const script = useMemo(() => (writesVietnamese(text) ? 'vi' : undefined), [text])
@@ -653,9 +729,36 @@ export function Board({ steps, position, theme = 'light', font = 'hand', bufferi
   const board = { reveal, marks, nowIds, opMeta, activeOp, theme, titles, onInteract, fixedNote, figureLabels }
   const pencil = activeOp && position && position.progress < 1 && PENCIL_OPS.has(activeOp.t) ? position : null
   const View = view === 'pages' ? PagedView : CanvasView
+  const { spot } = asking.mark ?? {}
+  const held = hold || Boolean(spot && element.current?.contains(spot.block ?? spot.range.startContainer))
 
-  return <div className="aha-board" data-theme={theme} data-font={font} data-script={script} data-view={view === 'pages' ? 'pages' : 'canvas'}>
-    <View board={board} layout={layout} position={position} activePage={activePage} pencil={pencil} cover={cover} />
+  function onClick(event) {
+    if (event.defaultPrevented || event.detail > 1 || selectingIn(element.current)) return
+    const target = clicked(event)
+    if (target.closest?.('button,a,input,textarea,select,iframe,.aha-canvasBar')) return
+    const block = target.closest?.('[data-op],.aha-boardTitle')
+    if (!block) return
+    const meta = opMeta.get(block.dataset.op)
+    const picture = meta ? pictureQuote(steps[meta.stepIndex].ops[meta.opIndex]) : null
+    if (picture) {
+      asking.pick(block, { ...picture, text: picture.text || t('askFigure') }, event)
+      return
+    }
+    const code = target.closest('pre')
+    const line = code ? codeLine(code, event) : null
+    if (line) {
+      // Selected as if by hand: AskLayer.jsx sees it when the click is over.
+      window.getSelection().removeAllRanges()
+      window.getSelection().addRange(line)
+      return
+    }
+    const own = target.closest('li,tbody tr')
+    const part = own && block.contains(own) ? own : block
+    asking.pick(part, { text: wordsBetween(part) }, event)
+  }
+
+  return <div ref={element} className="aha-board" data-theme={theme} data-font={font} data-script={script} data-view={view === 'pages' ? 'pages' : 'canvas'} onClick={onClick}>
+    <View board={board} layout={layout} position={position} activePage={activePage} pencil={pencil} cover={cover} held={held} recall={recall} />
     {buffering ? <div className="aha-buffering"><span className="aha-spinner" />{bufferingLabel}</div> : null}
   </div>
 }

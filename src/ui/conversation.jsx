@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { AskProvider } from './AskLayer.jsx'
 import { CrashNotice, ErrorBoundary } from './boundary.js'
 import { Classroom } from './Classroom.jsx'
 import { openMainScreen, useAppValue } from './context.js'
@@ -18,7 +19,7 @@ export function BoardTab({ useTabInfo, rpc, t, language, dsh }) {
   return <AppContext.Provider value={value}>
     <div className="aha aha-boardTab" data-text={textSize} style={{ height: '100%', overflow: 'auto', padding: '10px 12px' }}>
       {params?.threadId ? <ErrorBoundary key={`${params.threadId}:${tab.navigation.revision ?? 0}`} fallback={({ error, retry }) => <CrashNotice t={t} error={error} place="tab" onRetry={retry} />}>
-        <ThreadBoard threadId={params.threadId} jobId={params.jobId} />
+        <AskProvider><ThreadBoard threadId={params.threadId} jobId={params.jobId} /></AskProvider>
       </ErrorBoundary> : <p className="aha-hint">{t('openBoard')}</p>}
     </div>
   </AppContext.Provider>

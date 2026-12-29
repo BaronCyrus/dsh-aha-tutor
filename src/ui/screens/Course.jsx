@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 
 import { downloadText } from '../api.js'
+import { Askable } from '../ask-about.jsx'
 import { Confirm, Empty, ErrorLine, errorText, LessonSources, MasteryMeter, MasteryNeeds, Modal, Progress, SourceList, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
@@ -250,7 +251,7 @@ function MistakeRow({ row, course, now, onExplain }) {
       ? `${t('mistakeFrom_drill')} · ${conceptIndex(course).get(row.source.conceptId)?.name ?? ''}`
       : `${t(row.source?.kind === 'check' ? 'mistakeFrom_check' : 'mistakeFrom_practice')} · ${findLesson(course, row.lessonId)?.lesson.title ?? ''}`
   const due = !row.resolvedAt && Date.parse(row.dueAt) <= now
-  return <li className="aha-mistakeRow" data-due={due ? 'true' : undefined}>
+  return <Askable as="li" from="mistake" title={where} scope={row.lessonId ? { lessonId: row.lessonId } : undefined} className="aha-mistakeRow" data-due={due ? 'true' : undefined}>
     <RichText text={row.prompt} compact className="aha-mistakePrompt" />
     {row.answer ? <RichText text={t('mistakeLastAnswer', { answer: row.answer })} compact className="aha-mistakeAnswer" /> : null}
     {row.pictures?.length ? <TurnPictures answer pictures={row.pictures} /> : null}
@@ -261,7 +262,7 @@ function MistakeRow({ row, course, now, onExplain }) {
       <span className="aha-mistakeWhen" data-due={due ? 'true' : undefined}>{mistakeWhen(t, row, now)}</span>
       {onExplain && row.source ? <button type="button" className="aha-itemFlag aha-explainFlag aha-mistakeExplain" onClick={onExplain}>👩‍🏫 {t('explainThis')}</button> : null}
     </div>
-  </li>
+  </Askable>
 }
 
 // A unit's flashcards, with the cards due again when it has some.

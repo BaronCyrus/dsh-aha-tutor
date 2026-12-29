@@ -188,6 +188,12 @@ export function takenBackResults(results, index) {
   return results.map(entry => (entry.index === index ? { index, takenBack: true } : entry))
 }
 
+// Whether the question at `index` has its answer: one taken back is open
+// again until it is answered anew.
+export function isAnswered(results, index) {
+  return results.some(entry => entry.index === index && entry.given !== undefined)
+}
+
 // The last answer given when the learner has gone on from it and it can
 // still be taken back: until the next one is given.
 export function lastSlip(results, index) {

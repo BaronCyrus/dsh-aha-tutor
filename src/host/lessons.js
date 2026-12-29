@@ -19,6 +19,7 @@ import { createConceptState, isWrittenKind, masteryNeeds, masteryPercent, master
 import { itemSig, mistakeState } from '../core/mistakes.js'
 import { materialPlaces, placeName } from '../core/pages.js'
 import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
+import { quotedQuestion } from '../core/quote.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
 import { allChunks, emptyProgress, masteryFor, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
@@ -27,7 +28,7 @@ import { createMistakes } from './mistakes.js'
 import { createPapers } from './papers.js'
 import { createPictures } from './pictures.js'
 import { readShaky } from './prerequisites.js'
-import { askPrompt, challengePrompt, cheatsheetPrompt, correctionPrompt, detectLanguage, drillPrompt, explainItemPrompt, flashcardsPrompt, gradePrompt, handoutPrompt, lessonPrompt, quizPrompt, reexplainPrompt, verifyItemPrompt, verifyStepPrompt } from './prompts.js'
+import { askPrompt, challengePrompt, cheatsheetPrompt, correctionPrompt, detectLanguage, drillPrompt, explainItemPrompt, flashcardsPrompt, gradePrompt, handoutPrompt, lessonPrompt, quizPrompt, quotePrompt, reexplainPrompt, verifyItemPrompt, verifyStepPrompt } from './prompts.js'
 
 const EVENTS_KEPT = 200
 // Questions and re-explanations kept per lesson, replayed where they were asked.
@@ -38,8 +39,9 @@ const STEP_ID = /^s\d{1,4}$/u
 const BOARD_JOBS = ['lesson/board', 'lesson/prefetch']
 // How a lesson of each kind is taught (see directiveFor).
 const KIND_DIRECTIVES = Object.freeze({ remedial: 'remediate', review: 'review', challenge: 'challenge' })
-// Jobs that write an instant-help thread's board: a question, or 「讲这题」.
-const THREAD_JOBS = ['assist/turn', 'item/explain']
+// Jobs that write an instant-help thread's board: a question, 「讲这题」, or
+// something selected outside a class.
+const THREAD_JOBS = ['assist/turn', 'item/explain', 'quote/explain']
 // Earlier open answers to a fixed question the grader looks at again.
 const EARLIER_OPEN = 3
 // The material a raised hand is answered from, in characters.
@@ -58,7 +60,7 @@ const DRILL_EARLIER = 40
 // Turns an instant-help thread keeps (as studio.js does).
 const THREAD_TURNS = 20
 
-export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), papers = createPapers({ store }) }) {
+export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), papers = createPapers({ store }), uiLanguage = () => 'zh-CN' }) {
   const stamp = () => now().toISOString()
 
   async function context(courseId, lessonId) {
@@ -278,9 +280,11 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // question when they do not all fit), and the passages matching the
   // question and the lesson; when nothing matches, a lesson's question gets
   // the part of the materials about where the lesson sits in the course.
+  // lessons: the course's lessons it is about, when that is a whole unit;
+  // their words would drown the question's, so they only say where to look.
   // Returns the text for the prompt, the pages in it, and the open page: its
   // material and what it is called.
-  async function askPassages({ course, lesson, materialIds, question, page }) {
+  async function askPassages({ course, lesson, lessons = lesson?.id ? [lesson] : [], materialIds, question, page }) {
     const ids = [...new Set([...(page ? [page.materialId] : []), ...(materialIds ?? [])])]
     if (!ids.length) return { text: '', read: new Set(), open: null }
     const materials = await readMaterials(store, ids)
@@ -293,8 +297,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       maxChars: ASK_PASSAGE_CHARS + (open ? OPEN_PAGE_CHARS : 0),
       open: open ? page : undefined,
       pages: mentionedPages(question),
-      sources: lesson?.sources,
-      around: course && lesson?.id ? courseSpan(course, [lesson.id]) : undefined,
+      sources: sourcesOf(lessons),
+      around: course && lessons.length ? courseSpan(course, lessons.map(entry => entry.id)) : undefined,
     })
     const read = readPages(found.passages)
     // A page that is all picture has no passage, but the learner sees it.
@@ -304,8 +308,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
 
   // The open page as it looks, for a model that can see it: the picture the
   // browser drew of it, or the photo that is the material.
-  async function openPicture(open, image) {
-    if (!open || !llm.supportsImages?.('quick')) return null
+  async function openPicture(open, image, purpose = 'quick') {
+    if (!open || !llm.supportsImages?.(purpose)) return null
     if (open.meta.kind !== 'image') return image ? { mime: 'image/jpeg', base64: image } : null
     const photo = await store.readBlob(store.paths.materialBlob(open.meta.id))
     return photo ? { mime: open.meta.mime ?? 'image/png', base64: photo.toString('base64') } : null
@@ -333,20 +337,22 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // page: what the learner has open beside the board ({ materialId, place,
   // image? }, image being that page as base64 JPEG); it goes with the
   // question, and the kept question says which page it was asked at.
-  function ask({ scope, stepIndex = 0, question, anchorStepId, page }) {
+  // quote: what they selected to ask about (core/quote.js); without a
+  // question they want just that explained.
+  function ask({ scope, stepIndex = 0, question, anchorStepId, page, quote }) {
     const request = text(question, 1500)
-    if (!request) throw new TutorError('empty-question', 'Type your question')
+    if (!request && !quote) throw new TutorError('empty-question', 'Type your question')
     return jobs.start('lesson/ask', async api => {
       const { course, lesson, board, language, materialIds } = await scopeBoard(scope)
       const profile = await readLearner(store, course?.id)
-      const boardSoFar = board ? boardToPlainText(board, { uptoStep: Number(stepIndex) || 0, maxChars: 6000 }) : ''
-      const passages = await askPassages({ course, lesson, materialIds, question: request, page })
+      const boardSoFar = board ? boardToPlainText(board, { uptoStep: Number(stepIndex) || 0, maxChars: 6000, fromEnd: true }) : ''
+      const passages = await askPassages({ course, lesson, materialIds, question: [request, quote?.text].filter(Boolean).join('\n'), page })
       const { open } = passages
       const picture = await openPicture(open, page?.image)
       const allowed = pagesFor(passages.read, boardSoFar)
       const answer = await generateSteps(llm, {
         purpose: 'quick',
-        prompt: askPrompt({ course, lesson, language, boardSoFar, question: request, learner: { profile }, passages: passages.text, open: open ? { ...open, book: open.meta.title, picture: Boolean(picture) } : null }),
+        prompt: askPrompt({ course, lesson, language, boardSoFar, question: request, quote, learner: { profile }, passages: passages.text, open: open ? { ...open, book: open.meta.title, picture: Boolean(picture) } : null }),
         images: picture ? [picture] : undefined,
         maxTokens: 5000,
         signal: api.signal,
@@ -355,8 +361,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         clean: step => scrubStep(step, allowed),
       })
       const at = open ? { page: { materialId: open.meta.id, unit: open.unit, place: open.place, ...(open.label ? { label: open.label } : {}), ...(open.title ? { title: open.title } : {}) } } : {}
-      const aside = await keepAside(scope, { kind: 'question', question: request, ...at, anchorStepId: anchorFor(board, stepIndex, anchorStepId), steps: answer.steps, pagesChecked: true })
-      if (scope.kind === 'lesson') await logEvent(scope.courseId, { type: 'question', lessonId: scope.lessonId, text: request.slice(0, 200) })
+      const aside = await keepAside(scope, { kind: 'question', question: request, ...(quote ? { quote: { text: quote.text, from: quote.from } } : {}), ...at, anchorStepId: anchorFor(board, stepIndex, anchorStepId), steps: answer.steps, pagesChecked: true })
+      if (scope.kind === 'lesson') await logEvent(scope.courseId, { type: 'question', lessonId: scope.lessonId, text: quotedQuestion(quote, request).slice(0, 200) })
       return { steps: answer.steps, aside }
     })
   }
@@ -367,7 +373,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       if (!board?.steps?.length) throw new TutorError('no-board', 'The board is not written yet. Try again once its first step is up.')
       const index = Math.min(board.steps.length - 1, Math.max(0, Number(stepIndex) || 0))
       const step = boardToPlainText({ steps: [board.steps[index]] }, { maxChars: 3000 })
-      const boardSoFar = boardToPlainText(board, { uptoStep: index, maxChars: 5000 })
+      const boardSoFar = boardToPlainText(board, { uptoStep: index, maxChars: 5000, fromEnd: true })
       const allowed = pagesFor(null, step, boardSoFar)
       const answer = await generateSteps(llm, {
         purpose: 'teach',
@@ -495,7 +501,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           course,
           lesson,
           language,
-          boardSoFar: boardToPlainText({ steps: place.context }, { maxChars: 5000 }),
+          boardSoFar: boardToPlainText({ steps: place.context }, { maxChars: 5000, fromEnd: true }),
           step: boardToPlainText({ steps: [place.step] }, { maxChars: 3000 }),
           note: doubt,
           verdict: checked.verdict,
@@ -937,6 +943,63 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }, { meta: { threadId: id } })
   }
 
+  // Something the learner selected outside a class (a line of a cheat sheet,
+  // of a handout, of an open textbook page…), explained at a board of its
+  // own, which is kept as an instant-help thread (newThreadId) like 「讲这题」.
+  // quote: the selection (core/quote.js); question: what they ask about it,
+  // or nothing to have just that explained. scope: what it belongs to
+  // ({ courseId, lessonId, unitId, materialIds }, all optional); page: the
+  // textbook page it is on, as for a raised hand.
+  function explainQuote({ quote, question, scope = {}, page, newThreadId }) {
+    const request = text(question, 1500)
+    if (!quote) throw new TutorError('invalid', 'Nothing selected')
+    const id = isId(newThreadId, 'thd') ? newThreadId : newId('thd')
+    const ids = [...new Set([...(page ? [page.materialId] : []), ...(scope.materialIds ?? [])])]
+    return jobs.start('quote/explain', async api => {
+      const course = scope.courseId ? await courses.readCourse(scope.courseId) : null
+      const lesson = course && scope.lessonId ? findLesson(course, scope.lessonId)?.lesson ?? null : null
+      const unit = course && !lesson && scope.unitId ? course.units?.find(entry => entry.id === scope.unitId) ?? null : null
+      const materialIds = [...new Set([...ids, ...(course?.materialIds ?? [])])].slice(0, LIMITS.materials)
+      const found = await askPassages({ course, lesson, ...(unit ? { lessons: unitLessons(unit) } : {}), materialIds, question: [request, quote.text].filter(Boolean).join('\n'), page })
+      const picture = await openPicture(found.open, page?.image, 'teach')
+      const allowed = pagesFor(found.read, quote.text, quote.before, quote.after)
+      // A course is taught in its own language; elsewhere the learner's words
+      // decide, never the material's: an English page is not a wish for English.
+      const language = course?.language ?? detectLanguage(request, uiLanguage())
+      const written = await generateSteps(llm, {
+        purpose: 'teach',
+        effort: 'lowest',
+        prompt: quotePrompt({
+          scope: course ? [course.title, lesson?.title ?? unit?.title].filter(Boolean).join(' — ') : '',
+          quote,
+          question: request,
+          passages: found.text,
+          open: found.open ? { ...found.open, book: found.open.meta.title, picture: Boolean(picture) } : null,
+          language,
+          learner: { profile: await readLearner(store, course?.id) },
+        }),
+        images: picture ? [picture] : undefined,
+        maxTokens: 6000,
+        signal: api.signal,
+        conceptIds: lesson?.concepts?.map(concept => concept.id) ?? [],
+        onStep: step => api.push(step),
+        minSteps: 1,
+        clean: step => scrubStep(step, allowed),
+      })
+      const board = { ...written, pagesChecked: true }
+      const asked = quotedQuestion(quote, request)
+      const named = board.title || board.steps.flatMap(step => step.ops ?? []).find(op => op.t === 'title')?.text
+      const saved = await store.updateJson(store.paths.item('assist', id), null, current => {
+        const next = current ?? { id, title: text(named || asked, 60), language, materialIds: [], turns: [], createdAt: stamp() }
+        next.turns = [...(next.turns ?? []), { mode: 'quote', request: asked, quote: { text: quote.text, from: quote.from }, board, at: stamp() }].slice(-THREAD_TURNS)
+        next.materialIds = [...new Set([...(next.materialIds ?? []), ...materialIds])].slice(0, LIMITS.materials)
+        next.updatedAt = stamp()
+        return next
+      })
+      return { threadId: saved.id, turn: saved.turns.length - 1, board }
+    }, { meta: { threadId: id, materialIds: ids } })
+  }
+
   // Open answers. A "work" item (a written-out working) also gets the first
   // wrong line and its fix, for the correction at the board.
   //
@@ -983,7 +1046,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const notes = graded && typeof graded === 'object' ? graded : {}
     return jobs.start('lesson/correct', async api => {
       const { course, lesson, board, language } = await scopeBoard(scope)
-      const boardSoFar = board ? boardToPlainText(board, { uptoStep: Number(stepIndex) || 0, maxChars: 5000 }) : ''
+      const boardSoFar = board ? boardToPlainText(board, { uptoStep: Number(stepIndex) || 0, maxChars: 5000, fromEnd: true }) : ''
       const allowed = pagesFor(null, boardSoFar)
       const key = itemKey({ kind: 'check', lessonId: scope.lessonId, stepId: anchorStepId ?? board?.steps?.[stepIndex]?.id })
       const input = await answerInput(pictureIds, working, { purpose: 'quick', courseId: course?.id, key, signal: api.signal })
@@ -1383,7 +1446,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }).catch(() => undefined)
   }
 
-  return Object.freeze({ get, startAnyway, prepare, ask, reexplain, challenge, challengeItem, explainItem, handout, record, takeBack, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
+  return Object.freeze({ get, startAnyway, prepare, ask, reexplain, challenge, challengeItem, explainItem, explainQuote, handout, record, takeBack, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
 }
 
 // How the concepts of an answer stand after it: their mastery, what each

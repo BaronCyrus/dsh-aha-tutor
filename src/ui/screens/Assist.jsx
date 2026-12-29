@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { Inline } from '../board/Board.jsx'
 import { Classroom } from '../Classroom.jsx'
 import { Confirm, ErrorLine, MaterialPicker, MoreMenu, Spinner, useLibraryIntake } from '../components.jsx'
 import { useApp, useLoad, useOnce } from '../hooks.js'
@@ -101,7 +102,7 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
       <div className="aha-col" style={{ minHeight: 0 }}>
         {session ? <>
           {session.pictures?.length ? <TurnPictures key={session.key} pictures={session.pictures} /> : null}
-          <Classroom key={session.key} scope={{ kind: 'thread', id: session.threadId, turn: session.turn }} title={session.title} steps={session.steps} stream={session.stream} language={session.language} recordChecks={false} reveal={session.opened} onStreamDone={result => {
+          <Classroom key={session.key} scope={{ kind: 'thread', id: session.threadId, turn: session.turn }} title={session.title ? <Inline text={session.title} /> : null} steps={session.steps} stream={session.stream} language={session.language} recordChecks={false} reveal={session.opened} onStreamDone={result => {
             setSession(current => (current?.stream?.id === session.stream?.id ? { ...current, done: true, turn: Number.isInteger(result?.turn) ? result.turn : current.turn, pictures: Array.isArray(result?.pictures) && result.pictures.length ? result.pictures : current.pictures } : current))
             history.reload()
           }} />
@@ -131,7 +132,7 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
         <h3 className="aha-cardTitle">{t('history')}</h3>
         {history.loading && !history.value ? <Spinner /> : (history.value ?? []).map(item => <div key={item.id} className="aha-historyRow">
           <button type="button" className="aha-option" onClick={() => openThread(item.id)}>
-            <b>{item.title}</b><small>{new Date(item.updatedAt).toLocaleString()}</small>
+            <b><Inline text={item.title} /></b><small>{new Date(item.updatedAt).toLocaleString()}</small>
           </button>
           <MoreMenu items={[{ label: t('delete'), danger: true, onSelect: () => setRemoving(item) }]} />
         </div>)}

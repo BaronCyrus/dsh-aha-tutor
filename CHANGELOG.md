@@ -2,6 +2,29 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **Ask about just the part you did not get.** Click a line, a formula or a picture on the board, or select a few words, and two buttons appear beside it: 「讲讲这里」 has the teacher explain it at once, 「提问…」 takes it into the question box. In a list, a table or code, a click takes one item, row or line. Holding V to speak works on what is selected, too.
+- While something is selected the teacher goes on and the board holds still; choosing a button pauses the lesson. The answer names what it is about in the transcript, and the board goes back to the teacher when it begins.
+- The captions, the lesson's goals, the transcript, the textbook page beside the board and an answered check can be selected as well.
+- **Outside a class, too:** on an open textbook page, in handouts, cheat sheets, notes and digests, on the back of flashcards, in answered practice questions and their explanations, in the mistake notebook and in marked mock papers. The teacher explains it on a board over the page, as with 「讲这题」; closing it leaves you where you were, and it is kept under 「即时答疑」.
+- A question you have not answered yet, and a mock paper you are sitting, cannot be asked about.
+- Formulas copied from the board, a handout or a cheat sheet are copied as LaTeX.
+
+### Changed
+
+- Dragging on the board moves it only from blank space, since pressing on words now selects them. The wheel and the trackpad move it as before.
+
+### Fixed
+
+- **Late in a long lesson, a raised hand is answered from where the lesson is.** The teacher was given the beginning of the board, and in a lesson of twenty-odd steps not the last ones.
+- Double-clicking a page of the board fits it to the view, as the guide says. It did nothing.
+- In a narrow window, asking with 「会带上第 N 页」 taken off left the textbook page over the answer.
+- An explanation opened again under 「即时答疑」 shows the formulas in its title, not their code.
+- In a narrow window, in English, the buttons under a marked question of a mock paper stay inside its card.
+
 ## 1.27.0 - 2026-12-29
 
 ### Added

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError } from './api.js'
-import { useApp } from './hooks.js'
+import { useApp, useTopLayer } from './hooks.js'
 import { PagesContext, useBooks } from './page-links.jsx'
 import { PageView, usePlaces } from './PageView.jsx'
 
@@ -44,14 +44,16 @@ export function PageLayer({ target, onTurn, onClose }) {
   const panel = useRef(null)
   const closing = useRef(onClose)
   closing.current = onClose
+  const onTop = useTopLayer()
   // The keyboard comes to the layer, and goes back where it was afterwards.
   useEffect(() => {
     const before = document.activeElement
     panel.current?.focus()
     // The page under the layer has keys of its own (1–4 answer a question):
-    // none of them reach it. Shortcuts with ⌘ or Ctrl stay DSH's.
+    // none of them reach it. Shortcuts with ⌘ or Ctrl stay DSH's, and an
+    // explanation opened over the page has its own.
     const onKey = event => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (!onTop() || event.metaKey || event.ctrlKey || event.altKey) return
       event.stopImmediatePropagation()
       if (event.key === 'Escape' && !event.isComposing) closing.current?.()
     }

@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from 'react'
 
+import { Askable } from '../ask-about.jsx'
 import { Inline } from '../board/Board.jsx'
 import { ErrorLine, JobProgress } from '../components.jsx'
 import { useApp, useJob } from '../hooks.js'
@@ -42,7 +43,7 @@ export function HandoutScreen({ courseId, lessonId }) {
         <button type="button" className="aha-btn" data-kind="ghost" onClick={() => { setHandout(null); load(true) }}>{t('regenerate')}</button>
       </div>
     </div>
-    <article className="aha-printable aha-handout">
+    <Askable as="article" from="handout" title={handout.title} className="aha-printable aha-handout">
       <header>
         <span className="aha-hint">{t('handout')}</span>
         <h2>{handout.title}</h2>
@@ -82,6 +83,6 @@ export function HandoutScreen({ courseId, lessonId }) {
           {item.answer ? <details><summary>{t('handoutAnswer')}</summary><Inline text={item.answer} /></details> : null}
         </li>)}</ol>
       </section> : null}
-    </article>
+    </Askable>
   </div>
 }

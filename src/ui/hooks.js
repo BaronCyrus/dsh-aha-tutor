@@ -117,6 +117,18 @@ export function useNarrow(ref, max) {
   return narrow
 }
 
+// Layers over the page, the last one opened on top. Whether a layer is the
+// top one, asked when a key is pressed: only that one takes the keyboard.
+const layers = []
+export function useTopLayer() {
+  const [own] = useState(() => ({}))
+  useEffect(() => {
+    layers.push(own)
+    return () => { layers.splice(layers.indexOf(own), 1) }
+  }, [own])
+  return useCallback(() => layers.at(-1) === own, [own])
+}
+
 export function usePersistentState(key, initial) {
   const storageKey = `aha-tutor:${key}`
   const [value, setValue] = useState(() => {

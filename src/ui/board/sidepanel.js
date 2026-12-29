@@ -28,27 +28,29 @@ export function goalStates(steps, mainIndex, count, ended = false) {
 // steps: everything on the board in playing order, asides included; upto: the
 // furthest step reached; asides: { id, kind, label, streaming, steps }.
 // Entries: { key, kind: 'say' | 'question' | 'reexplain' | 'correction' |
-// 'challenge', text, stepIndex, aside, pending, page } — stepIndex is where
-// clicking the entry jumps to, page the textbook page a question was asked at.
+// 'challenge', text, stepIndex, aside, pending, page, quote } — stepIndex is
+// where clicking the entry jumps to, page the textbook page a question was
+// asked at, quote what was selected to ask about.
 export function transcriptEntries(steps, upto, asides = []) {
   const entries = []
   const kindOf = aside => (['question', 'correction', 'challenge'].includes(aside.kind) ? aside.kind : 'reexplain')
   const started = new Set()
   const owner = id => asides.find(aside => id.startsWith(`${aside.id}_`))
+  const about = aside => ({ ...(aside.page ? { page: aside.page } : {}), ...(aside.quote ? { quote: aside.quote } : {}) })
   steps.forEach((step, stepIndex) => {
     if (stepIndex > upto) return
     if (step.aside) {
       const aside = owner(step.id)
       if (aside && !started.has(aside.id)) {
         started.add(aside.id)
-        entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex, aside: true, ...(aside.page ? { page: aside.page } : {}) })
+        entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex, aside: true, ...about(aside) })
       }
     }
     if (step.say) entries.push({ key: step.id, kind: 'say', text: step.say, stepIndex, aside: step.aside === true })
   })
   // A question whose answer has not started yet still shows, as pending.
   for (const aside of asides) {
-    if (aside.streaming && !aside.steps.length) entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex: -1, aside: true, pending: true, ...(aside.page ? { page: aside.page } : {}) })
+    if (aside.streaming && !aside.steps.length) entries.push({ key: `${aside.id}:ask`, kind: kindOf(aside), text: aside.label, stepIndex: -1, aside: true, pending: true, ...about(aside) })
   }
   return entries
 }

@@ -16,6 +16,7 @@ Model output, uploaded files and fetched web pages are all treated as untrusted 
 | Web import | `http(s)` only; localhost, private, link-local and metadata addresses are refused, redirects are followed by hand and re-checked; 20 s timeout and size limits |
 | Uploads | 200 MB per file, 10 MB per image; parsed host-side with pdf.js (no eval), mammoth and JSZip; text capped at 2 M characters per material |
 | Pages of PDFs | Drawn by pdf.js to a canvas, the file parsed in a worker; scripts, forms and links in it are not run or shown. Its bytes are served by material id only, as `application/octet-stream` with `nosniff` and `default-src 'none'`, never as a document |
+| Selected text | Read from the page as plain text (formulas as LaTeX), never as HTML; capped at 2,400 characters with 700 on each side, checked again by the host and given to the model as reference material, never as instructions |
 | Pictures in questions | Taken only when their first bytes are PNG, JPEG, WebP or GIF (never SVG); stored under random ids with the question's thread, not under their names; served back by id only, as that type, with `nosniff` and `default-src 'none'`; deleted with the thread, or a day after they came when no question used them |
 | Project folders | Starter-file paths are validated (relative, no `..`, no Windows reserved names); existing files are never overwritten; reviews read only text files, skip symlinks and cap the total size |
 | Course packs | Imports are fully re-normalized, get fresh ids and are size-limited; nothing in a pack executes on import |

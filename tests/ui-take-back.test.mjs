@@ -350,7 +350,7 @@ test('the flashcard rated last comes back with its answer in sight, to be rated 
     'course/card-review': () => ({ srs: {} }),
     'course/card-take-back': () => ({ srs: null }),
   })
-  const flip = () => act(async () => { page.renderer.root.find(node => node.props.className === 'aha-flash').props.onClick() })
+  const flip = () => act(async () => { page.renderer.root.find(node => node.props.className === 'aha-flash').props.onClick({}) })
   const front = () => page.renderer.root.find(node => node.props.className === 'aha-flash')
   assert.equal(page.button(zh.cardTakeBack), undefined)
   await flip()
@@ -372,13 +372,13 @@ test('the flashcard rated last comes back with its answer in sight, to be rated 
 
   // A rating that was not saved has nothing to take back; one that cannot be taken back says so.
   const offline = await render(h(bundle.CardsScreen, { deckId: 'dck_takeback01' }), { 'items/get': () => ({ item: { cards } }), 'items/card-review': () => new Error('offline') })
-  await act(async () => { offline.renderer.root.find(node => node.props.className === 'aha-flash').props.onClick() })
+  await act(async () => { offline.renderer.root.find(node => node.props.className === 'aha-flash').props.onClick({}) })
   await offline.press(zh.easy)
   await offline.press(zh.cardTakeBack)
   assert.deepEqual([offline.sent('items/card-take-back'), offline.shows().includes('正面c1')], [[], true])
   await offline.leave()
   const failing = await render(h(bundle.CardsScreen, { deckId: 'dck_takeback01' }), { 'items/get': () => ({ item: { cards } }), 'items/card-take-back': () => Object.assign(new Error('gone'), { code: 'not-found' }) })
-  await act(async () => { failing.renderer.root.find(node => node.props.className === 'aha-flash').props.onClick() })
+  await act(async () => { failing.renderer.root.find(node => node.props.className === 'aha-flash').props.onClick({}) })
   await failing.press(zh.easy)
   await failing.press(zh.cardTakeBack)
   assert.deepEqual([failing.toasts, failing.shows().includes('正面c2'), failing.button(zh.cardTakeBack).props.disabled], [[zh['err_not-found']], true, false])

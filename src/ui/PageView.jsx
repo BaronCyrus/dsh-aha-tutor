@@ -8,12 +8,20 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import { flowLines, placeName, placeOf, placeTyped, quoteSpots } from '../core/pages.js'
 import { openBook, photoUrl } from './book.js'
 import { ErrorLine, pageWords, Spinner } from './components.jsx'
+import { useAskable } from './ask-about.jsx'
 import { useApp, useLasting, useLoad } from './hooks.js'
 import { AttachOriginal } from './originals.jsx'
 
 const ZOOMS = [0.75, 1, 1.25, 1.5, 2, 2.5, 3]
 // A drawing waits this long for the pane to stop changing its width.
 const SETTLE_MS = 140
+// How long a question waits for the picture of the page it is about: its
+// text goes along anyway.
+const PICTURE_WAIT_MS = 5000
+function within(ms, promise) {
+  let timer
+  return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms, null) })]).finally(() => clearTimeout(timer))
+}
 
 // What there is to turn to in a material (host/originals.js places).
 export function usePlaces(id) {
@@ -33,7 +41,8 @@ export function placeWords(t, { unit, place, label, title }) {
 // place | chunk | section, quote? }. books: [{ id, title }] to switch
 // between. onTurn(target): the learner turned to another place or book.
 // ref: { picture() }, the page as the teacher should see it (base64 JPEG),
-// or null when there is only text.
+// or null when there is only text, or it takes too long. What is on the page
+// can be selected to ask about.
 export const PageView = forwardRef(function PageView({ places, target, books = [], onTurn, onClose, closeTitle, note = null }, ref) {
   const { t } = useApp()
   const [zoom, setZoom] = useState(1)
@@ -51,7 +60,9 @@ export const PageView = forwardRef(function PageView({ places, target, books = [
     setFailed(error)
     if (error?.code === 'original-gone') places.reload()
   }
-  useImperativeHandle(ref, () => ({ picture: async () => (there?.unit === 'page' && drawn ? await book.current?.picture(place) ?? null : null) }), [there, drawn, place])
+  const picture = async () => (there?.unit === 'page' && drawn && book.current ? within(PICTURE_WAIT_MS, book.current.picture(place).catch(() => null)) : null)
+  useImperativeHandle(ref, () => ({ picture }), [there, drawn, place])
+  const asks = there ? { from: 'page', title: there.title, scope: { materialIds: [there.id] }, page: { materialId: there.id, ...placeName(there, place) }, picture } : null
 
   const turn = next => { if (next >= 1 && next <= there.count && next !== place) onTurn({ materialId: there.id, place: next }) }
   const zoomBy = step => setZoom(value => ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(value) + step))])
@@ -86,9 +97,9 @@ export const PageView = forwardRef(function PageView({ places, target, books = [
       <AttachOriginal id={there.id} onError={setRefused} onDone={() => { setFailed(null); places.reload() }} />
       <ErrorLine error={refused} />
     </div> : null}
-    {there ? !drawn ? <PlaceText id={there.id} place={place} unit={there.unit} quote={target.quote} />
+    {there ? !drawn ? <PlaceText id={there.id} place={place} unit={there.unit} quote={target.quote} asks={asks} />
       : there.unit === 'picture' ? <div className="aha-pageFrame"><img className="aha-pagePhoto" src={photoUrl(there.id)} alt={there.title} style={{ width: `${zoom * 100}%` }} onError={() => fail(new Error('The photo could not be shown'))} /></div>
-        : <BookPage key={`${there.id}:${there.original.bytes}:${attempt}`} book={book} material={there} place={place} zoom={zoom} quote={target.quote} onFailed={fail} /> : null}
+        : <BookPage key={`${there.id}:${there.original.bytes}:${attempt}`} book={book} material={there} place={place} zoom={zoom} quote={target.quote} asks={asks} onFailed={fail} /> : null}
   </section>
 })
 
@@ -116,9 +127,10 @@ function PlaceField({ places, place, onTurn }) {
 
 // The page itself. The file opens once for all of its pages; book: a ref to
 // it, for the picture that goes with a question.
-function BookPage({ book, material, place, zoom, quote, onFailed }) {
+function BookPage({ book, material, place, zoom, quote, asks, onFailed }) {
   const { t } = useApp()
   const frame = useRef(null)
+  useAskable(frame, asks)
   const sheet = useRef(null)
   const [open, setOpen] = useState(null)
   const [width, setWidth] = useState(0)
@@ -185,10 +197,11 @@ function BookPage({ book, material, place, zoom, quote, onFailed }) {
 }
 
 // What was read from a place, with the quote marked.
-function PlaceText({ id, place, unit, quote }) {
+function PlaceText({ id, place, unit, quote, asks }) {
   const { api, t } = useApp()
   const loaded = useLoad(() => api.call('material/place-text', { id, place }), [api, id, place])
   const top = useRef(null)
+  useAskable(top, asks)
   const mark = useRef(null)
   const read = loaded.value?.text ?? ''
   const text = unit === 'page' ? flowLines(read) : read

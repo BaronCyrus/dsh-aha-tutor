@@ -63,7 +63,7 @@ export function apply(ctx) {
   const pictures = createPictures({ store, llm, jobs })
   const courses = createCourses({ store, llm, jobs, research, mistakes, pictures, learner })
   const papers = createPapers({ store })
-  const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers })
+  const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers, uiLanguage: () => uiLanguage })
   exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })
   const folders = createFolders({ store })
   const originals = createOriginals({ store, jobs })

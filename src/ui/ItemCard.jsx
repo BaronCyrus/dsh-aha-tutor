@@ -270,7 +270,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       {item.options.map(option => {
         const selected = item.kind === 'multi' ? response.includes(option.id) : response === option.id
         const state = optionState(option)
-        return <button key={option.id} type="button" className="aha-option" data-active={selected} disabled={Boolean(result)}
+        return <button key={option.id} type="button" className="aha-option" data-quote="true" data-active={selected} disabled={Boolean(result)}
           style={state === 'right' ? { borderColor: 'var(--aha-ok)' } : state === 'wrong' ? { borderColor: 'var(--aha-bad)' } : undefined}
           onClick={() => (item.kind === 'multi' ? toggle(option.id) : setResponse(option.id))}>
           <span className="aha-row" style={{ gap: 8, flexWrap: 'nowrap' }}><b>{option.id.toUpperCase()}.</b><RichText text={option.text} compact /></span>

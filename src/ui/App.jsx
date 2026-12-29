@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { AskProvider } from './AskLayer.jsx'
 import { CrashNotice, ErrorBoundary } from './boundary.js'
 import { forgetRoute, ROUTE_EVENT, useAppValue, useRoute } from './context.js'
 import { AppContext, usePersistentState } from './hooks.js'
@@ -72,6 +73,10 @@ const rootOf = route => (route.params?.courseId && ['cards', 'sheet'].includes(r
 // (PageScope).
 const pagesOf = ({ params }) => (params?.courseId ? { kind: 'course', courseId: params.courseId, ...(params.lessonId ? { lessonId: params.lessonId } : {}) } : null)
 
+// What something selected on a screen belongs to, for the teacher who
+// explains it.
+const askedIn = ({ params }) => Object.fromEntries(['courseId', 'lessonId', 'unitId'].filter(key => params?.[key]).map(key => [key, params[key]]))
+
 // A screen that crashes is replaced by a notice while the navigation keeps
 // working. A crash anywhere else replaces the whole page, and only a fresh
 // start from the home page is offered.
@@ -135,9 +140,11 @@ function Page({ rpc, t, language, dsh }) {
       {nav.tip ? <div className="aha-navTip" role="tooltip" style={{ top: nav.tip.top, left: nav.tip.left }}>{nav.tip.label}</div> : null}
       <main className="aha-main">
         <ErrorBoundary resetKey={route} onError={crashed} fallback={({ error }) => <CrashNotice t={t} error={error} onRetry={() => setRoute(current => ({ ...current }))} onHome={() => open('home')} />}>
-          <PagesProvider scope={pagesOf(route)} screen={route}>
-            <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
-          </PagesProvider>
+          <AskProvider scope={askedIn(route)} screen={route}>
+            <PagesProvider scope={pagesOf(route)} screen={route}>
+              <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
+            </PagesProvider>
+          </AskProvider>
         </ErrorBoundary>
       </main>
       {toastText ? <div className="aha-toast" role="status">{toastText}</div> : null}

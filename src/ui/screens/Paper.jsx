@@ -8,6 +8,7 @@ import { askedItem, findPaperItem, isOpenItem, paperQuestions } from '../../core
 import { itemSig } from '../../core/mistakes.js'
 import { isPictureFile, QUESTION_PICTURES } from '../../core/pictures.js'
 import { toDay } from '../../core/planner.js'
+import { Askable } from '../ask-about.jsx'
 import { Confirm, ErrorLine, errorText, JobProgress, Modal, Spinner } from '../components.jsx'
 import { answerLines, answerSheet, clockText, clockView, daysLeft, groupRange, reportView, sectionMark, sectionPoints, sheetCounts, topicToPractise } from '../exam.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
@@ -471,7 +472,7 @@ function Report({ data, back, onPrint, onChanged }) {
       <button type="button" className="aha-tab" data-active={filter === 'all'} onClick={() => setFilter('all')}>{t('reportAll', { count: questions.length })}</button>
     </div>
     {shown.map(found => <ReviewQuestion key={found.item.id} found={found} grade={attempt.grades[found.item.id]} given={attempt.answers?.[found.item.id] ?? {}} pictures={pictures}
-      request={() => request(found)} evidenceId={attempt.grades[found.item.id]?.evidenceId} onExplain={() => setExplaining(found.item.id)} onChanged={onChanged} />)}
+      request={() => request(found)} evidenceId={attempt.grades[found.item.id]?.evidenceId} asks={{ from: 'paper', title: exam.title, ...(course ? { scope: { courseId: course.id } } : {}) }} onExplain={() => setExplaining(found.item.id)} onChanged={onChanged} />)}
     {explainingNow ? <ExplainLayer key={explaining} request={request(explainingNow)} record={course ? { courseId: course.id, lessonId: null, conceptIds: explainingNow.item.conceptIds ?? [] } : null}
       title={`${explainingNow.item.number}. ${explainingNow.item.prompt.slice(0, 70)}`} language={paper.language}
       explained={explained.current.get(explaining) ?? null} onStarted={value => explained.current.set(explaining, value)} onClose={() => setExplaining(null)} /> : null}
@@ -481,7 +482,7 @@ function Report({ data, back, onPrint, onChanged }) {
 // A marked question: the answer given and its points, the key (and for an
 // open answer each scoring point and what it earned), the teacher's note,
 // and 「讲这题」 and 「这题有问题？」.
-function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, onExplain, onChanged }) {
+function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, asks, onExplain, onChanged }) {
   const { api, t } = useApp()
   const { item, group } = found
   const open = isOpenItem(item)
@@ -501,7 +502,7 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, on
     }
   }
   const picturesOf = ids => (ids ?? []).map(id => ({ id, seen: grade?.pictures?.find(ref => ref.id === id)?.seen ?? pictures.get(id)?.sight ?? null }))
-  return <article className="aha-card aha-reviewQuestion" data-state={state}>
+  return <Askable as="article" {...asks} className="aha-card aha-reviewQuestion" data-state={state}>
     <div className="aha-spread">
       <b>{item.number}.</b>
       <span className="aha-row" style={{ gap: 6 }}>
@@ -546,7 +547,7 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, on
       <button type="button" className="aha-btn" data-size="sm" data-kind={state === 'right' ? 'ghost' : undefined} onClick={onExplain}>{t('explainThis')}</button>
       {doubt === null && check?.status !== 'checking' && !grade?.unreadable && !grade?.failed ? <button type="button" className="aha-btn" data-size="sm" data-kind={grade?.unsure ? 'primary' : 'ghost'} onClick={() => setDoubt('')}>🧐 {t(grade?.unsure ? 'unsureCheck' : 'itemChallenge')}</button> : null}
     </div>
-  </article>
+  </Askable>
 }
 
 // A question still to be marked: photos too blurry to read (a clearer

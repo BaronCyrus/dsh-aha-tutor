@@ -438,8 +438,10 @@ export function stepTiming(step, { rate = 1, speechMs, sentenceMs } = {}) {
   return { speechMs: speak, writeMs: scaled, durationMs: Math.max(speak, sum(scaled)) + 350 }
 }
 
-// Plain text of a script for prompts (Q&A context) and notes export.
-export function boardToPlainText(board, { maxChars = 8000, uptoStep } = {}) {
+// Plain text of a script for prompts (Q&A context) and notes export. One
+// longer than maxChars loses its end; with fromEnd, its start: where a
+// lesson is now matters more than how it began.
+export function boardToPlainText(board, { maxChars = 8000, uptoStep, fromEnd = false } = {}) {
   const lines = []
   for (const [index, step] of board.steps.entries()) {
     if (uptoStep !== undefined && index > uptoStep) break
@@ -456,7 +458,10 @@ export function boardToPlainText(board, { maxChars = 8000, uptoStep } = {}) {
     }
   }
   const output = lines.join('\n')
-  return output.length > maxChars ? `${output.slice(0, maxChars)}\n…` : output
+  if (output.length <= maxChars) return output
+  if (!fromEnd) return `${output.slice(0, maxChars)}\n…`
+  const last = output.slice(-maxChars)
+  return `…\n${last.slice(last.indexOf('\n') + 1)}`
 }
 
 // missing: what a picture that could not be drawn is called, in the

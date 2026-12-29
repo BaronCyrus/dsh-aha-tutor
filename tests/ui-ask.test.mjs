@@ -202,7 +202,14 @@ async function render(open, element, { answers = {}, scope = null, language = 'z
   const $ = selector => home.querySelector(selector)
   const $$ = selector => [...home.querySelectorAll(selector)]
   const button = label => $$('button').find(node => node.textContent.trim() === label || node.getAttribute('aria-label') === label) ?? $$('button').find(node => node.textContent.includes(label))
-  const fire = (node, type, more = {}) => act(async () => { node.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), more)) })
+  const send = (node, type, more) => node.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), more))
+  const fire = (node, type, more = {}) => act(async () => { send(node, type, more) })
+  // The browser tells of a release and of the click it makes in one go: no
+  // timer runs in between, however busy the machine is.
+  const release = (node, more) => act(async () => {
+    send(node, 'pointerup', { button: 0 })
+    send(node, 'click', { detail: 1, ...more })
+  })
   const page = {
     home, $, $$, button, show, writing, calls,
     fire,
@@ -212,8 +219,7 @@ async function render(open, element, { answers = {}, scope = null, language = 'z
       assert.ok(node, `no button ${label} in: ${home.textContent}`)
       assert.ok(!node.hasAttribute('disabled'), `${label} is off`)
       await fire(node, 'pointerdown', { button: 0 })
-      await fire(node, 'pointerup', { button: 0 })
-      await fire(node, 'click', { detail: 1 })
+      await release(node)
       await settle()
     },
     // Dragged over words: from an offset in one text to one in another.
@@ -229,8 +235,7 @@ async function render(open, element, { answers = {}, scope = null, language = 'z
       under = node
       await fire(node, 'pointerdown', { button: 0 })
       if (!more.keeps) selected = null
-      await fire(node, 'pointerup', { button: 0 })
-      await fire(node, 'click', { detail: 1, clientX: 0, clientY: 0, ...more })
+      await release(node, { clientX: 0, clientY: 0, ...more })
       await settle()
     },
     // The buttons beside a selection, or null.

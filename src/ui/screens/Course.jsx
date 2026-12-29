@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 
+import { AnkiDialog } from '../AnkiExport.jsx'
 import { downloadText } from '../api.js'
 import { Askable } from '../ask-about.jsx'
 import { Confirm, Empty, ErrorLine, errorText, LessonSources, MasteryMeter, MasteryNeeds, Modal, Progress, SourceList, Spinner } from '../components.jsx'
@@ -28,6 +29,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
   const [tab, setTab] = useState(initialTab === 'cards' ? 'practice' : initialTab)
   const [menu, setMenu] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [anki, setAnki] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const course = detail.value?.course
   const progress = detail.value?.progress
@@ -72,6 +74,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true }) }}>{t('editOutline')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true, add: true }) }}>{t('addMaterials')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setExporting(true) }}>{t('exportPack')}</button>
+          <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setAnki(true) }}>{t('ankiExport')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={async () => { setMenu(false); await api.call('course/update', { courseId, archived: !course.archived }); detail.reload() }}>{course.archived ? t('unarchive') : t('archive')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start', color: 'var(--aha-bad)' }} onClick={() => { setMenu(false); setDeleting(true) }}>{t('deleteCourse')}</button>
         </div> : null}
@@ -121,6 +124,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
       <div className="aha-row">
         <button type="button" className="aha-btn" data-kind="primary" onClick={() => navigate('practice', { courseId, review: true })}>{t('startReview')}</button>
         {cards?.decks ? <button type="button" className="aha-btn" disabled={!cards.review} onClick={() => navigate('cards', { courseId })}>{cards.review ? t('cardReviewDue', { count: cards.review }) : t('cardReviewNone')}</button> : null}
+        <button type="button" className="aha-btn" data-kind="ghost" onClick={() => setAnki(true)}>{t('ankiExport')}</button>
       </div>
       {course.units.map((unit, unitIndex) => <div key={unit.id} className="aha-card">
         <div className="aha-spread"><b>{t('unitN', { n: unitIndex + 1 })} · {unit.title}</b><span className="aha-row" style={{ gap: 4 }}>
@@ -169,6 +173,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
       <button type="button" className="aha-btn" onClick={() => exportPack(false)}>{t('exportPack')}</button>
       <button type="button" className="aha-btn" data-kind="primary" onClick={() => exportPack(true)}>{t('exportWithProgress')}</button>
     </>}><p className="aha-hint">{course.title}</p></Modal> : null}
+    {anki ? <AnkiDialog course={course} cards={cards} mistakes={mistakes ?? []} onClose={() => setAnki(false)} /> : null}
     {deleting ? <Confirm danger text={t('deleteConfirm', { title: course.title })} onCancel={() => setDeleting(false)} onConfirm={async () => {
       await api.call('course/remove', { courseId })
       navigate('courses', {}, { replace: true })
@@ -249,7 +254,9 @@ function MistakeRow({ row, course, now, onExplain }) {
     ? `${t('mistakeFrom_quiz')} · ${unitIndex >= 0 ? `${t('unitN', { n: unitIndex + 1 })} ${course.units[unitIndex].title}` : ''}`
     : row.source?.kind === 'drill'
       ? `${t('mistakeFrom_drill')} · ${conceptIndex(course).get(row.source.conceptId)?.name ?? ''}`
-      : `${t(row.source?.kind === 'check' ? 'mistakeFrom_check' : 'mistakeFrom_practice')} · ${findLesson(course, row.lessonId)?.lesson.title ?? ''}`
+      : row.source?.kind === 'paper'
+        ? t('mistakeFrom_paper')
+        : `${t(row.source?.kind === 'check' ? 'mistakeFrom_check' : 'mistakeFrom_practice')} · ${findLesson(course, row.lessonId)?.lesson.title ?? ''}`
   const due = !row.resolvedAt && Date.parse(row.dueAt) <= now
   return <Askable as="li" from="mistake" title={where} scope={row.lessonId ? { lessonId: row.lessonId } : undefined} className="aha-mistakeRow" data-due={due ? 'true' : undefined}>
     <RichText text={row.prompt} compact className="aha-mistakePrompt" />

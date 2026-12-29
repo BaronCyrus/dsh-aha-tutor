@@ -10,6 +10,7 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 
 import { createCourses } from './host/courses.js'
 import { createExams } from './host/exams.js'
+import { createExports } from './host/exports.js'
 import { createFolders } from './host/folders.js'
 import { TutorError } from './host/generate.js'
 import { fontRoute, materialRoute, pdfjsRoute, pictureRoute, speechRoute, ttsRoute, uploadRoute } from './host/http.js'
@@ -65,6 +66,7 @@ export function apply(ctx) {
   const papers = createPapers({ store })
   const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers, uiLanguage: () => uiLanguage })
   exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })
+  const exporter = createExports({ store, courses, mistakes, papers })
   const folders = createFolders({ store })
   const originals = createOriginals({ store, jobs })
   const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, pictures, originals })
@@ -95,7 +97,7 @@ export function apply(ctx) {
   }
 
   const routes = {
-    ...createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams }),
+    ...createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter }),
     'app/info': payload => info(payload),
     'samples/list': () => samples.list(),
     'samples/import': payload => samples.importSample({ id: payload.id }),

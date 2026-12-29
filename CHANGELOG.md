@@ -2,6 +2,19 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **Export to Anki.** A unit's flashcards, a deck from the study tools, the mistakes of an exam without a course, or a whole course at once, with a deck inside it for each unit and one for its mistake notebook. The `.apkg` file opens in Anki on computers and phones. Formulas are typeset by Anki, code, tables and lists keep their form, and the figures of mistakes come along as pictures. A mistake has the question on the front, the right answer, the explanation and your last answer on the back.
+- Flashcards you have studied take their progress along: tick “Import any learning progress” when importing to go on from there. Exporting again adds no card twice and leaves your progress in Anki alone; what you changed on a flashcard there stays, and a mistake you made again is updated.
+- **Export to calendar.** 「导出到日历」 under the calendar of the study plan makes an `.ics` file: one event a study day at the time you choose, with what to learn and for how long in its title, each item in its notes and a reminder when it starts. Mock papers and exams are events of their own. Choose 1, 2 or 4 weeks, or the whole plan; exams and mock papers come however far off they are.
+- The plan page says when you exported last, and on how many days the plan has changed since.
+
+### Fixed
+
+- A mistake from a mock paper is marked 模拟卷 in the course's mistake notebook, not 课后练习.
+
 ## 1.28.0 - 2026-12-29
 
 ### Added

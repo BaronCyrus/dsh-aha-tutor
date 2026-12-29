@@ -427,3 +427,9 @@ export function paintCapture(capture, scale = 2) {
   }
   return canvas
 }
+
+export function canvasPng(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('image encoding failed'))), 'image/png')
+  })
+}

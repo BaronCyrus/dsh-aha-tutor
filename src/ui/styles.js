@@ -512,6 +512,9 @@ button[data-page-link]:not(.aha-btn):hover{text-decoration-style:solid;color:var
 .aha-planItem[data-checked=true] .aha-planTitle{color:var(--aha-muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--aha-muted) 60%,transparent)}
 .aha-check{width:18px;height:18px;margin:0;accent-color:var(--aha-ok);cursor:pointer;flex:0 0 auto}
 .aha-check:disabled{cursor:default;opacity:.85}
+.aha-pick{flex-wrap:nowrap;align-items:flex-start;cursor:pointer}.aha-pick .aha-check{margin-top:3px}.aha-pick[data-off=true]{color:var(--aha-muted);cursor:default}.aha-pickNote{padding-left:28px}
+.aha-ankiFigure{width:420px}
+.aha-calExport{padding-top:10px;border-top:1px solid var(--aha-border)}.aha-calExport>.aha-hint{flex:1;min-width:min(200px,100%)}.aha-calExport>.aha-hint[data-stale=true]{color:var(--aha-text)}
 .aha-calendar{container-type:inline-size;container-name:calendar}
 .aha-calGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .aha-calHead{text-align:center;font-size:${px(13)};color:var(--aha-muted);padding:2px 0}

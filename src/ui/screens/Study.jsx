@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Empty, ErrorLine, errorText, JobProgress, MasteryNeeds, pageWords, Spinner } from '../components.jsx'
 import { PageLink, PageScope } from '../page-links.jsx'
 import { ApiError } from '../api.js'
+import { AnkiButton } from '../AnkiExport.jsx'
 import { Askable, useAsk } from '../ask-about.jsx'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { AfterWarmUp } from '../BeforeLesson.jsx'
@@ -442,11 +443,11 @@ export function CardsScreen({ courseId, unitId, deckId }) {
         if (deckId) {
           const { item } = await api.call('items/get', { kind: 'decks', id: deckId })
           // A deck of a whole book is learned in rounds of 40.
-          next = { title: t('cardsTitle'), cards: item.cards, order: studyOrder(item).slice(0, 40), total: item.cards.length, missing: item.missing, pages: { kind: 'materials', ids: item.materialIds ?? [] } }
+          next = { title: t('cardsTitle'), file: item.title, cards: item.cards, order: studyOrder(item).slice(0, 40), total: item.cards.length, missing: item.missing, pages: { kind: 'materials', ids: item.materialIds ?? [] } }
         } else if (unitId) {
           const first = await api.call('unit/cards', { courseId, unitId })
           const { deck, unit } = first.job ? await job.run(null, null, { existing: first.job }) : first
-          next = { title: `${t('unitN', { n: unit.n })} · ${unit.title}`, kicker: t('unitCards'), cards: deck.cards.map(card => ({ ...card, unitId })), order: studyOrder({ ...deck, unitId }), total: deck.cards.length }
+          next = { title: `${t('unitN', { n: unit.n })} · ${unit.title}`, file: `${t('unitN', { n: unit.n })} ${unit.title}`, kicker: t('unitCards'), cards: deck.cards.map(card => ({ ...card, unitId })), order: studyOrder({ ...deck, unitId }), total: deck.cards.length }
         } else {
           const { cards } = await api.call('course/card-session', { courseId })
           next = { title: t('cardReview'), cards, order: cards.map(cardKey) }
@@ -503,6 +504,7 @@ export function CardsScreen({ courseId, unitId, deckId }) {
       <span className="aha-row" style={{ gap: 6 }}>
         <span className="aha-tag">{t('cardsDue', { count: queue.length })}</span>
         {view.total ? <span className="aha-tag">{t('cardsTotal', { count: view.total })}</span> : null}
+        {view.file ? <AnkiButton request={deckId ? { deckId } : { courseId, unitId }} name={view.file} /> : null}
       </span>
     </div>
     <PartsMissing parts={view.missing} />

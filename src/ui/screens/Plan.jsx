@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
+import { CalendarExport } from '../CalendarExport.jsx'
 import { Confirm, ErrorLine, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { PlanItem, togglePlanItem } from '../PlanItem.jsx'
@@ -63,6 +64,7 @@ export function PlanScreen() {
   }
 
   const courseTitle = id => courses.value?.find(course => course.id === id)?.title ?? ''
+  const titles = useMemo(() => new Map((courses.value ?? []).map(course => [course.id, course.title])), [courses.value])
   const calendar = plan.value?.calendar ?? []
   const selectedItems = calendar.find(entry => entry.day === selected)?.items ?? []
   const warnings = plan.value?.plan.warnings ?? []
@@ -122,7 +124,9 @@ export function PlanScreen() {
     }} /> : null}
     <ErrorLine error={error ?? plan.error} />
     {plan.loading && !plan.value ? <Spinner label={t('loading')} /> : <>
-      <PlanCalendar days={calendar} today={today} selected={selected} onSelect={setSelected} weekdayNames={weekdayNames} />
+      <PlanCalendar days={calendar} today={today} selected={selected} onSelect={setSelected} weekdayNames={weekdayNames}>
+        {plan.value ? <CalendarExport plan={plan.value} courses={titles} onPlan={changed} /> : null}
+      </PlanCalendar>
       <section className="aha-card">
         <b>{selected === today ? `${t('today')} · ` : ''}{t('dayLabel', { month: parseDay(selected).getMonth() + 1, day: parseDay(selected).getDate(), weekday: weekdayNames[parseDay(selected).getDay()] })}</b>
         {selectedItems.length
@@ -142,7 +146,7 @@ const shiftMonth = (month, delta) => {
 
 // A month at a time, weeks starting on Monday: each day lists what was or
 // is planned, ticked items marked.
-function PlanCalendar({ days, today, selected, onSelect, weekdayNames }) {
+function PlanCalendar({ days, today, selected, onSelect, weekdayNames, children }) {
   const { t } = useApp()
   const [month, setMonth] = useState(today.slice(0, 7))
   const byDay = useMemo(() => new Map(days.map(entry => [entry.day, entry.items])), [days])
@@ -168,5 +172,6 @@ function PlanCalendar({ days, today, selected, onSelect, weekdayNames }) {
         </button>
       })}
     </div>
+    {children}
   </section>
 }

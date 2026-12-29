@@ -10,6 +10,7 @@
 // learner has not written their own; a tutor's entry the learner deleted is
 // remembered, so it does not come back.
 
+import { CALENDAR_WEEKS, calendarMarks, calendarState, isClock } from '../core/calendar-file.js'
 import { conceptIndex, findLesson, flattenLessons, text } from '../core/course-model.js'
 import { itemKey } from '../core/evidence-log.js'
 import { mockRef, mockSlots } from '../core/exam.js'
@@ -222,6 +223,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       exams: Array.isArray(plan.exams) ? plan.exams : [],
       checks: Array.isArray(plan.checks) ? plan.checks : [],
       agenda: plan.agenda && typeof plan.agenda === 'object' ? plan.agenda : {},
+      calendarFile: plan.calendarFile && typeof plan.calendarFile === 'object' ? plan.calendarFile : null,
     }
   }
 
@@ -436,7 +438,31 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       agenda = saved.agenda
     }
     const calendar = planCalendar({ today: day, agenda, plan: built, done, checks: file.checks })
-    return { settings: file.settings, exams: file.exams, plan: built, today: calendar.today, calendar: calendar.days, rounds: rounds.map(round => roundView(round, { day, built, today: calendar.today })) }
+    return {
+      settings: file.settings,
+      exams: file.exams,
+      plan: built,
+      today: calendar.today,
+      calendar: calendar.days,
+      rounds: rounds.map(round => roundView(round, { day, built, today: calendar.today })),
+      // The calendar file made last, and whether the plan has moved since.
+      calendarFile: calendarState(file.calendarFile, { days: built.days, today: day }),
+    }
+  }
+
+  // The plan goes into a calendar file (the browser writes it, see
+  // ui/plan-calendar.js): what it says is noted, so that the plan page can
+  // tell when it no longer holds. id: what the learner's events are known by
+  // in every file. time: when a day's study starts; weeks: how far the file
+  // reaches (0: all of the plan).
+  async function calendarExport({ today, time, weeks }) {
+    if (!isClock(time) || !CALENDAR_WEEKS.includes(weeks)) throw new TutorError('invalid', 'Choose a start time')
+    const { day, built } = await layout({ today })
+    const saved = await store.updateJson(store.paths.plan(), {}, current => ({
+      ...current,
+      calendarFile: { id: isId(current.calendarFile?.id, 'cal') ? current.calendarFile.id : newId('cal'), at: now().toISOString(), day, time, weeks, marks: calendarMarks({ days: built.days, today: day, weeks }) },
+    }))
+    return { id: saved.calendarFile.id, plan: await plan({ today }) }
   }
 
   // A round as the exam and course pages show it: how many concepts it has
@@ -694,7 +720,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     }
   }
 
-  return Object.freeze({ getProfile, saveProfile, clearProfile, forget, keep, forgetCourse, noteLesson, plan, check, uncheck, savePlanSettings, addExam, removeExam, warmUp, reviewSession })
+  return Object.freeze({ getProfile, saveProfile, clearProfile, forget, keep, forgetCourse, noteLesson, plan, calendarExport, check, uncheck, savePlanSettings, addExam, removeExam, warmUp, reviewSession })
 }
 
 // Whether the model has to grade the answers to a question.

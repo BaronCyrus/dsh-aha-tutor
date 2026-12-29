@@ -177,9 +177,10 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     }
   }
 
-  // Each unit's flashcard deck at a glance, and how many cards the course's
-  // flashcard review holds: due cards of every deck, and the unseen cards of
-  // the whole-course deck of versions before 1.10 (see lessons.cardSession).
+  // Each unit's flashcard deck at a glance, how many cards the whole-course
+  // deck of versions before 1.10 has (old), and how many cards the course's
+  // flashcard review holds: due cards of every deck, and the unseen ones of
+  // that old deck (see lessons.cardSession).
   async function cardsReady(course) {
     const at = now().getTime()
     const units = {}
@@ -192,7 +193,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       review += status.due
     }
     const old = deckStatus(await store.readJson(store.paths.cards(course.id), null), at)
-    return { units, review: review + old.due + old.fresh, decks: Object.keys(units).length + (old.total ? 1 : 0) }
+    return { units, old: old.total, review: review + old.due + old.fresh, decks: Object.keys(units).length + (old.total ? 1 : 0) }
   }
 
   // Step 1: create the draft and ask the intake questions (unless quick).

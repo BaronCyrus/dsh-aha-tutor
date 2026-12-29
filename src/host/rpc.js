@@ -238,7 +238,7 @@ function folderOf(payload, key = 'folderId') {
   return payload?.[key] === null || payload?.[key] === undefined ? null : need(payload, key, 'fld')
 }
 
-export function createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams }) {
+export function createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter }) {
   return {
     'app/info': () => info(),
 
@@ -343,6 +343,14 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'plan/settings': payload => learner.savePlanSettings({ weeklyMinutes: payload.weeklyMinutes, studyDays: payload.studyDays }),
     'plan/add-exam': payload => learner.addExam({ title: payload.title, day: payload.day, courseId: payload.courseId }),
     'plan/remove-exam': payload => learner.removeExam({ id: need(payload, 'id', 'exm') }),
+    'plan/calendar-export': payload => learner.calendarExport({ today: payload.today, time: payload.time, weeks: payload.weeks }),
+    // What an Anki deck is made of: a course's cards (of one unit with
+    // unitId) and mistakes, a deck of the library, or an exam's own mistakes.
+    'export/anki': payload => {
+      const from = { courseId: optional(payload, 'courseId', 'crs'), unitId: optional(payload, 'unitId', 'unt'), deckId: optional(payload, 'deckId', 'dck'), examId: optional(payload, 'examId', 'exm') }
+      if (!from.deckId && !from.examId) need(payload, 'courseId', 'crs')
+      return exporter.anki({ ...from, cards: payload.cards !== false, missed: ['open', 'all'].includes(payload.missed) ? payload.missed : 'none' })
+    },
     'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), examId: optional(payload, 'examId', 'exm'), before: optional(payload, 'before', 'les'), mistakes: payload.mistakes === true, today: payload.today }),
 
     // Exam prep: an exam's requirements and paper structure, its mock

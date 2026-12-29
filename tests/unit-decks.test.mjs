@@ -248,7 +248,7 @@ test('each unit has its own flashcards; review gathers the due ones and the old 
   try {
     const { clock, store, llm, jobs, courses, lessons, courseId, units } = await setup(root)
     const [unit, small] = units
-    assert.deepEqual((await courses.get({ courseId })).ready.cards, { units: {}, review: 0, decks: 0 }, 'no decks yet')
+    assert.deepEqual((await courses.get({ courseId })).ready.cards, { units: {}, old: 0, review: 0, decks: 0 }, 'no decks yet')
 
     const started = await lessons.unitCards({ courseId, unitId: unit.id })
     assert.deepEqual(started.unit, { title: '小数乘法', n: 1 })

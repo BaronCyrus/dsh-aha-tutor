@@ -9,6 +9,7 @@ import { LIMITS } from '../../core/course-model.js'
 import { effectiveMix, LEVELS, MULTI_RULES, SECTION_KINDS, UNWRITTEN_KINDS } from '../../core/exam.js'
 import { isPictureFile, QUESTION_PICTURES } from '../../core/pictures.js'
 import { parseDay, toDay } from '../../core/planner.js'
+import { AnkiButton } from '../AnkiExport.jsx'
 import { Askable } from '../ask-about.jsx'
 import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Modal, Progress, SourceList, Spinner, UploadZone } from '../components.jsx'
 import { addSection, daysLeft, editSection, moveSection, removeSection, roundPhase, roundShort, settled, structureDiff, structureRows } from '../exam.js'
@@ -454,7 +455,10 @@ function ExamMistakes({ examId, view }) {
       <b>{t('examMistakes', { count: open.length })}</b>
       {view.course
         ? <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('course', { courseId: view.course.id, tab: 'practice' })}>{t('examMistakesInCourse', { course: view.course.title })}</button>
-        : due ? <button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={() => navigate('practice', { examId, mistakes: true })}>{t('practiceMistakesDue', { count: due })}</button> : null}
+        : <span className="aha-row" style={{ gap: 4 }}>
+          {open.length ? <AnkiButton request={{ examId, missed: 'open' }} name={`${view.exam.title} ${t('mistakeBook')}`} /> : null}
+          {due ? <button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={() => navigate('practice', { examId, mistakes: true })}>{t('practiceMistakesDue', { count: due })}</button> : null}
+        </span>}
     </div>
     {!view.course && open.length && !due ? <p className="aha-hint">{t('noMistakesDue')}</p> : null}
     {!view.course ? <div className="aha-col" style={{ gap: 0 }}>

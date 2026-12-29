@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom'
 
 import { downloadBlob, downloadName, downloadText } from './api.js'
 import { BoardSheets } from './board/Board.jsx'
-import { captureSheet, fitSheets, loadCaptureImages, paintCapture, settleFonts } from './capture.js'
+import { canvasPng, captureSheet, fitSheets, loadCaptureImages, paintCapture, settleFonts } from './capture.js'
 import { Spinner } from './components.jsx'
 import { useApp, useDarkMode } from './hooks.js'
 import { buildPdf, canvasToPdfImage } from './pdf.js'
@@ -17,12 +17,6 @@ import { boardToMarkdown } from '../core/board-script.js'
 
 // Canvas pixels per CSS pixel: a 1200 px wide page becomes 2400 pixels.
 const SCALE = 2
-
-function canvasPng(canvas) {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('image encoding failed'))), 'image/png')
-  })
-}
 
 export function BoardExport({ steps, title, kind = 'ghost' }) {
   const { t, settings, toast } = useApp()

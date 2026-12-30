@@ -2,6 +2,17 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## 2.0.3 - 2026-12-29
+
+### Fixed
+
+- **Update plugin** works when DSH was started from the desktop app's own command line (`dsh --profile web`). It looked for pnpm on the computer there, and failed when there was none or another version of it; now it uses the pnpm that comes with DSH, as in the desktop app.
+- After an update, every page of Aha Tutor but a lesson says that DSH has to be quit and opened again, until it has been. The reminder used to be gone within seconds, when DSH loaded the page afresh, and Settings then called the version up to date while DSH went on with the old code. An update on DSH's Plugins page is announced as well when conversations with the tutor still run the old code.
+
+### Changed
+
+- Opening Aha Tutor no longer asks npm for the latest version. Settings does, when it is opened.
+
 ## 2.0.2 - 2026-12-29
 
 ### Changed

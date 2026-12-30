@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { BOARD_FONT_FILES } from '../src/core/board-fonts.js'
 import { FONT_PATH, fontRoute, ttsRoute } from '../src/host/http.js'
@@ -408,6 +408,87 @@ test('plugin update follows the cooldown rules', async () => {
     assert.equal(info.install.kind, 'link')
     await assert.rejects(goodManager.update(), /local checkout/)
     assert.equal(JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8')).dependencies['dsh-aha-tutor'], 'link:/somewhere')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('the update button runs the pnpm DSH itself installs plugins with', async () => {
+  const home = await temp()
+  try {
+    // DSH desktop: its code in app.asar, its pnpm beside that archive.
+    const resources = join(home, 'DeepSeek Harness', 'resources')
+    const inArchive = script => join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', script)
+    const pnpm = join(resources, 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
+    const app = ['dsh', inArchive('index.js'), join(resources, 'app.asar', 'dsh'), join(home, 'profiles', 'desktop'), join(resources, 'runtime', 'primary-runtime'), pnpm, join(resources, 'runtime', 'bin')]
+    const commandLine = ['dsh', inArchive('cli.js'), '--profile', 'web']
+    const fromNpm = ['node', join(home, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'), '--profile', 'web']
+
+    for (const [platform, onPath] of [['darwin', { command: 'pnpm', prefix: [], shell: false }], ['win32', { command: 'pnpm.cmd', prefix: [], shell: true }]]) {
+      const launcher = argv => resolveLauncher({ argv, execPath: 'dsh', platform })
+      await rm(pnpm, { force: true })
+      assert.deepEqual(launcher(commandLine), onPath, 'an app without a pnpm of its own')
+      await mkdir(join(pnpm, '..'), { recursive: true })
+      await writeFile(pnpm, '')
+      const own = { command: 'dsh', prefix: [pnpm], shell: false }
+      assert.deepEqual(launcher(app), own, 'the app hands its pnpm over')
+      assert.deepEqual(launcher(commandLine), own, 'its command line does not')
+      assert.deepEqual(launcher(fromNpm), onPath, 'DSH from npm takes the one on PATH')
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('an installed update is announced until DSH runs it', async () => {
+  const home = await temp()
+  try {
+    const manifest = join(home, 'package.json')
+    const install = version => writeFile(manifest, JSON.stringify({ name: 'dsh-aha-tutor', version }))
+    let asked = 0
+    const options = { env: { DSH_HOME: home }, argv: [], ownPackageJsonUrl: pathToFileURL(manifest), loadedVersion: '1.0.0', fetchImpl: async () => { asked += 1; return Response.json({ version: '1.0.2' }) } }
+    await install('1.0.0')
+    const manager = createPluginManager(options)
+    assert.deepEqual(await manager.installed(), { version: '1.0.0', updatedTo: null })
+    assert.equal(asked, 0, 'opening the page does not ask npm')
+    assert.equal((await manager.read()).updateAvailable, true)
+
+    // The button here, DSH's Plugins page or a terminal: the files are new,
+    // the code DSH runs is not.
+    await install('1.0.2')
+    assert.deepEqual(await manager.installed(), { version: '1.0.2', updatedTo: '1.0.2' })
+    const info = await manager.read()
+    assert.equal(info.current, '1.0.2', 'not the version of a moment ago')
+    assert.equal(info.updateAvailable, false, 'an installed version is not offered again')
+    assert.equal(asked, 1, 'the latest version is still remembered')
+
+    const reopened = createPluginManager({ ...options, loadedVersion: '1.0.2' })
+    assert.deepEqual(await reopened.installed(), { version: '1.0.2', updatedTo: null })
+    // DSH's Plugins page renews the host row by itself, not the tutor's tools
+    // once a conversation has loaded them.
+    const half = version => createPluginManager({ ...options, loadedVersion: '1.0.2', agentVersion: () => version }).installed()
+    assert.deepEqual(await half('1.0.0'), { version: '1.0.2', updatedTo: '1.0.2' })
+    assert.deepEqual(await half('1.0.2'), { version: '1.0.2', updatedTo: null })
+    assert.deepEqual(await half(undefined), { version: '1.0.2', updatedTo: null }, 'no conversation has loaded them yet')
+    const unknown = createPluginManager({ ...options, loadedVersion: null })
+    assert.deepEqual(await unknown.installed(), { version: '1.0.2', updatedTo: null }, 'nothing is claimed about a version that could not be read')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('the version DSH runs is the one on disk when its code was loaded', async () => {
+  const home = await temp()
+  try {
+    // A copy whose manifest is where the built plugin has its own.
+    for (const folder of ['host', 'core']) await cp(fileURLToPath(new URL(`../src/${folder}`, import.meta.url)), join(home, folder), { recursive: true })
+    const install = version => writeFile(join(home, 'package.json'), JSON.stringify({ name: 'dsh-aha-tutor', type: 'module', version }))
+    await install('1.0.0')
+    const loaded = await import(pathToFileURL(join(home, 'host', 'plugin-version.js')).href)
+    await install('1.0.1')
+    // Turning the plugin off and on again makes a new manager of the same code.
+    const manager = loaded.createPluginManager({ env: { DSH_HOME: home }, argv: [] })
+    assert.deepEqual(await manager.installed(), { version: '1.0.1', updatedTo: '1.0.1' })
   } finally {
     await rm(home, { recursive: true, force: true })
   }

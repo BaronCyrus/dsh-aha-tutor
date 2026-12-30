@@ -63,7 +63,10 @@ export const STYLE = `${FONT_FACES}
 .aha-navShade{position:absolute;inset:0;z-index:59;background:rgba(0,0,0,.28)}
 /* A folded icon's name, beside it on hover or keyboard focus. */
 .aha-navTip{position:absolute;z-index:70;transform:translateY(-50%);padding:4px 10px;border-radius:8px;background:var(--aha-primary-bg);color:var(--aha-primary-fg);font-size:${px(13.5)};line-height:${px(20)};white-space:nowrap;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.2)}
+.aha-body{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
 .aha-main{flex:1 1 auto;min-width:0;min-height:0;overflow:auto;position:relative}
+/* "Quit and reopen DSH" after an update: above the part that scrolls. */
+.aha-updated{flex:none;padding:9px 28px;border-bottom:1px solid var(--aha-border);background:color-mix(in srgb,var(--aha-ok) 12%,var(--aha-surface));font-size:${px(14.5)}}
 .aha-page{max-width:1080px;margin:0 auto;padding:24px 28px 64px;display:flex;flex-direction:column;gap:18px}
 .aha-page[data-wide=true]{max-width:none;padding:12px 16px 16px;height:100%}
 .aha-title{font-size:${px(23.5)};line-height:${px(32)};font-weight:650}

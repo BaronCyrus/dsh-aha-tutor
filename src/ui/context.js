@@ -15,7 +15,18 @@ export const ROUTE_KEY = 'aha-tutor:route'
 // the browser only; any other message means "read the settings again".
 export const SETTINGS_CHANNEL = 'aha-tutor:settings'
 
-export function useAppValue({ rpc, t, language, dsh, navigate = () => undefined, back = () => undefined }) {
+// The version an update has put in place while DSH still runs the code from
+// before it, or null. Up to 2.0.2 a host does not speak of updates. The page
+// comes from the files on disk, so a silent host is older than those, and the
+// version it names may be from before the update unless it looks again.
+async function updatedVersion(api, info) {
+  if (info?.updatedTo !== undefined || !info?.version) return info?.updatedTo ?? null
+  return (await api.call('plugin/version', { force: true })).current
+}
+
+// fullPage: the plugin's own page, which tells of an update until DSH has been
+// opened again.
+export function useAppValue({ rpc, t, language, dsh, fullPage = false, navigate = () => undefined, back = () => undefined }) {
   const api = useMemo(() => createApi(rpc), [rpc])
   const speech = useMemo(() => createSpeech({ fetchAudio: text => fetchSpeech(api, text) }), [api])
   useEffect(() => () => speech.dispose(), [speech])
@@ -25,6 +36,7 @@ export function useAppValue({ rpc, t, language, dsh, navigate = () => undefined,
   // opens at that size before the settings arrive.
   const [textSize, keepTextSize] = usePersistentState('text-size', 'standard')
   const channel = useRef(null)
+  const [updatedTo, setUpdatedTo] = useState(null)
   const [toastText, setToastText] = useState(null)
   const toastTimer = useRef(null)
   const toast = useCallback(message => {
@@ -64,10 +76,10 @@ export function useAppValue({ rpc, t, language, dsh, navigate = () => undefined,
   }, [keepVoiceId])
   useEffect(() => {
     reloadSettings()
-    api.call('app/info', { language }).catch(() => undefined)
-  }, [reloadSettings, language])
+    api.call('app/info', { language }).then(info => (fullPage ? updatedVersion(api, info).then(setUpdatedTo) : undefined)).catch(() => undefined)
+  }, [reloadSettings, language, fullPage])
   const settings = useMemo(() => ({ ...hostSettings, voiceId }), [hostSettings, voiceId])
-  const value = useMemo(() => ({ api, t, language, speech, settings, setVoiceId, settingsSaved, navigate, back, toast, dsh }), [api, t, language, speech, settings, setVoiceId, settingsSaved, navigate, back, toast, dsh])
+  const value = useMemo(() => ({ api, t, language, speech, settings, setVoiceId, settingsSaved, navigate, back, toast, dsh, updatedTo, setUpdatedTo }), [api, t, language, speech, settings, setVoiceId, settingsSaved, navigate, back, toast, dsh, updatedTo])
   return { value, toastText, textSize }
 }
 

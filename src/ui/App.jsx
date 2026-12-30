@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { AskProvider } from './AskLayer.jsx'
 import { CrashNotice, ErrorBoundary } from './boundary.js'
+import { UpdatedNotice } from './components.jsx'
 import { forgetRoute, ROUTE_EVENT, useAppValue, useRoute } from './context.js'
 import { AppContext, usePersistentState } from './hooks.js'
 import { Icon } from './icons.jsx'
@@ -117,7 +118,7 @@ function Page({ rpc, t, language, dsh }) {
     return () => window.removeEventListener(ROUTE_EVENT, onRoute)
   }, [navigate])
 
-  const { value, toastText, textSize } = useAppValue({ rpc, t, language, dsh, navigate, back })
+  const { value, toastText, textSize } = useAppValue({ rpc, t, language, dsh, fullPage: true, navigate, back })
   const nav = useNav(FOLDING_SCREENS.includes(route.screen))
   const Screen = SCREENS[route.screen] ?? HomeScreen
   const activeRoot = rootOf(route)
@@ -138,15 +139,18 @@ function Page({ rpc, t, language, dsh }) {
       </nav>
       {nav.state === 'peek' ? <div className="aha-navShade" onClick={nav.close} /> : null}
       {nav.tip ? <div className="aha-navTip" role="tooltip" style={{ top: nav.tip.top, left: nav.tip.left }}>{nav.tip.label}</div> : null}
-      <main className="aha-main">
-        <ErrorBoundary resetKey={route} onError={crashed} fallback={({ error }) => <CrashNotice t={t} error={error} onRetry={() => setRoute(current => ({ ...current }))} onHome={() => open('home')} />}>
-          <AskProvider scope={askedIn(route)} screen={route}>
-            <PagesProvider scope={pagesOf(route)} screen={route}>
-              <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
-            </PagesProvider>
-          </AskProvider>
-        </ErrorBoundary>
-      </main>
+      <div className="aha-body">
+        {value.updatedTo && route.screen !== 'lesson' ? <UpdatedNotice className="aha-updated" version={value.updatedTo} /> : null}
+        <main className="aha-main">
+          <ErrorBoundary resetKey={route} onError={crashed} fallback={({ error }) => <CrashNotice t={t} error={error} onRetry={() => setRoute(current => ({ ...current }))} onHome={() => open('home')} />}>
+            <AskProvider scope={askedIn(route)} screen={route}>
+              <PagesProvider scope={pagesOf(route)} screen={route}>
+                <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
+              </PagesProvider>
+            </AskProvider>
+          </ErrorBoundary>
+        </main>
+      </div>
       {toastText ? <div className="aha-toast" role="status">{toastText}</div> : null}
     </div>
   </AppContext.Provider>

@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { parse } from 'yaml'
 
 import { apply, inject, limitTools, TOOL_GUIDE, TUTOR_TOOLS } from '../src/agent.js'
-import { publishRuntime } from '../src/host/runtime.js'
+import { agentVersion, publishRuntime } from '../src/host/runtime.js'
 
 test('the preset registers five tools with schemas DSH accepts and a guide section', async () => {
   const tools = []
@@ -121,6 +121,11 @@ test('the model is told where the learner finds what it made', async () => {
   assert.match(said('aha_course', {}, { courseId: 'crs_1', goal: '学会几何' }), /below your reply/u)
   assert.match(said('aha_cheatsheet', {}, { sheetId: 'sht_1', title: '几何公式', sections: 4 }), /below your reply/u)
   assert.match(TOOL_GUIDE.split('\n').find(line => line.startsWith('- aha_quiz')), /below your reply/u)
+})
+
+test('the tutor\'s tools tell which version they are from, for the reminder to reopen DSH', () => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(agentVersion(), version)
 })
 
 test('the tutor knows that it cannot change files, and what can', () => {

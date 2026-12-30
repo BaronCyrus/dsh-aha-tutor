@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError } from '../api.js'
-import { ErrorLine, Spinner } from '../components.jsx'
+import { ErrorLine, Spinner, UpdatedNotice } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { browserSpeechAvailable, listVoices, onVoicesChanged, pickVoice } from '../speech.js'
 import { BOARD_FONT } from '../styles.js'
@@ -178,12 +178,12 @@ export function SettingsScreen() {
 }
 
 function VersionCard() {
-  const { api, t } = useApp()
+  const { api, t, updatedTo, setUpdatedTo } = useApp()
   const [info, setInfo] = useState(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [updating, setUpdating] = useState(false)
-  const [result, setResult] = useState(null)
+  const [held, setHeld] = useState(null)
   const [updateFailed, setUpdateFailed] = useState(false)
 
   const load = force => {
@@ -197,7 +197,9 @@ function VersionCard() {
     setUpdating(true)
     setUpdateFailed(false)
     try {
-      setResult(await api.call('plugin/update'))
+      const result = await api.call('plugin/update')
+      if (result.pending) setHeld(result)
+      else setUpdatedTo(result.version)
     } catch {
       setUpdateFailed(true)
     } finally {
@@ -206,19 +208,22 @@ function VersionCard() {
   }
 
   const kind = info?.install?.kind
+  // What was just installed is not offered again, nor called up to date while
+  // DSH runs the code from before it.
+  const newer = info?.updateAvailable === true && info.latest !== updatedTo
   return <section className="aha-card">
     <div className="aha-spread"><b>{t('versionTitle')}</b><button type="button" className="aha-btn" data-size="sm" disabled={loading || updating} onClick={() => load(true)}>{loading ? t('versionChecking') : t('versionCheck')}</button></div>
     {failed ? <p className="aha-error">{t('versionFailed')}</p> : null}
     {info ? <>
-      <div className="aha-spread"><span>{t('versionCurrent')}</span><span className="aha-hint">v{info.current}</span></div>
+      <div className="aha-spread"><span>{t('versionCurrent')}</span><span className="aha-hint">v{updatedTo ?? info.current}</span></div>
       <div className="aha-spread"><span>{t('versionLatest')}</span><span className="aha-hint">{info.latest ? `v${info.latest}` : '—'}</span></div>
-      {!result ? <p className={info.latestUnknown ? 'aha-error' : 'aha-hint'}>{info.latestUnknown ? t('versionFailed') : info.updateAvailable ? t('versionAvailable', { version: info.latest }) : t('versionUpToDate')}</p> : null}
-      {!result && info.updateAvailable && kind === 'npm' ? <div><button type="button" className="aha-btn" data-kind="primary" disabled={updating} onClick={update}>{updating ? t('versionUpdating') : t('versionUpdate')}</button></div> : null}
+      {info.latestUnknown ? <p className="aha-error">{t('versionFailed')}</p> : held ? null : newer ? <p className="aha-hint">{t('versionAvailable', { version: info.latest })}</p> : updatedTo ? null : <p className="aha-hint">{t('versionUpToDate')}</p>}
+      {newer && !held && kind === 'npm' ? <div><button type="button" className="aha-btn" data-kind="primary" disabled={updating} onClick={update}>{updating ? t('versionUpdating') : t('versionUpdate')}</button></div> : null}
       {kind === 'link' ? <p className="aha-hint">{t('versionLinked')}</p> : null}
-      {info.updateAvailable && kind === 'unknown' ? <p className="aha-hint">{t('versionManual', { version: info.latest })}</p> : null}
+      {newer && kind === 'unknown' ? <p className="aha-hint">{t('versionManual', { version: info.latest })}</p> : null}
     </> : null}
     {updateFailed ? <p className="aha-error">{t('versionUpdateFailed')}</p> : null}
-    {result?.pending ? <p className="aha-hint">{typeof result.availableAt === 'number' ? t('versionPendingUntil', { version: result.version, time: new Date(result.availableAt).toLocaleString() }) : t('versionPending', { version: result.version })}</p> : null}
-    {result && !result.pending ? <div className="aha-feedback" data-ok="true">{t('versionUpdated', { version: result.version })}</div> : null}
+    {held ? <p className="aha-hint">{typeof held.availableAt === 'number' ? t('versionPendingUntil', { version: held.version, time: new Date(held.availableAt).toLocaleString() }) : t('versionPending', { version: held.version })}</p> : null}
+    {updatedTo ? <UpdatedNotice className="aha-feedback" version={updatedTo} /> : null}
   </section>
 }

@@ -91,7 +91,8 @@ test('the host row serves the browser channel, HTTP routes and the preset runtim
 
     assert.equal((await handler('course/list', {}, new AbortController().signal, { principal: { kind: 'guest' } })).ok, false)
     assert.deepEqual(await call('course/list'), [])
-    assert.equal((await call('app/info', { language: 'en-US' })).language, 'en')
+    // The sources have no manifest beside them: no version, and no update to announce.
+    assert.deepEqual(await call('app/info', { language: 'en-US' }), { version: null, updatedTo: null, language: 'en' })
     const settings = await call('settings/get')
     assert.equal(settings.voiceEngine, 'browser')
     assert.equal(settings.keys.openai, false)

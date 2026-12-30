@@ -10,7 +10,10 @@ import { newId } from './core/ids.js'
 import { readProfile } from './host/context.js'
 import { generateJson } from './host/generate.js'
 import { detectLanguage, quizPrompt } from './host/prompts.js'
-import { getRuntime } from './host/runtime.js'
+import { versionIn } from './host/manifest.js'
+import { getRuntime, noteAgentVersion } from './host/runtime.js'
+
+noteAgentVersion(versionIn(new URL('../package.json', import.meta.url)))
 
 export const name = 'aha-tutor-agent'
 export const inject = ['tools', 'systemPrompt']

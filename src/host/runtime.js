@@ -4,6 +4,19 @@
 
 const KEY = Symbol.for('dsh-aha-tutor.runtime')
 
+// DSH loads the two entries apart and may renew one without the other: the
+// tools note which version they are from (see host/plugin-version.js).
+const AGENT_VERSION = Symbol.for('dsh-aha-tutor.agent-version')
+
+export function noteAgentVersion(version) {
+  globalThis[AGENT_VERSION] = version
+}
+
+/** The version of the preset's tools DSH runs; undefined until a conversation has loaded them. */
+export function agentVersion() {
+  return globalThis[AGENT_VERSION]
+}
+
 export function publishRuntime(runtime) {
   globalThis[KEY] = runtime
   return () => {

@@ -127,6 +127,13 @@ export function ErrorLine({ error, style, reveal = false }) {
   return <div ref={line} className="aha-error" role="alert" style={style} title={error.message ?? undefined}>{errorText(t, error)}</div>
 }
 
+// An update is in place, and DSH runs the code from before it until it is
+// opened again: above every page but a lesson, and in Settings.
+export function UpdatedNotice({ className, version }) {
+  const { t } = useApp()
+  return <div className={className} data-ok="true" role="status"><span aria-hidden="true">✓ </span>{t('versionUpdated', { version })}</div>
+}
+
 export function Empty({ children }) {
   return <div className="aha-empty">{children}</div>
 }

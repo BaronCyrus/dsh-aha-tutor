@@ -87,13 +87,8 @@ export function apply(ctx) {
 
   async function info(payload) {
     if (typeof payload?.language === 'string') uiLanguage = payload.language.startsWith('zh') ? 'zh-CN' : 'en'
-    let version = null
-    try {
-      version = (await plugin.read()).current
-    } catch {
-      version = null
-    }
-    return { version, language: uiLanguage }
+    const installed = await plugin.installed().catch(() => ({ version: null, updatedTo: null }))
+    return { ...installed, language: uiLanguage }
   }
 
   const routes = {

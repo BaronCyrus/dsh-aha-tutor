@@ -13,9 +13,11 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { versionIn } from './manifest.js'
+import { agentVersion as loadedAgentVersion } from './runtime.js'
 import { resolveDshHome } from './store.js'
 
 export const PACKAGE_NAME = 'dsh-aha-tutor'
@@ -66,6 +68,11 @@ function classifySpec(spec) {
   return 'unknown'
 }
 
+// The version of the code this process runs: the manifest as it was when this
+// module was loaded. An update replaces the files, and DSH goes on with the
+// code it has until it is opened again.
+const LOADED_VERSION = versionIn(new URL('../package.json', import.meta.url))
+
 async function readManifest(path) {
   try {
     const parsed = JSON.parse(await readFile(path, 'utf8'))
@@ -113,7 +120,17 @@ const PNPM_SCRIPT = /[\\/]pnpm\.(?:mjs|cjs|js)$/u
 const isExistingPath = value => typeof value === 'string' && value !== '' && existsSync(value)
 const dshRuntimeRoot = value => (isExistingPath(value) && existsSync(join(value, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')) ? value : undefined)
 
-// DSH desktop passes its bundled pnpm in the host's own arguments.
+// The pnpm of the DSH desktop app whose app.asar `script` is in.
+function pnpmBesideArchive(script) {
+  let path = typeof script === 'string' ? script : ''
+  while (basename(path) !== 'app.asar' && dirname(path) !== path) path = dirname(path)
+  const pnpm = join(dirname(path), 'runtime', 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
+  return basename(path) === 'app.asar' && existsSync(pnpm) ? pnpm : undefined
+}
+
+// DSH desktop passes its bundled pnpm in the host's own arguments. The command
+// line that comes with the app (dsh --profile web) installs with the same pnpm
+// but does not pass it: it is found from the script DSH was started with.
 export function resolvePnpm({ argv } = {}) {
   const entries = Array.isArray(argv) ? argv : []
   for (const entry of entries) if (isExistingPath(entry) && PNPM_SCRIPT.test(entry)) return entry
@@ -123,7 +140,7 @@ export function resolvePnpm({ argv } = {}) {
     const script = join(root, '..', 'pnpm', 'bin', 'pnpm.mjs')
     if (existsSync(script)) return script
   }
-  return undefined
+  return pnpmBesideArchive(entries[1])
 }
 
 export function resolveLauncher({ argv, execPath, platform = process.platform }) {
@@ -192,6 +209,8 @@ export function createPluginManager({
   env = process.env,
   platform = process.platform,
   ownPackageJsonUrl = new URL('../package.json', import.meta.url),
+  loadedVersion = LOADED_VERSION,
+  agentVersion = loadedAgentVersion,
   registryUrl = REGISTRY_LATEST_URL,
   now = Date.now,
   ttlMs = VERSION_TTL_MS,
@@ -231,24 +250,37 @@ export function createPluginManager({
     return version
   }
 
-  // The current version is always shown; the latest may be unknown (offline,
-  // or not published yet).
+  // What is installed, without asking npm. updatedTo: the installed version,
+  // while DSH still runs code from before it. DSH's Plugins page can renew this
+  // host row by itself, but not the tools of the tutor's conversations.
+  async function installed() {
+    const version = await readOwnVersion()
+    const older = [loadedVersion, agentVersion()].some(loaded => typeof loaded === 'string' && loaded !== version)
+    return { version, updatedTo: older ? version : null }
+  }
+
+  // The latest version may be unknown (offline, or not published yet).
   async function load(signal) {
-    const [current, install, latest] = await Promise.all([
-      readOwnVersion(),
+    const [install, latest] = await Promise.all([
       findInstall({ dshHome, ownPackageJsonUrl }),
       fetchLatest(signal).catch(error => {
         if (signal?.aborted) throw error
         return null
       }),
     ])
-    return { current, latest, latestUnknown: latest === null, updateAvailable: latest !== null && compareSemver(latest, current) === 1, install, fetchedAt: now() }
+    return { latest, latestUnknown: latest === null, install, fetchedAt: now() }
   }
 
+  // The current version is always shown, and read every time: DSH's Plugins
+  // page may have installed another one since npm was asked.
   async function read({ force = false, signal } = {}) {
-    if (!force && cached && now() - cached.fetchedAt < ttlMs) return cached
-    inflight ??= load(signal).then(value => { cached = value; return value }).finally(() => { inflight = undefined })
-    return inflight
+    let known = cached
+    if (force || !known || now() - known.fetchedAt >= ttlMs) {
+      inflight ??= load(signal).then(value => { cached = value; return value }).finally(() => { inflight = undefined })
+      known = await inflight
+    }
+    const current = await readOwnVersion()
+    return { current, ...known, updateAvailable: known.latest !== null && compareSemver(known.latest, current) === 1 }
   }
 
   async function update({ signal } = {}) {
@@ -287,5 +319,5 @@ export function createPluginManager({
     }
   }
 
-  return Object.freeze({ read, update, invalidate: () => { cached = undefined } })
+  return Object.freeze({ installed, read, update, invalidate: () => { cached = undefined } })
 }

@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Changed
+
+- Asked to change a file, the tutor in a DSH chat says that it only reads files, gives the finished text and points to DSH's Standard mode. It could ask for write access before, which this preset does not have.
+
 ## 2.0.1 - 2026-12-29
 
 ### Fixed

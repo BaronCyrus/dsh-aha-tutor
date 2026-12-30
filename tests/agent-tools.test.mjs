@@ -122,3 +122,11 @@ test('the model is told where the learner finds what it made', async () => {
   assert.match(said('aha_cheatsheet', {}, { sheetId: 'sht_1', title: '几何公式', sections: 4 }), /below your reply/u)
   assert.match(TOOL_GUIDE.split('\n').find(line => line.startsWith('- aha_quiz')), /below your reply/u)
 })
+
+test('the tutor knows that it cannot change files, and what can', () => {
+  // Without this it asked the learner to grant write access, which the preset
+  // does not have.
+  const line = TOOL_GUIDE.split('\n').find(text => /files/u.test(text)) ?? ''
+  assert.match(line, /read .* not change/u)
+  assert.match(line, /Standard mode \(标准模式\)/u)
+})

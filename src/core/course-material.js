@@ -6,7 +6,7 @@
 // learner's questions, answers or mistakes, which stay with their course.
 
 import { flattenLessons } from './course-model.js'
-import { partOf } from './course-parts.js'
+import { isBrought } from './course-parts.js'
 
 const MATERIAL = /^mat_crs([a-z0-9]{6,37})$/u
 
@@ -25,8 +25,7 @@ export function courseOfMaterial(id) {
 // count from the start. written: the ids of the lessons with a board.
 export function taughtLessons(course, progress, written) {
   const boards = new Set(written)
-  const brought = unit => course?.origin?.kind === 'pack' || partOf(course, unit.id)?.brought
-  return flattenLessons(course).filter(({ unit, lesson }) => boards.has(lesson.id) && (brought(unit) || ['learning', 'done'].includes(progress?.lessons?.[lesson.id]?.status)))
+  return flattenLessons(course).filter(({ unit, lesson }) => boards.has(lesson.id) && (isBrought(course, unit) || ['learning', 'done'].includes(progress?.lessons?.[lesson.id]?.status)))
 }
 
 // The contents of such a material, over its passages: every unit, and inside

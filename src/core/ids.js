@@ -30,3 +30,15 @@ export function assertId(value, prefix) {
 export function localIds(prefix, count) {
   return Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`)
 }
+
+// A short fingerprint of a text (FNV-1a), to tell whether it is still the
+// same without keeping it.
+export function fingerprint(value) {
+  const content = String(value)
+  let hash = 0x811c9dc5
+  for (let index = 0; index < content.length; index += 1) {
+    hash ^= content.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(36)
+}

@@ -10,14 +10,20 @@ import { useApp, useLoad } from './hooks.js'
 
 const IDEAS = ['styleIdea1', 'styleIdea2', 'styleIdea3', 'styleIdea4', 'styleIdea5', 'styleIdea6', 'styleIdea7', 'styleIdea8']
 
+// What is longer cannot be saved; it is never cut off without a word.
+const tooLong = value => value.trim().length > STYLE_CHARS
+const COUNT_FROM = STYLE_CHARS * 0.8
+
 // Where it is written. The ideas are only a way to begin: each is put into
 // the words, where it can be changed like the rest.
 function StyleBox({ value, onChange, placeholder, label }) {
   const { t } = useApp()
-  const add = words => onChange([value.trimEnd(), words].filter(Boolean).join('\n').slice(0, STYLE_CHARS))
+  const add = words => onChange([value.trimEnd(), words].filter(Boolean).join('\n'))
   const left = IDEAS.map(key => t(key)).filter(words => !value.includes(words))
+  const count = value.trim().length
   return <>
-    <textarea className="aha-textarea" rows={4} value={value} maxLength={STYLE_CHARS} placeholder={placeholder} aria-label={label} onChange={event => onChange(event.currentTarget.value)} />
+    <textarea className="aha-textarea" rows={4} value={value} placeholder={placeholder} aria-label={label} aria-invalid={tooLong(value)} onChange={event => onChange(event.currentTarget.value)} />
+    {count > COUNT_FROM ? <div className={tooLong(value) ? 'aha-error' : 'aha-hint'} role="status">{t(tooLong(value) ? 'styleTooLong' : 'styleCount', { count, max: STYLE_CHARS })}</div> : null}
     {left.length ? <div className="aha-row" style={{ gap: 6 }}><span className="aha-hint">{t('styleIdeas')}</span>{left.map(words => <button key={words} type="button" className="aha-chip aha-styleIdea" onClick={() => add(words)}>{words}</button>)}</div> : null}
   </>
 }
@@ -55,7 +61,7 @@ export function TeachingStyle() {
         <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setDraft(kept)}>{t('styleGuessUse')}</button>
         <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => save('')}>{t('styleGuessDrop')}</button>
       </div> : null}
-      <div className="aha-row"><button type="button" className="aha-btn" data-kind="primary" disabled={draft.trim() === mine} onClick={() => save(draft.trim(), draft.trim() ? t('styleSaved') : t('saved'))}>{t('save')}</button></div>
+      <div className="aha-row"><button type="button" className="aha-btn" data-kind="primary" disabled={draft.trim() === mine || tooLong(draft)} onClick={() => save(draft.trim(), draft.trim() ? t('styleSaved') : t('saved'))}>{t('save')}</button></div>
       <p className="aha-hint">{t('styleNote')}</p>
     </>}
     <ErrorLine error={error ?? profile.error} reveal />
@@ -82,7 +88,7 @@ export function CourseStyle({ course, onSaved, onClose }) {
   }
   return <Modal title={t('styleCourse')} onClose={onClose} width={560} footer={<>
     <button type="button" className="aha-btn" onClick={onClose}>{t('cancel')}</button>
-    <button type="button" className="aha-btn" data-kind="primary" disabled={draft.trim() === kept} onClick={save}>{t('save')}</button>
+    <button type="button" className="aha-btn" data-kind="primary" disabled={draft.trim() === kept || tooLong(draft)} onClick={save}>{t('save')}</button>
   </>}>
     <p className="aha-hint">{t('styleCourseHint')}</p>
     <StyleBox value={draft} onChange={setDraft} placeholder={t('stylePlaceholder')} label={t('styleCourse')} />

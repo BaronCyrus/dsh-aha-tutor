@@ -87,8 +87,8 @@ async function render(screen, props, answers = {}) {
       return structuredClone(value ?? null)
     },
     async run(endpoint, payload) { return api.call(endpoint, payload) },
-    // The teacher is still writing the lesson.
-    follow: () => new Promise(() => {}),
+    // The teacher is still writing the lesson, unless the test says otherwise.
+    follow: async () => structuredClone(await answers.follow?.()) ?? new Promise(() => {}),
     cancel() {},
   }
   const speech = { configure() {}, cancel() {}, pause() {}, resume() {}, dispose() {}, speak: async () => ({ status: 'silent' }) }
@@ -251,6 +251,17 @@ test('a lesson learned for a later one leads back to it, at any time and at its 
   await plain.press(zh.rate3)
   assert.deepEqual([plain.sent('lesson/complete'), plain.main()], [[{ ...PLACE, selfRating: 3 }], [`${zh.nextLesson}: ${next.title}`]])
   await plain.leave()
+})
+
+test('a lesson that could not be written again in the changed style is shown as it was, and why', async () => {
+  const failed = { code: 'llm-quota', message: 'quota' }
+  const done = [{ board: BOARD, failed }, { board: BOARD }]
+  const page = await lesson(null, {}, {}, { follow: () => done.shift() })
+  const note = t('styleKept', { reason: zh['err_llm-quota'] })
+  assert.deepEqual([page.classroom(), page.shows().includes(note), page.sent('lesson/prepare')], [true, true, [{ ...PLACE, force: false }]])
+  await page.press(zh.regenerateLesson)
+  assert.deepEqual([page.shows().includes(note), page.sent('lesson/prepare')[1]], [false, { ...PLACE, force: true }])
+  await page.leave()
 })
 
 // ── the questions before a lesson ───────────────────────────────────────────

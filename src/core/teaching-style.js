@@ -5,6 +5,7 @@
 
 import { flattenLessons, text } from './course-model.js'
 import { partOf } from './course-parts.js'
+import { fingerprint } from './ids.js'
 
 // The longest style a learner may write, and what the tutor may note of how
 // they like things explained while they have written none.
@@ -19,6 +20,10 @@ export const cleanStyle = value => text(typeof value === 'string' ? value.replac
 export function styleFor(course, profile) {
   return cleanStyle(course?.settings?.style) || cleanStyle(course?.partStyle) || (profile?.own?.style ? cleanStyle(profile.preferences?.style) : '')
 }
+
+// What a board keeps of the style it was written in, to tell whether that has
+// changed since. '' for none. Never the words: course packs carry the boards.
+export const styleMark = style => (style ? fingerprint(style) : '')
 
 // The ways a lesson can open (their words are in host/prompts.js), those that
 // suit a lesson's depth in the order they are tried.

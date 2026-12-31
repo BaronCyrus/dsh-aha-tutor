@@ -7,7 +7,7 @@
 
 import { applyFixes, boardForCheck, describeFixes, normalizeVerdict, sanitizeStep, stepJson } from '../core/board-fix.js'
 import { boardToPlainText } from '../core/board-script.js'
-import { courseFor, partOf } from '../core/course-parts.js'
+import { courseFor, isBrought, partOf } from '../core/course-parts.js'
 import { orderOptions } from '../core/choice-order.js'
 import { checkSheet, mentionedPages, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownAside, shownBoard, shownSheet } from '../core/citations.js'
 import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, intakeSummary, lessonAfter, lessonBefore, lessonContext, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, thinKeeping, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
@@ -23,9 +23,10 @@ import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
 import { quotedQuestion } from '../core/quote.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
-import { openingFor } from '../core/teaching-style.js'
-import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readMaterials, readProgress, readTeaching } from './context.js'
+import { openingFor, styleFor, styleMark } from '../core/teaching-style.js'
+import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readMaterials, readProfile, readProgress, readTeaching } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
+import { publicCode, publicMessage } from './jobs.js'
 import { createMistakes } from './mistakes.js'
 import { createPapers } from './papers.js'
 import { createPictures } from './pictures.js'
@@ -39,6 +40,7 @@ const STEP_ID = /^s\d{1,4}$/u
 // Jobs that write a lesson's board: opened by the learner, or prepared once
 // the lesson before it is finished.
 const BOARD_JOBS = ['lesson/board', 'lesson/prefetch']
+const boardKey = (courseId, lessonId) => `board:${courseId}:${lessonId}`
 // How a lesson of each kind is taught (see directiveFor).
 const KIND_DIRECTIVES = Object.freeze({ remedial: 'remediate', review: 'review', challenge: 'challenge' })
 // Jobs that write an instant-help thread's board: a question, 「讲这题」, or
@@ -88,11 +90,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     // A course designed before its lessons named what they build on gets
     // that now, for the lessons opened after this one.
     courses.nameRequires?.(course)
-    const [board, practice, progress, asides, sources] = await Promise.all([
-      store.readJson(store.paths.board(courseId, lessonId), null),
+    const [{ writing, board, progress, asides }, practice, sources] = await Promise.all([
+      boardNow(course, row),
       store.readJson(store.paths.practice(courseId, lessonId), null),
-      readProgress(store, courseId),
-      store.readJson(store.paths.asides(courseId, lessonId), null),
       shownSources(course, row.lesson),
     ])
     const state = progress.lessons?.[lessonId] ?? { status: 'new', stepIndex: 0 }
@@ -103,13 +103,14 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       unit: { id: row.unit.id, title: row.unit.title },
       lecture: { id: row.lecture.id, title: row.lecture.title },
       lesson: row.lesson,
-      board: shownBoard(board),
+      // null: it is being written, or has to be (see prepare).
+      board: writing ? null : shownBoard(board),
       practice,
       asides: Array.isArray(asides?.items) ? asides.items.map(shownAside) : [],
       state,
       prerequisites: state.status === 'new' ? await beforeLesson(course, progress, lessonId) : null,
       next: lessonAfter(course, lessonId)?.lesson ?? null,
-      job: jobs.running(`board:${courseId}:${lessonId}`),
+      job: jobs.running(boardKey(courseId, lessonId)),
       mastery: Object.fromEntries(row.lesson.concepts.map(concept => [concept.id, masteryPercent(progress.concepts?.[concept.id] ?? createConceptState(concept.id, concept.name))])),
     }
   }
@@ -195,58 +196,98 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       minSteps: 3,
       clean: step => scrubStep(step, allowed),
     })
-    return { ...board, pagesChecked: true, ...(taught ? { directive: taught } : {}) }
+    return { ...board, pagesChecked: true, styleMark: styleMark(learner.style), ...(taught ? { directive: taught } : {}) }
   }
 
-  // Generate (or regenerate) a lesson board; steps stream into the job.
+  // What there is of a lesson's board for someone who opens it now: the job
+  // that is writing it, else the saved one. What is in another style than the
+  // learner wants now is no good for a lesson they have not begun (gone past
+  // its first step, or asked something there): a job of that kind is not
+  // named, and a saved board is `old`. suits(mark) tells for any other.
+  async function boardNow(course, row) {
+    // Looked up first: a job that ends meanwhile still has all of its steps.
+    const writing = jobs.running(boardKey(course.id, row.lesson.id))
+    const [saved, progress, asides, profile] = await Promise.all([
+      store.readJson(store.paths.board(course.id, row.lesson.id), null),
+      readProgress(store, course.id),
+      store.readJson(store.paths.asides(course.id, row.lesson.id), null),
+      readProfile(store),
+    ])
+    const mark = styleMark(styleFor(courseFor(course, row.unit), profile))
+    const begun = ['learning', 'done'].includes(progress.lessons?.[row.lesson.id]?.status) || asides?.items?.length > 0
+    const suits = other => begun || other === mark
+    // A board without a mark is from before boards kept one, and taken for one
+    // in no style; that of an imported course is taught as it came.
+    const good = saved && suits(saved.styleMark ?? (isBrought(course, row.unit) ? mark : ''))
+    return { writing: writing && suits(writing.meta.styleMark) ? writing : null, board: good ? saved : null, old: good ? null : saved, mark, suits, progress, asides }
+  }
+
+  // Starts writing a lesson's board, or follows the job that is; one writing
+  // it in a style that no longer suits makes way. now: from boardNow. A saved
+  // board stays until the new one is whole, an old one until that has its
+  // first step; when it comes to none, the learner is given the old one and
+  // told why (failed).
+  function writeBoard(kind, { course, row, now, directive, style, meta }) {
+    const key = boardKey(course.id, row.lesson.id)
+    const path = store.paths.board(course.id, row.lesson.id)
+    const running = jobs.running(key)
+    if (running && !now.suits(running.meta.styleMark)) jobs.cancelKey(key)
+    return jobs.start(kind, async api => {
+      api.progress(0, 1, 'writing')
+      let gone = null
+      const onStep = step => {
+        if (now.old) gone ??= store.removeFile(path).catch(() => undefined)
+        api.push(step)
+      }
+      let board
+      try {
+        board = await buildBoard({ course, row, signal: api.signal, onStep, onProgress: info => api.preview(info), directive, style })
+      } catch (error) {
+        await gone
+        const old = shownBoard(now.old)
+        if (!old?.steps?.length || gone || api.signal.aborted) throw error
+        old.steps.forEach(step => api.push(step))
+        return { board: old, failed: { code: publicCode(error), message: publicMessage(error) } }
+      }
+      api.signal.throwIfAborted()
+      const saved = { ...board, title: board.title || row.lesson.title, lessonId: row.lesson.id, createdAt: stamp() }
+      await store.writeJson(path, saved)
+      api.progress(1, 1, 'done')
+      return { board: saved }
+    }, { key, meta: { courseId: course.id, lessonId: row.lesson.id, styleMark: now.mark, ...meta } })
+  }
+
+  // The board a lesson is opened with: the saved one, or the job that writes
+  // it, whose steps stream in. force: written again, whatever there is.
   async function prepare({ courseId, lessonId, force = false, style }) {
     const { course, row } = await context(courseId, lessonId)
     ensurePractice(course, row)
+    const now = await boardNow(course, row)
+    if (!force && now.writing) return { job: now.writing }
+    if (!force && now.board) return { board: shownBoard(now.board) }
     // Regenerating replaces a board that is still being written, and drops
     // the questions asked about the old one.
     if (force) {
-      jobs.cancelKey(`board:${courseId}:${lessonId}`)
+      jobs.cancelKey(boardKey(courseId, lessonId))
       await store.writeJson(store.paths.asides(courseId, lessonId), { items: [] })
     }
-    if (!force) {
-      const existing = await store.readJson(store.paths.board(courseId, lessonId), null)
-      if (existing) return { board: shownBoard(existing) }
-    }
-    const job = jobs.start('lesson/board', async api => {
-      api.progress(0, 1, 'writing')
-      const board = await buildBoard({ course, row, signal: api.signal, onStep: step => api.push(step), onProgress: info => api.preview(info), style: text(style, 300) || undefined })
-      const saved = { ...board, title: board.title || row.lesson.title, lessonId, createdAt: stamp() }
-      await store.writeJson(store.paths.board(courseId, lessonId), saved)
-      api.progress(1, 1, 'done')
-      return { board: saved }
-    }, { key: `board:${courseId}:${lessonId}`, meta: { courseId, lessonId } })
-    return { job }
+    return { job: writeBoard('lesson/board', { course, row, now, style: text(style, 300) || undefined }) }
   }
 
   // Prepare the lesson the learner goes on to (next) in the background once
   // they have finished one, so that it is taught knowing how that one went
   // (see directiveFor) and is under way when they open it. A lesson already
-  // written, or being written, is left as it is. Returns how the lesson is
-  // taught: its directive, or null for the usual way, for none and when it
-  // cannot be told.
+  // written, or being written, is left as it is, unless its style no longer
+  // suits (boardNow). Returns how the lesson is taught: its directive, or null
+  // for the usual way, for none and when it cannot be told.
   async function prefetch(course, next) {
     if (!next) return null
-    const key = `board:${course.id}:${next.lesson.id}`
-    const writing = () => jobs.running(key)?.meta?.directive ?? null
-    if (jobs.running(key)) return writing()
-    const saved = await store.readJson(store.paths.board(course.id, next.lesson.id), null)
-    if (saved) return saved.directive ?? null
-    const directive = directiveFor(course, await readProgress(store, course.id), next) ?? null
-    if (jobs.running(key)) return writing()
-    jobs.start('lesson/prefetch', async api => {
-      // Opening the lesson while it is prepared follows this job, so it
-      // reports progress too.
-      const board = await buildBoard({ course, row: next, signal: api.signal, onStep: step => api.push(step), onProgress: info => api.preview(info), directive })
-      const done = { ...board, title: board.title || next.lesson.title, lessonId: next.lesson.id, createdAt: stamp() }
-      await store.writeJson(store.paths.board(course.id, next.lesson.id), done)
-      return { board: done }
-    }, { key, meta: { courseId: course.id, lessonId: next.lesson.id, prefetch: true, directive } })
-    return directive
+    const now = await boardNow(course, next)
+    const there = now.writing?.meta ?? now.board
+    if (there) return there.directive ?? null
+    const directive = directiveFor(course, now.progress, next) ?? null
+    // Opening the lesson while it is prepared follows this job.
+    return writeBoard('lesson/prefetch', { course, row: next, now, directive, meta: { prefetch: true, directive } }).meta.directive ?? null
   }
 
   // The job writing the board on the learner's screen, when the classroom

@@ -14,6 +14,9 @@ export function partOf(course, unitId) {
   return course?.parts?.find(part => part.units.includes(unitId)) ?? null
 }
 
+// Whether a unit came with an imported course, and its boards with it.
+export const isBrought = (course, unit) => course?.origin?.kind === 'pack' || partOf(course, unit.id)?.brought === true
+
 // A course as one of its units is written from it: a merged one with what the
 // part the unit is in was designed with. The units stay all of them, so that
 // a lesson knows what the course taught before it. Not to be saved.

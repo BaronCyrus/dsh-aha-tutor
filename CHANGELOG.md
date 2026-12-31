@@ -2,6 +2,14 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Fixed
+
+- A teaching style changed after a lesson was finished did not reach the next one, which had been prepared by then, and nothing said so. A lesson not begun yet is now prepared again in the changed style when it is opened: once, and never where the board came with an imported course. When the model cannot be reached, the lesson is given as it was prepared before, with the reason.
+- Leaving a lesson while it was being prepared again (**重新备课**, Re-prepare lesson) and coming back showed the old board. It shows the new one being written.
+- The box for the teaching style cut a longer text off at 600 characters without a word. It now says how long the text is, and that it has to be shorter to be saved.
+
 ## 2.3.0 - 2026-12-31
 
 ### Added

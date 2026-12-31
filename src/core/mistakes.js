@@ -6,6 +6,7 @@
 // opens it again. Days are the learner's own calendar days. Pure functions
 // over plain data, so the browser reads a book by the same rules.
 
+import { fingerprint } from './ids.js'
 import { cleanResponse, earlierGrade, responseText } from './item-fix.js'
 import { addDays, parseDay, toDay } from './planner.js'
 
@@ -32,20 +33,14 @@ export function answeredRight(grade) {
 // so its answers are not taken for answers to the question the learner got
 // wrong there.
 export function itemSig(item) {
-  const content = JSON.stringify([
+  return fingerprint(JSON.stringify([
     item?.kind ?? '',
     item?.prompt ?? '',
     (Array.isArray(item?.options) ? item.options : []).map(option => option?.text ?? ''),
     item?.answer ?? null,
     item?.tolerance ?? null,
     item?.unit ?? null,
-  ])
-  let hash = 0x811c9dc5
-  for (let index = 0; index < content.length; index += 1) {
-    hash ^= content.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193) >>> 0
-  }
-  return hash.toString(36)
+  ]))
 }
 
 // An answer as a mistake keeps it.

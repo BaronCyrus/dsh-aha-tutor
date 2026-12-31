@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BeforeLesson, comeBack, detour, neverLearned } from '../BeforeLesson.jsx'
 import { BoardExport } from '../BoardExport.jsx'
 import { Classroom } from '../Classroom.jsx'
-import { ErrorLine, LessonSources, Modal, Spinner } from '../components.jsx'
+import { ErrorLine, errorText, LessonSources, Modal, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { useVideoExport } from '../useVideoExport.js'
 
@@ -17,6 +17,9 @@ export function LessonScreen({ courseId, lessonId, ready = false, backTo = null 
   const [error, setError] = useState(null)
   const [finished, setFinished] = useState(false)
   const [version, setVersion] = useState(0)
+  // Why the lesson is still the one prepared before the learner changed how
+  // they want to be taught.
+  const [kept, setKept] = useState(null)
   const saveTimer = useRef(null)
   const video = useVideoExport()
   // What the lesson builds on that the learner has yet to get comes first:
@@ -73,6 +76,7 @@ export function LessonScreen({ courseId, lessonId, ready = false, backTo = null 
 
   return <div className="aha-page" data-wide="true">
     {error ? <ErrorLine error={error} /> : null}
+    {kept ? <div className="aha-feedback" role="status">{t('styleKept', { reason: errorText(t, kept) })}</div> : null}
     {source ? <Classroom
       key={`${version}`}
       scope={{ kind: 'lesson', courseId, lessonId }}
@@ -86,7 +90,10 @@ export function LessonScreen({ courseId, lessonId, ready = false, backTo = null 
       startIndex={source.stream ? 0 : startIndex}
       onPosition={savePosition}
       onEnded={() => setFinished(true)}
-      onStreamDone={result => { if (result?.board?.steps?.length) setSource(current => ({ ...current, steps: result.board.steps })) }}
+      onStreamDone={result => {
+        setKept(result?.failed ?? null)
+        if (result?.board?.steps?.length) setSource(current => ({ ...current, steps: result.board.steps }))
+      }}
       header={({ steps }) => <>
         {toCourse}
         {backTo ? <button type="button" className="aha-btn aha-resume" data-kind="ghost" data-size="sm" title={backTo.title} onClick={() => navigate('lesson', comeBack(courseId, backTo))}><span>{t('resumeLesson', { title: backTo.title })}</span></button> : null}
@@ -96,7 +103,7 @@ export function LessonScreen({ courseId, lessonId, ready = false, backTo = null 
         {video.exporting
           ? <><Spinner label={t('exporting', { percent: video.exporting.percent })} /><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={video.cancel}>{t('cancel')}</button></>
           : <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" disabled={!source.steps.length} title={video.cloud ? '' : t('exportNeedsCloud')} onClick={() => video.start({ steps: source.steps, title: lesson.title })}>{t('exportVideo')}</button>}
-        <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => { setSource(null); setFinished(false); setVersion(value => value + 1) }}>{t('regenerateLesson')}</button>
+        <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => { setSource(null); setKept(null); setFinished(false); setVersion(value => value + 1) }}>{t('regenerateLesson')}</button>
       </>}
     /> : <Spinner label={t('preparingLesson')} />}
     {finished ? <Completion courseId={courseId} lessonId={lessonId} backTo={backTo} onClose={() => setFinished(false)} /> : null}

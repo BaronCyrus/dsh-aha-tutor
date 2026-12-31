@@ -52,12 +52,38 @@ export function createProjects({ store, llm, jobs, courses, projectsRoot = resol
     return { course, project }
   }
 
-  const folderOf = (course, project) => join(projectsRoot, `${safeFileName(course.title)}-${project.id.slice(4, 12)}`)
+  // The folder of a project ends with the project's id, and is found by that:
+  // its course may have been renamed since, or joined with others. Up to 2.1
+  // it ended with the first letters of the id, which tell when the project
+  // was made: all the projects of a course had one folder between them. Such
+  // a folder is this project's when it is the only one it can be of, or when
+  // the brief in it is this project's. It also stays with one the learner has
+  // begun there beside another, so that no work goes missing: a starter file
+  // only this one has is in it, or it was handed in.
+  async function folderOf(course, project) {
+    const id = project.id.slice(4)
+    const made = id.slice(0, 8)
+    const own = join(projectsRoot, `${safeFileName(course.title)}-${id}`)
+    const names = await readdir(projectsRoot, { withFileTypes: true }).then(entries => entries.filter(entry => entry.isDirectory()).map(entry => entry.name), () => [])
+    const there = names.find(name => name.endsWith(`-${id}`))
+    if (there) return join(projectsRoot, there)
+    const pathsOf = item => (item.starterFiles ?? []).map(file => safeRelativePath(file.path)).filter(Boolean)
+    const near = course.projects.filter(other => other.id !== project.id && other.id.startsWith(`prj_${made}`))
+    const theirs = new Set(near.flatMap(pathsOf))
+    for (const name of names.filter(entry => entry.endsWith(`-${made}`))) {
+      const folder = join(projectsRoot, name)
+      const brief = await readFile(join(folder, 'PROJECT.md'), 'utf8').catch(() => '')
+      if (!near.length || brief.split(/\r?\n/u, 1)[0].trim() === `# ${project.title}`) return folder
+      for (const path of pathsOf(project).filter(entry => !theirs.has(entry))) if (await store.exists(join(folder, ...path.split('/')))) return folder
+      if ((await store.readJson(store.paths.progress(course.id), null))?.projects?.[project.id]?.submissions?.length) return folder
+    }
+    return own
+  }
 
   async function get({ courseId, projectId }) {
     const { course, project } = await find(courseId, projectId)
     const progress = (await store.readJson(store.paths.progress(courseId), null)) ?? {}
-    const folder = folderOf(course, project)
+    const folder = await folderOf(course, project)
     let exists = false
     try {
       exists = (await stat(folder)).isDirectory()
@@ -70,7 +96,7 @@ export function createProjects({ store, llm, jobs, courses, projectsRoot = resol
   // Create (or reuse) the project folder. Existing files are never overwritten.
   async function openWorkspace({ courseId, projectId }) {
     const { course, project } = await find(courseId, projectId)
-    const folder = folderOf(course, project)
+    const folder = await folderOf(course, project)
     await mkdir(folder, { recursive: true })
     const words = briefWords(course.language, course.title)
     const brief = [
@@ -144,7 +170,7 @@ export function createProjects({ store, llm, jobs, courses, projectsRoot = resol
       const note = text(notes, 8000)
       if (note) parts.push(`Learner's notes:\n${note}`)
       if (includeWorkspace) {
-        const folder = folderOf(course, project)
+        const folder = await folderOf(course, project)
         const content = await readWorkspace(folder)
         if (content) parts.push(`Files in the project folder:\n${content}`)
       }

@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Fixed
+
+- The hands-on projects of a course shared one folder, so that the second one opened with the first one's brief. Each has its own now. Projects already begun in a shared folder stay there.
+
 ## 2.1.0 - 2026-12-30
 
 ### Added

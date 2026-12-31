@@ -8,7 +8,9 @@ import { PageLink } from './page-links.jsx'
 import { needsText } from './practice.js'
 import { LIMITS, shortCourseTitle } from '../core/course-model.js'
 import { pageStretches } from '../core/lesson-sources.js'
+import { linksIn, planLinks } from '../core/links.js'
 import { MASTERED_ANSWERS } from '../core/mastery.js'
+import { clock, introOnly, transcriptApart } from '../core/video.js'
 
 export function Spinner({ label }) {
   return <span className="aha-row" style={{ gap: 8 }}><span className="aha-spinner" />{label ? <span className="aha-hint">{label}</span> : null}</span>
@@ -138,6 +140,8 @@ export function Empty({ children }) {
   return <div className="aha-empty">{children}</div>
 }
 
+const LINK_PAUSE_MS = 400
+
 // Upload files / add links; resolves to the new material metas. progress is
 // the host job's ({ done, total, label }), and cancel() stops it while it runs:
 // reading the text in a long scan takes minutes. folderId: the library
@@ -148,8 +152,12 @@ export function useMaterialUpload() {
   const [error, setError] = useState(null)
   const [progress, setProgress] = useState(null)
   const [jobId, setJobId] = useState(null)
-  // A computer's folder on its way: which library folder, which file of how many.
+  // A computer's folder on its way: which library folder, which file of how
+  // many. Web pages imported together: which one of how many.
   const [batch, setBatch] = useState(null)
+  // Cancelling a list of web pages also stops the ones not begun yet.
+  const stopped = useRef(false)
+  const linking = Boolean(batch) && !batch.folder
   async function follow(value) {
     setJobId(value?.job?.id ?? null)
     try {
@@ -250,17 +258,90 @@ export function useMaterialUpload() {
       setBusy(null)
     }
   }
-  return { upload, uploadFolders, addUrl, busy, batch, error, progress, cancel: jobId ? () => api.cancel(jobId) : null }
+
+  // Several web pages, one after the other. Resolves to a report: { added,
+  // known: those the library turned out to have, pages: [{ url, material }]
+  // for both, failed: [{ url, error }], left: the addresses not tried once it
+  // was cancelled, cancelled }.
+  async function addUrls(urls, { folderId = null } = {}) {
+    const report = { added: [], known: [], pages: [], failed: [], left: [], cancelled: false }
+    setError(null)
+    stopped.current = false
+    for (const [index, url] of urls.entries()) {
+      setBatch({ n: index + 1, total: urls.length })
+      setBusy(url)
+      try {
+        // One site is not asked page after page without a breath.
+        if (index) await new Promise(resolve => { setTimeout(resolve, LINK_PAUSE_MS) })
+        if (stopped.current) throw new ApiError('cancelled', 'Cancelled')
+        const result = await follow(await api.call('material/url', { url, folderId, skipKnown: true }))
+        ;(result.known ? report.known : report.added).push(result.material)
+        report.pages.push({ url, material: result.material })
+      } catch (failure) {
+        if (failure?.code === 'cancelled') {
+          report.cancelled = true
+          report.left = urls.slice(index)
+          break
+        }
+        report.failed.push({ url, error: failure })
+      }
+    }
+    setBatch(null)
+    setBusy(null)
+    return report
+  }
+  const cancel = jobId || linking ? () => {
+    stopped.current = true
+    if (jobId) api.cancel(jobId)
+  } : null
+  return { upload, uploadFolders, addUrl, addUrls, busy, batch, error, progress, cancel }
 }
 
 // What an upload is doing: reading the file, reading the text in its
-// pictures one by one, or summing the material up; in an uploaded folder,
-// which file of how many.
-function uploadLabel(t, name, progress, batch) {
+// pictures one by one, or summing the material up; in an uploaded folder or
+// a list of web pages, which one of how many.
+export function uploadLabel(t, name, progress, batch) {
   const label = progress?.label === 'recognizing' && progress.total
     ? t('readingPictures', { done: progress.done, total: progress.total, name })
     : progress?.label === 'summarizing' ? t('summarizingMaterial', { name }) : `${t('reading')} ${name}`
-  return batch ? t('uploadingFolder', { name: batch.folder, n: batch.n, total: batch.total, label }) : label
+  if (!batch) return label
+  return batch.folder ? t('uploadingFolder', { name: batch.folder, n: batch.n, total: batch.total, label }) : t('linksProgress', { n: batch.n, total: batch.total, label })
+}
+
+// Before several web pages are read: how many, which the library has, which
+// are a video's, and what it costs.
+function LinkPlan({ plan, folderName, onStart, onCancel }) {
+  const { t } = useApp()
+  const count = plan.links.length
+  const videos = plan.links.filter(link => link.video).length
+  return <Modal title={t('linksTitle')} onClose={onCancel} width={560} footer={count ? <>
+    <button type="button" className="aha-btn" onClick={onCancel}>{t('cancel')}</button>
+    <button type="button" className="aha-btn" data-kind="primary" onClick={onStart}>{t('linksStart', { count })}</button>
+  </> : <button type="button" className="aha-btn" onClick={onCancel}>{t('close')}</button>}>
+    <p>{!count ? t('linksNothing') : folderName ? t('linksInto', { count, name: folderName }) : t('linksCount', { count })}</p>
+    {videos ? <p>{t('linksVideos', { count: videos })}</p> : null}
+    {count && plan.known.length ? <p className="aha-hint">{t('linksKnown', { count: plan.known.length, list: shortList(plan.known.map(material => material.title), t, 3) })}</p> : null}
+    {plan.over.length ? <p className="aha-hint">{t('linksOver', { max: plan.max, count: plan.over.length })}</p> : null}
+    {count > videos ? <p className="aha-hint">{t('linksCost', { count: count - videos })}</p> : null}
+  </Modal>
+}
+
+// What importing them did, until closed.
+function LinkReport({ report, onClose }) {
+  const { t } = useApp()
+  const videos = report.added.filter(introOnly).length
+  return <div className="aha-uploadReport" role="status">
+    <div className="aha-spread" style={{ alignItems: 'flex-start' }}>
+      <div className="aha-col" style={{ gap: 2, flex: 1, minWidth: 0 }}>
+        <b>{t('linksDone', { count: report.added.length })}</b>
+        {videos ? <span>{t('linksDoneVideos', { count: videos })}</span> : null}
+        {report.known.length ? <span className="aha-hint">{t('linksDoneKnown', { count: report.known.length })}</span> : null}
+        {report.failed.length ? <span className="aha-error aha-linkList">{t('linksFailed', { count: report.failed.length, list: shortList(report.failed.map(entry => `${entry.url}（${errorText(t, entry.error)}）`), t, 3) })}</span> : null}
+        {report.cancelled ? <span className="aha-hint">{t('linksCancelled')}</span> : null}
+      </div>
+      <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onClose} aria-label={t('close')}>✕</button>
+    </div>
+  </div>
 }
 
 // Before a computer's folder is uploaded: how many files go into which
@@ -315,6 +396,7 @@ export function useLibraryIntake({ folderId = null, folderName = '', onAdded }) 
   const { api, t } = useApp()
   const [pending, setPending] = useState(null)
   const [reports, setReports] = useState(null)
+  const [linked, setLinked] = useState(null)
   const [planError, setPlanError] = useState(null)
   const uploads = useMaterialUpload()
   const { upload, uploadFolders, busy, batch, error, progress, cancel } = uploads
@@ -332,10 +414,33 @@ export function useLibraryIntake({ folderId = null, folderName = '', onAdded }) 
       setPlanError(failure)
     }
   }
+  // Several web pages: planned against the library and shown first, then
+  // read. onLeft(urls): the addresses still to import (failed, cancelled, or
+  // past the limit), for the box they came from.
+  async function links(found, { onLeft } = {}) {
+    setPlanError(null)
+    try {
+      setPending({ links: planLinks(found, await api.call('material/list')), onLeft })
+    } catch (failure) {
+      setPlanError(failure)
+    }
+  }
+  async function startLinks() {
+    const { links: plan, onLeft } = pending
+    setPending(null)
+    setReports(null)
+    setLinked(null)
+    const report = await uploads.addUrls(plan.links.map(link => link.url), { folderId })
+    const known = [...plan.known, ...report.known]
+    setLinked({ ...report, known })
+    onLeft?.([...report.failed.map(entry => entry.url), ...report.left, ...plan.over])
+    if (report.added.length || known.length) onAdded?.([...report.added, ...known], { folders: [] })
+  }
   async function start() {
     const { plans, loose } = pending
     setPending(null)
     setReports(null)
+    setLinked(null)
     const done = await uploadFolders(plans.filter(entry => !entry.tooMany && entry.upload.length))
     const skipped = plans.filter(entry => !entry.tooMany && !entry.upload.length).map(entry => ({ name: entry.name, folder: entry.folder, added: [], failed: [], known: entry.known, unsupported: entry.unsupported, cancelled: false }))
     const all = [...done, ...skipped]
@@ -354,10 +459,12 @@ export function useLibraryIntake({ folderId = null, folderName = '', onAdded }) 
       {cancel ? <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={cancel}>{t('cancel')}</button> : null}
     </div> : null}
     {reports && !busy ? <FolderReport reports={reports} onClose={() => setReports(null)} /> : null}
+    {linked && !busy ? <LinkReport report={linked} onClose={() => setLinked(null)} /> : null}
     <ErrorLine error={error ?? planError} />
-    {pending ? <FolderPlan pending={pending} folderName={folderId ? folderName : ''} onStart={start} onCancel={() => setPending(null)} /> : null}
+    {pending?.links ? <LinkPlan plan={pending.links} folderName={folderId ? folderName : ''} onStart={startLinks} onCancel={() => setPending(null)} />
+      : pending ? <FolderPlan pending={pending} folderName={folderId ? folderName : ''} onStart={start} onCancel={() => setPending(null)} /> : null}
   </>
-  return { files, folders, take, status, busy, addUrl: uploads.addUrl }
+  return { files, folders, links, take, status, busy, addUrl: uploads.addUrl }
 }
 
 // Files and links into the library. A whole folder of the computer can be
@@ -369,7 +476,9 @@ export function UploadZone({ onAdded, compact = false, folderId = null, folderNa
   const { t } = useApp()
   const input = useRef(null)
   const folderInput = useRef(null)
-  const [url, setUrl] = useState('')
+  // One web address, or any text with several in it.
+  const [address, setAddress] = useState('')
+  const found = linksIn(address)
   const [over, setOver] = useState(false)
   const intake = useLibraryIntake({ folderId, folderName, onAdded })
   const busy = intake.busy
@@ -378,6 +487,21 @@ export function UploadZone({ onAdded, compact = false, folderId = null, folderNa
     setOver(false)
     const dropped = readDrop(event.dataTransfer)
     intake.take({ files: dropped.loose, folders: dropped.folders })
+  }
+  // One page is read at once; several are planned first, and those that did
+  // not make it come back into the box.
+  async function read(event) {
+    event.preventDefault()
+    if (!address.trim() || busy) return
+    if (found.length > 1) {
+      await intake.links(found, { onLeft: urls => setAddress(urls.join('\n')) })
+      return
+    }
+    const added = await intake.addUrl(found[0] ?? address.trim(), { folderId })
+    if (added.length) {
+      setAddress('')
+      onAdded?.(added, { folders: [] })
+    }
   }
   return <div className="aha-col">
     <div className="aha-empty" style={{ padding: compact ? 14 : 24, borderColor: over ? 'var(--aha-brand)' : undefined, cursor: 'pointer' }}
@@ -392,17 +516,10 @@ export function UploadZone({ onAdded, compact = false, folderId = null, folderNa
       <input ref={input} type="file" multiple accept={UPLOAD_ACCEPT} hidden onChange={event => { intake.files(event.currentTarget.files); event.currentTarget.value = '' }} />
       <input ref={folderInput} type="file" multiple hidden webkitdirectory="" onChange={event => { const files = [...event.currentTarget.files]; event.currentTarget.value = ''; if (files.length) intake.folders(foldersFromInput(files)) }} />
     </div>
-    <form className="aha-row" onSubmit={async event => {
-      event.preventDefault()
-      if (!url.trim()) return
-      const added = await intake.addUrl(url.trim(), { folderId })
-      if (added.length) {
-        setUrl('')
-        onAdded?.(added, { folders: [] })
-      }
-    }}>
-      <input className="aha-input" style={{ flex: 1 }} value={url} placeholder={t('urlPlaceholder')} onChange={event => setUrl(event.currentTarget.value)} />
-      <button type="submit" className="aha-btn" disabled={!url.trim() || Boolean(busy)}><Icon name="link" />{t('addUrl')}</button>
+    <form className="aha-row" onSubmit={read}>
+      <textarea className="aha-input aha-linksField" rows={Math.min(5, address.split('\n').length)} value={address} readOnly={Boolean(busy)} placeholder={t('linksPlaceholder')} aria-label={t('addUrl')} spellCheck={false} onChange={event => setAddress(event.currentTarget.value)}
+        onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) read(event) }} />
+      <button type="submit" className="aha-btn" disabled={!address.trim() || Boolean(busy)}><Icon name="link" />{found.length > 1 ? t('addUrls', { count: found.length }) : t('addUrl')}</button>
     </form>
     {intake.status}
   </div>
@@ -452,7 +569,7 @@ export function MaterialPicker({ selected, onChange, onClose, exclude = [], max 
     materials.reload()
     folderList.reload()
     if (into[0]) setView(into[0].id)
-    const fresh = added.map(item => item.id).filter(id => !selected.includes(id))
+    const fresh = added.map(item => item.id).filter(id => !selected.includes(id) && !exclude.includes(id))
     const room = Math.max(0, max - selected.length)
     onChange([...selected, ...fresh.slice(0, room)])
     setLeftOut(Math.max(0, fresh.length - room))
@@ -498,7 +615,12 @@ export function MaterialPicker({ selected, onChange, onClose, exclude = [], max 
 }
 
 export function describeMaterial(item, t) {
-  const parts = [item.kind.toUpperCase()]
+  const parts = [item.kind === 'url' ? t('kindWeb') : item.kind === 'subtitles' ? t('kindSubtitles') : item.kind.toUpperCase()]
+  if (item.video?.seconds) parts.push(t('videoLength', { time: clock(item.video.seconds) }))
+  if (item.kind === 'subtitles' && item.seconds) parts.push(t('transcriptUntil', { time: clock(item.seconds) }))
+  if (introOnly(item)) parts.push(t('videoIntroOnly'))
+  const { transcript } = item
+  if (transcript) parts.push(transcript.seconds ? t('transcriptUntil', { time: clock(transcript.seconds) }) : t('transcriptChars', { count: transcript.chars }))
   // A file from a subfolder of an uploaded folder: where it was.
   if (String(item.fileName ?? '').includes('/')) parts.push(item.fileName)
   if (item.pages) parts.push(t('pages', { count: item.pages }))
@@ -509,6 +631,15 @@ export function describeMaterial(item, t) {
   else if (item.kind === 'image') parts.push(t('imageNeedsVision'))
   if (readingNotes(item, t).length) parts.push(t('readPartly'))
   return parts.join(' · ')
+}
+
+// Of a video: that nobody has heard it yet, or that its transcript does not
+// seem to be its own. null when there is nothing to say.
+export function videoNote(item, t) {
+  if (introOnly(item)) return t('videoIntroNote')
+  const apart = transcriptApart(item)
+  if (!apart) return null
+  return t(apart.words > apart.video ? 'transcriptApart' : 'transcriptShort', { words: clock(apart.words), video: clock(apart.video) })
 }
 
 // What could not be read from a material's pictures, and why.

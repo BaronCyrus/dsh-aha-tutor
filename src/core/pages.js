@@ -109,11 +109,12 @@ export function placeOf(places, { place, chunk, section } = {}) {
 }
 
 // What a place is called, for the reader's own words: { unit, place }, with
-// the number printed on a page (label) or a section's title (title).
+// the number printed on a page (label) or a section's title (title). about:
+// it holds the words a page has on its video, not what is said in it.
 export function placeName(places, place) {
   const label = places.labels?.[place - 1]
   const title = places.titles?.[place - 1]
-  return { unit: places.unit, place, ...(label ? { label } : {}), ...(title ? { title } : {}) }
+  return { unit: places.unit, place, ...(label ? { label } : {}), ...(title ? { title } : {}), ...(place <= places.about ? { about: true } : {}) }
 }
 
 // What the learner typed to turn to a page: the number printed on it, or

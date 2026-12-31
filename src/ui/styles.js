@@ -91,6 +91,8 @@ export const STYLE = `${FONT_FACES}
 .aha-courseMeta{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .aha-itemHint{display:flex;gap:6px;align-items:flex-start}
 .aha-readingNote{color:var(--aha-bad)}
+/* Nothing went wrong with a video's page: there is only more to add. */
+.aha-videoNote{color:var(--aha-text)}
 .aha-aboutHead{display:flex;align-items:center;gap:12px}
 .aha-aboutLogo{width:48px;height:48px;flex:0 0 auto;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--aha-soft)}
 .aha-aboutIntro{margin:2px 0 4px;line-height:${px(23.5)}}
@@ -386,6 +388,13 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-folderHead{padding:8px 12px;border-radius:10px;background:var(--aha-soft)}
 .aha-folderName{font-size:${px(16)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aha-moveFolder{width:auto;max-width:180px;padding:4px 8px;font-size:${px(13)}}
+/* One web address or several: as tall as a text field until there are more,
+   and on a line of its own where the button would leave it no room. */
+.aha-linksField{display:block;flex:1 1 220px;width:auto;min-width:0;resize:none;line-height:${px(22.5)};min-height:0;overflow:auto}
+.aha-linkList{overflow-wrap:anywhere}
+/* The transcript of a video: a file to pick or drop, or text to paste. */
+.aha-saidBox{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px dashed var(--aha-border);border-radius:12px}
+.aha-saidBox[data-over]{border-color:var(--aha-brand)}
 .aha-uploadReport{border:1px solid var(--aha-border);border-radius:10px;padding:8px 12px;background:var(--aha-soft)}
 .aha-folderPlan+.aha-folderPlan{border-top:1px solid var(--aha-border);padding-top:8px}
 .aha-addMaterials{gap:8px;border-style:dashed}

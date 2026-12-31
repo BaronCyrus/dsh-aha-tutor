@@ -38,7 +38,8 @@ import { isId, newId } from '../core/ids.js'
 import { correctedItem, itemForCheck } from '../core/item-fix.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { toDay } from '../core/planner.js'
-import { materialPassages, outlineText, readMaterials } from './context.js'
+import { introOnly } from '../core/video.js'
+import { materialKind, materialPassages, outlineText, readMaterials } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { askedItem, createPapers, rescored } from './papers.js'
 import { checkSectionPrompt, detectLanguage, examStructurePrompt, gradePaperPrompt, paperSectionPrompt, reviseStructurePrompt } from './prompts.js'
@@ -203,14 +204,14 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   async function samplesText(ids, maxChars = 24_000) {
     const samples = await readMaterials(store, ids)
     const share = Math.max(4000, Math.floor(maxChars / Math.max(1, samples.length)))
-    return samples.map(({ meta, chunks }) => `# ${meta.title}\n${chunks.map(chunk => chunk.text).join('\n')}`.slice(0, share)).join('\n\n').slice(0, maxChars)
+    return samples.map(({ meta, chunks }) => `# ${meta.title}${introOnly(meta) ? ` (${materialKind(meta)})` : ''}\n${chunks.map(chunk => chunk.text).join('\n')}`.slice(0, share)).join('\n\n').slice(0, maxChars)
   }
 
   async function coverage(course, materialIds) {
     const materials = await readMaterials(store, materialIds)
     return [
       course ? `Course: ${course.title}\n${numberedOutline(course)}` : '',
-      ...materials.map(({ meta, chunks }) => `Material: ${meta.title}\n${meta.outline ? outlineText(meta.outline, { maxChars: 2500 }) : chunks.slice(0, 2).map(chunk => chunk.text).join('\n').slice(0, 1200)}`),
+      ...materials.map(({ meta, chunks }) => `Material: ${meta.title}${introOnly(meta) ? ` (${materialKind(meta)})` : ''}\n${meta.outline ? outlineText(meta.outline, { maxChars: 2500 }) : chunks.slice(0, 2).map(chunk => chunk.text).join('\n').slice(0, 1200)}`),
     ].filter(Boolean).join('\n\n')
   }
 

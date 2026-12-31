@@ -5,16 +5,18 @@
 import { orderOptions } from '../core/choice-order.js'
 import { LIMITS, materialQuizRange, materialsTitle, normalizeCards, normalizeCheatsheet, normalizePractice, partCardRange, shareRange, takeEvenly, text, thinEvenly, uniqueCards } from '../core/course-model.js'
 import { assertId, isId, newId } from '../core/ids.js'
+import { linkKey } from '../core/links.js'
 import { pictureAsk, QUESTION_PICTURES } from '../core/pictures.js'
 import { rateCard, unrateCard } from '../core/srs.js'
 import { checkRange, checkSheet, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownBoard, shownSheet } from '../core/citations.js'
 import { buildIndex, documentParts, formatPassages, materialParts, passageRange, search, snippetOf, spreadPassages } from '../core/retrieval.js'
+import { introOnly, isVideoUrl } from '../core/video.js'
 import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readLearner, readMaterials } from './context.js'
 import { fieldCounter, generateJson, generateSteps, generateText, TutorError } from './generate.js'
 import { createFolders } from './folders.js'
 import { waitAtMost } from './jobs.js'
 import { createPictures, shownPicture } from './pictures.js'
-import { ingestFile, ingestUrl, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from './materials.js'
+import { extractTranscript, ingestFile, ingestUrl, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, readTranscript } from './materials.js'
 import { createOriginals } from './originals.js'
 import { assistPrompt, cheatsheetPrompt, detectLanguage, digestPartPrompt, digestPrompt, flashcardsPrompt, materialBriefPrompt, quizPrompt, shortPrompt, summaryPrompt } from './prompts.js'
 import { createRecognizer } from './recognize.js'
@@ -28,6 +30,10 @@ const REMOVE_WAIT_MS = 5000
 // part by part (about 20,000 characters each, at most 24 parts) first.
 const DIGEST_SINGLE_CHARS = 24_000
 const DIGEST_NOTES_CHARS = 48_000
+// The largest transcript: some 60 hours of talk pasted, or a file no
+// transcript comes near.
+const PASTED_CHARS = 1_000_000
+const TRANSCRIPT_BYTES = 20 * 1024 * 1024
 // Parts of a material written at the same time for a deck or a quiz, and
 // the failures that only cost a part.
 const PART_WORKERS = 3
@@ -40,10 +46,36 @@ const SCOPE_OUTLINE_CHARS = 12_000
 // A list joined with "; ", cut after its last whole entry within max.
 const clipList = (value, max) => (value.length <= max ? value : `${value.slice(0, value.lastIndexOf('; ', max) > 0 ? value.lastIndexOf('; ', max) : max)}…`)
 
-export function createStudio({ store, llm, jobs, now = () => new Date(), uiLanguage = () => 'zh-CN', folders = createFolders({ store, now }), pictures = createPictures({ store, llm, jobs, now }), originals = createOriginals({ store, jobs, now }), removeWaitMs = REMOVE_WAIT_MS }) {
+// readUrl: how web pages are read (materials.js ingestUrl).
+export function createStudio({ store, llm, jobs, now = () => new Date(), uiLanguage = () => 'zh-CN', folders = createFolders({ store, now }), pictures = createPictures({ store, llm, jobs, now }), originals = createOriginals({ store, jobs, now }), removeWaitMs = REMOVE_WAIT_MS, readUrl = ingestUrl }) {
   const stamp = () => now().toISOString()
 
   // ── materials ──────────────────────────────────────────────────────────────
+
+  // What a material is about, in a few sentences, from excerpts spread over
+  // all of it. A material can do without: null when it cannot be written.
+  async function writeBrief({ title, outline }, chunks, signal) {
+    if (!chunks?.length) return null
+    try {
+      const excerpts = spreadPassages(chunks, { maxChars: 12000 })
+      const read = readPages(excerpts)
+      return await generateJson(llm, {
+        purpose: 'quick',
+        prompt: materialBriefPrompt({ title, contents: outline ? outlineText(outline, { maxChars: 3000 }) : '', passages: formatPassages(excerpts, ''), language: detectLanguage(chunks[0].text, uiLanguage()) }),
+        maxTokens: 1500,
+        signal,
+        normalize: raw => scrubDeep({
+          summary: text(raw?.summary, 800),
+          topics: (Array.isArray(raw?.topics) ? raw.topics : []).map(topic => text(topic, 80)).filter(Boolean).slice(0, 30),
+          level: text(raw?.level, 20),
+          suggestedGoal: text(raw?.suggestedGoal, 300),
+        }, read),
+      })
+    } catch (error) {
+      if (signal?.aborted) throw error
+      return null
+    }
+  }
 
   async function saveMaterial(result, { bytes, signal, extra = {} }) {
     const id = newId('mat')
@@ -62,6 +94,10 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       // came from ('pdf' labels or the 'pages' themselves), when found.
       outline: result.outline ?? null,
       printed: result.printed ?? null,
+      // The page of a video, of which only the words about it were read
+      // (core/video.js introOnly), and where subtitles end.
+      ...(result.video ? { video: result.video } : {}),
+      ...(result.seconds ? { seconds: result.seconds } : {}),
       createdAt: stamp(),
       brief: null,
       ...extra,
@@ -70,27 +106,8 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     const original = await originals.keep(id, result, bytes)
     if (original && result.pages) meta.original = original
     if (result.chunks?.length) await store.writeJson(store.paths.materialChunks(id), result.chunks)
-    if (result.chunks?.length) {
-      try {
-        const excerpts = spreadPassages(result.chunks, { maxChars: 12000 })
-        const read = readPages(excerpts)
-        meta.brief = await generateJson(llm, {
-          purpose: 'quick',
-          prompt: materialBriefPrompt({ title: meta.title, contents: meta.outline ? outlineText(meta.outline, { maxChars: 3000 }) : '', passages: formatPassages(excerpts, ''), language: detectLanguage(result.chunks[0].text, uiLanguage()) }),
-          maxTokens: 1500,
-          signal,
-          normalize: raw => scrubDeep({
-            summary: text(raw?.summary, 800),
-            topics: (Array.isArray(raw?.topics) ? raw.topics : []).map(topic => text(topic, 80)).filter(Boolean).slice(0, 30),
-            level: text(raw?.level, 20),
-            suggestedGoal: text(raw?.suggestedGoal, 300),
-          }, read),
-        })
-      } catch (error) {
-        if (signal?.aborted) throw error
-        meta.brief = null
-      }
-    }
+    // A few words about a video would only have the model guess the rest.
+    if (!result.video) meta.brief = await writeBrief(meta, result.chunks, signal)
     await store.writeJson(store.paths.material(id), meta)
     return meta
   }
@@ -119,13 +136,67 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     })
   }
 
-  function addUrl({ url, folderId }) {
+  // skipKnown: a page the library has already, as only its final address may
+  // tell (a link for sharing), is not saved again; the answer is that
+  // material, marked `known`.
+  function addUrl({ url, folderId, skipKnown = false }) {
     return jobs.start('material/url', async api => {
       api.progress(0, 2, 'fetching')
-      const result = await ingestUrl(url, { signal: api.signal, recognize: recognizer(api) })
+      const result = await readUrl(url, { signal: api.signal, recognize: recognizer(api) })
+      if (skipKnown) {
+        const key = linkKey(result.url)
+        const known = (await listMaterials()).find(meta => meta.url && linkKey(meta.url) === key)
+        if (known) return { material: known, known: true }
+      }
       api.progress(1, 2, 'summarizing')
       return { material: await saveMaterial(result, { bytes: result.bytes, signal: api.signal, extra: { folderId: await folderFor(folderId) } }) }
     })
+  }
+
+  // 补上文字稿: what is said in a video whose page is in the library, from a
+  // subtitle, text or Word file ({ name, base64 }) or pasted (text). It goes
+  // behind the words the page had on the video, in place of a transcript
+  // added before; what was written from the old text (its brief, a digest)
+  // goes with that.
+  function addTranscript({ id, name, base64, text: pasted }) {
+    assertId(id, 'mat')
+    const words = typeof pasted === 'string' ? pasted : null
+    if (words === null && (typeof base64 !== 'string' || !base64)) throw new TutorError('invalid', 'No transcript')
+    if (words === null ? base64.length > Math.ceil((TRANSCRIPT_BYTES * 4) / 3) + 8 : words.length > PASTED_CHARS) throw new TutorError('transcript-too-long', 'The transcript is too long')
+    const fileName = words === null ? text(name, 200) || 'file' : null
+    return jobs.start('material/transcript', async api => {
+      const page = async () => {
+        const meta = await store.readJson(store.paths.material(id), null)
+        if (!meta) throw new TutorError('not-found', 'Material not found')
+        if (!meta.transcript && !introOnly(meta)) throw new TutorError('invalid', 'Only the page of a video takes a transcript')
+        return meta
+      }
+      const meta = await page()
+      api.progress(0, 2, 'reading')
+      const said = words === null ? await extractTranscript({ name: fileName, bytes: Buffer.from(base64, 'base64') }) : readTranscript(words)
+      if (!said.chunks.length) throw new TutorError('transcript-empty', 'No words found in this transcript')
+      api.progress(1, 2, 'summarizing')
+      const brief = await writeBrief(meta, said.chunks, api.signal)
+      api.signal.throwIfAborted()
+      const before = (await store.readJson(store.paths.materialChunks(id), [])) ?? []
+      // Under the material's lock: one deleted meanwhile is not written back.
+      const material = await store.updateJson(store.paths.material(id), null, async value => {
+        if (!value) throw new TutorError('not-found', 'Material not found')
+        const about = value.transcript ? before.slice(0, value.transcript.after) : before
+        const chunks = [...about, ...said.chunks].map((chunk, index) => ({ ...chunk, id: `c${index + 1}` }))
+        await store.writeJson(store.paths.materialChunks(id), chunks)
+        const chars = said.chunks.reduce((sum, chunk) => sum + chunk.text.length, 0)
+        const { digest: _old, ...kept } = value
+        return {
+          ...kept,
+          chars: chunks.reduce((sum, chunk) => sum + chunk.text.length, 0),
+          brief,
+          // after: how many chunks are the page's own words.
+          transcript: { after: about.length, chars, seconds: said.seconds, name: fileName, addedAt: stamp() },
+        }
+      })
+      return { material }
+    }, { key: `transcript:${id}` })
   }
 
   async function listMaterials() {
@@ -166,6 +237,8 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
         page: chunk.page ?? null,
         label: chunk.label ?? null,
         slide: chunk.slide ?? null,
+        // Where in a video it is said ("12:30–15:02").
+        time: chunk.at === undefined ? null : chunk.section,
         // Its number among the material's chunks, to open it where it is.
         chunk: Number(String(chunk.id).slice(1)) || null,
         snippet: snippetOf(chunk.text, wanted),
@@ -224,6 +297,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     return jobs.start('material/digest', async api => {
       const [material] = await readMaterials(store, [assertId(id, 'mat')])
       if (!material?.chunks.length) throw new TutorError('material-no-text', 'This material has no text to digest')
+      if (introOnly(material.meta)) throw new TutorError('video-intro-only', 'Only the words about this video were read, not what is said in it')
       const title = material.meta.title
       const language = detectLanguage(material.chunks[0].text, uiLanguage())
       const size = material.chunks.reduce((sum, chunk) => sum + chunk.text.length, 0)
@@ -289,7 +363,12 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
   async function scopeOf(materialIds) {
     const ids = [...new Set(Array.isArray(materialIds) ? materialIds : [])].filter(id => /^mat_[a-z0-9]+$/u.test(String(id))).slice(0, LIMITS.materials)
     if (!ids.length) throw new TutorError('no-material', 'Pick at least one material')
-    const materials = await readMaterials(store, ids)
+    const picked = await readMaterials(store, ids)
+    // Of a video without its transcript there is nothing to make cards or
+    // questions from: it is left out, and the learner told which (leftOut).
+    const materials = picked.filter(({ meta }) => !introOnly(meta))
+    const leftOut = picked.filter(({ meta }) => introOnly(meta))
+    if (!materials.length && leftOut.length) throw new TutorError('video-intro-only', 'Only the words about these videos were read, not what is said in them')
     if (!materials.some(item => item.chunks.length)) throw new TutorError('material-no-text', 'These materials have no text')
     const titles = materials.map(item => item.meta.title)
     const language = detectLanguage(materials.find(item => item.chunks.length)?.chunks[0]?.text ?? titles.join(' + '), uiLanguage())
@@ -297,7 +376,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     // still make a short list.
     const share = Math.max(300, Math.floor(SCOPE_OUTLINE_CHARS / materials.length))
     const outline = materials.map(item => clipList(materialTopics(item.meta), share)).filter(Boolean).join('\n')
-    return { ids, materials, title: materialsTitle(titles, language), language, outline }
+    return { ids: ids.filter(id => !leftOut.some(({ meta }) => meta.id === id)), materials, title: materialsTitle(titles, language), language, outline, leftOut: leftOut.map(({ meta }) => meta.title) }
   }
 
   function makeSheet({ materialIds, focus }) {
@@ -313,7 +392,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       })
       const item = { id: newId('chs'), kind: 'cheatsheet', title: sheet.title || scope.title, language: scope.language, materialIds: scope.ids, sheet, createdAt: stamp() }
       await store.writeJson(store.paths.item('sheets', item.id), item)
-      return { item }
+      return { item, ...(scope.leftOut.length ? { leftOut: scope.leftOut } : {}) }
     })
   }
 
@@ -351,7 +430,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       // The notes cite only pages they were given.
       const item = { id: newId('chs'), kind: 'notes', title: titleOf(scope, wanted), language: scope.language, materialIds: scope.ids, markdown: scrubPages(markdown, readPages(found.passages)).slice(0, 60000), pagesChecked: true, createdAt: stamp() }
       await store.writeJson(store.paths.item('sheets', item.id), item)
-      return { item }
+      return { item, ...(scope.leftOut.length ? { leftOut: scope.leftOut } : {}) }
     })
   }
 
@@ -434,7 +513,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       if (!cards.length) throw new TutorError('focus-empty', 'Nothing in these materials falls within the focus')
       const item = { id: newId('dck'), kind: 'cards', title: titleOf(scope, wanted), language: scope.language, materialIds: scope.ids, ...(wanted ? { focus: wanted } : {}), ...(missing.length ? { missing } : {}), cards, srs: {}, createdAt: stamp() }
       await store.writeJson(store.paths.item('decks', item.id), item)
-      return { item }
+      return { item, ...(scope.leftOut.length ? { leftOut: scope.leftOut } : {}) }
     })
   }
 
@@ -468,7 +547,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       if (!items.length) throw new TutorError('focus-empty', 'Nothing in these materials falls within the focus')
       const item = { id: newId('dck'), kind: 'quiz', title: titleOf(scope, wanted), language: scope.language, materialIds: scope.ids, ...(wanted ? { focus: wanted } : {}), ...(missing.length ? { missing } : {}), items, createdAt: stamp() }
       await store.writeJson(store.paths.item('decks', item.id), item)
-      return { item }
+      return { item, ...(scope.leftOut.length ? { leftOut: scope.leftOut } : {}) }
     })
   }
 
@@ -654,13 +733,16 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
   function makeShort({ topic, url, newId: presetId }) {
     const subject = text(topic, 300)
     if (!subject && !url) throw new TutorError('empty-topic', 'Give a topic or a web address')
+    if (url && isVideoUrl(url)) throw new TutorError('video-link', 'What is said in a video cannot be read from its page')
     const id = /^sht_[a-z0-9]{6,40}$/u.test(String(presetId)) ? presetId : newId('sht')
     return jobs.start('short/make', async api => {
       let passages = ''
       let sourceTitle = ''
       if (url) {
         api.progress(0, 2, 'fetching')
-        const page = await ingestUrl(url, { signal: api.signal })
+        const page = await readUrl(url, { signal: api.signal })
+        // Seen only once it is open: a link for sharing, a site not known.
+        if (page.video) throw new TutorError('video-link', 'What is said in a video cannot be read from its page')
         sourceTitle = page.title
         passages = page.chunks.slice(0, 10).map(chunk => chunk.text).join('\n\n').slice(0, 12000)
       }
@@ -684,7 +766,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
   }
 
   return Object.freeze({
-    upload, addUrl, listMaterials, searchMaterials, getMaterial, renameMaterial, removeMaterial, removeMaterials, digest,
+    upload, addUrl, addTranscript, listMaterials, searchMaterials, getMaterial, renameMaterial, removeMaterial, removeMaterials, digest,
     makeSheet, makeTopicSheet, makeNotes, makeCards, makeQuiz, listItems, getItem, removeItem, saveStandaloneLayout, reviewDeckCard,
     assist, assistImages, keepPicture, makeShort,
   })

@@ -8,6 +8,7 @@
 import { chunksAt, locatePage, materialPlaces, pagesToCompare, sameBook } from '../core/pages.js'
 import { findLesson, LIMITS } from '../core/course-model.js'
 import { assertId, isId } from '../core/ids.js'
+import { introOnly } from '../core/video.js'
 import { TutorError } from './generate.js'
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, pdfjsVersion, readPdfPages } from './materials.js'
 
@@ -46,11 +47,15 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
   async function places({ id }) {
     const { meta, chunks } = await read(id)
     const size = meta.pages || meta.kind === 'image' ? await store.blobSize(pathOf(id)) : 0
+    const all = materialPlaces(meta, chunks)
+    // The first of a video's places are what its page says about it.
+    const about = introOnly(meta) ? all.count : meta.transcript ? all.starts.filter(start => start <= meta.transcript.after).length : 0
     return {
       id,
       title: meta.title,
       kind: meta.kind,
-      ...materialPlaces(meta, chunks),
+      ...all,
+      ...(about ? { about } : {}),
       original: size ? { bytes: size } : null,
       ...(meta.pages ? { pdfjs: pdfjsVersion() } : {}),
     }

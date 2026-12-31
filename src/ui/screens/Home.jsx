@@ -6,6 +6,7 @@ import { useApp, useLoad, usePersistentState } from '../hooks.js'
 import { Icon } from '../icons.jsx'
 import { PictureChips, useFileDrop, usePictureUploads } from '../pictures.jsx'
 import { PlanItem, togglePlanItem } from '../PlanItem.jsx'
+import { useTypedLinks } from '../TypedLinks.jsx'
 import { LIMITS } from '../../core/course-model.js'
 import { isPictureFile } from '../../core/pictures.js'
 import { toDay } from '../../core/planner.js'
@@ -72,6 +73,19 @@ export function HomeScreen() {
     if (shots.length) pictures.add(shots)
     intake.take({ files: asks ? files.filter(file => !isPictureFile(file)) : files, folders })
   })
+  // Web addresses in what was typed: read first, if the learner wants.
+  const links = useTypedLinks({
+    attached: materialIds,
+    go: (typed, ids, how) => {
+      setText(typed)
+      setMaterialIds(ids)
+      return begin({ ...how, typed, ids })
+    },
+    stop: (typed, ids) => {
+      setText(typed)
+      setMaterialIds(ids)
+    },
+  })
   const courses = useLoad(() => api.call('course/list'), [])
   const plan = useLoad(() => api.call('plan/get', { today: toDay(new Date()) }), [])
   const samples = useLoad(() => api.call('samples/list'), [])
@@ -90,16 +104,24 @@ export function HomeScreen() {
     return ids
   }
 
+  // A short has its own box for an address, and its own words about videos.
   async function start(quick = false) {
-    const goal = text.trim()
     setError(null)
-    if (pictures.busy) return
+    if (pictures.busy || links.busy || busy) return
+    // Web research goes on as it was shown, whatever is attached meanwhile.
+    const how = { quick, web }
+    if (mode !== 'short' && await links.check(text, how)) return
+    await begin({ ...how, typed: text, ids: materialIds })
+  }
+
+  async function begin({ quick, web: research, typed, ids: materials }) {
+    const goal = typed.trim()
     if (mode === 'course') {
-      if (!goal && !materialIds.length && !pictures.ready.length) return
+      if (!goal && !materials.length && !pictures.ready.length) return
       setBusy(true)
       try {
         const kept = await keepPictures()
-        const { job } = await api.call('course/start', { goal, materialIds: [...new Set([...materialIds, ...kept])].slice(0, LIMITS.materials), quick, web })
+        const { job } = await api.call('course/start', { goal, materialIds: [...new Set([...materials, ...kept])].slice(0, LIMITS.materials), quick, web: research })
         navigate('craft', { jobId: job.id })
       } catch (failure) {
         setError(failure)
@@ -109,11 +131,11 @@ export function HomeScreen() {
       return
     }
     if (mode === 'digest') {
-      let ids = materialIds
+      let ids = materials
       if (pictures.ready.length) {
         setBusy(true)
         try {
-          ids = [...new Set([...materialIds, ...await keepPictures()])]
+          ids = [...new Set([...materials, ...await keepPictures()])]
         } catch (failure) {
           setError(failure)
           return
@@ -144,7 +166,7 @@ export function HomeScreen() {
       return
     }
     if (!goal && !pictures.ready.length) return
-    navigate('assist', { draftMode: mode, draftRequest: goal, draftMaterials: materialIds, draftPictures: pictures.ready, token: Date.now().toString(36) })
+    navigate('assist', { draftMode: mode, draftRequest: goal, draftMaterials: materials, draftPictures: pictures.ready, token: Date.now().toString(36) })
   }
 
   const active = (courses.value ?? []).filter(course => course.status === 'ready' && !course.archived && course.progress.percent < 100).slice(0, 3)
@@ -164,7 +186,7 @@ export function HomeScreen() {
       <div className="aha-heroTitle">{t('heroTitle')}</div>
       <p className="aha-subtitle">{t('heroHint')}</p>
       <div className="aha-composer" {...drop.box}>
-        <textarea value={text} placeholder={t('heroPlaceholder')} onChange={event => setText(event.currentTarget.value)} onPaste={drop.paste}
+        <textarea value={text} readOnly={links.busy} placeholder={t('heroPlaceholder')} onChange={event => setText(event.currentTarget.value)} onPaste={drop.paste}
           onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) start() }} />
         <PictureChips uploads={pictures} />
         {pictures.items.length && !QUESTION_MODES.includes(mode) ? <p className="aha-hint" role="status">{t(mode === 'short' ? 'shortNoFiles' : 'picturesToLibrary')}</p> : null}
@@ -174,13 +196,14 @@ export function HomeScreen() {
             {mode === 'course' ? <button type="button" className="aha-chip" data-active={web} aria-pressed={web} onClick={toggleWeb} title={t('webResearchHint')}>🌐 {t('webResearch')}</button> : null}
           </div>
           <div className="aha-row" style={{ gap: 6 }}>
-            {mode === 'course' ? <button type="button" className="aha-btn" data-kind="ghost" disabled={busy} onClick={() => start(true)}>{t('quickStart')}</button> : null}
-            <button type="button" className="aha-btn" data-kind="primary" disabled={busy || pictures.busy || (!text.trim() && !materialIds.length && !pictures.ready.length)} onClick={() => start(false)}>{busy ? <span className="aha-spinner" /> : null}{t('start')}</button>
+            {mode === 'course' ? <button type="button" className="aha-btn" data-kind="ghost" disabled={busy || links.busy} onClick={() => start(true)}>{t('quickStart')}</button> : null}
+            <button type="button" className="aha-btn" data-kind="primary" disabled={busy || links.busy || pictures.busy || (!text.trim() && !materialIds.length && !pictures.ready.length)} onClick={() => start(false)}>{busy ? <span className="aha-spinner" /> : null}{t('start')}</button>
           </div>
         </div>
         {drop.box['data-over'] ? <div className="aha-dropCover" aria-hidden="true">{t(mode === 'short' ? 'shortNoFiles' : 'dropToAttach')}</div> : null}
       </div>
       {intake.status}
+      {links.status({ text, ids: materialIds, how: { web } })}
       {leftOut ? <p className="aha-hint" role="status">{t('pickLeftOut', { count: leftOut, max: LIMITS.materials })}</p> : null}
       {notice ? <p className="aha-hint" role="status">{t(notice)}</p> : null}
       <div className="aha-row" style={{ gap: 8 }}>

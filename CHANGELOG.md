@@ -2,6 +2,26 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **Transcripts for videos**: the page of a video holds its title and intro, never what is said in it, and the library now says so. **补上文字稿** (Add transcript) on such a material takes a subtitle, text or Word file, or pasted text. Subtitles keep their times: the text is turned through in stretches such as 12:30–15:02, search results name them, and the teacher says about where in the video something is explained. A transcript that does not fit the length of its video is pointed out, and can be replaced.
+- **Subtitle files** (.srt, .vtt, .ass, .ssa, and the JSON Bilibili keeps them in) are materials like any other.
+- **Several web pages at once**: addresses pasted together, in a list or in the words a site adds when sharing, are found, compared with the library and shown before anything is read; at most 50 at a time. What could not be imported stays in the box, with the reason below it.
+- **Web addresses typed on the home page or in a question** are asked about before it starts: read the pages first, or start without. They go into the library and come along as materials, and the text names them by their titles. A page that cannot be read stops it, with the reason, and the learner goes on without it or corrects the address. Until now an address there was only text to the model, and nothing said so.
+
+### Changed
+
+- Of a video's page the library keeps the title, the intro and the length the page states. It used to keep whatever text was around the video: the titles of other videos on Bilibili, the site's footer on YouTube.
+- A video without its transcript costs no model call and gets no summary, which could only be a guess; summaries that older versions guessed are no longer shown or used. The teacher is told which videos nobody has heard and does not claim to know what they say. Study tools ask for the transcript first, or leave the video out and say so.
+- Web research before a course or for an exam reads no video pages in full, and takes the next result instead.
+
+### Fixed
+
+- A two-minute short from the address of a video was made from its title alone, without a word about it. It now asks for a topic or an article instead.
+- In Chinese, a list cut short after a few names said 「等 2 个」 for two more; it now says 「和另外 2 个」.
+
 ## 2.0.3 - 2026-12-29
 
 ### Fixed

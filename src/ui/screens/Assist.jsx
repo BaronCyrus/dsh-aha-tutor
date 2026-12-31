@@ -4,6 +4,7 @@ import { Inline } from '../board/Board.jsx'
 import { Classroom } from '../Classroom.jsx'
 import { Confirm, ErrorLine, MaterialPicker, MoreMenu, Spinner, useLibraryIntake } from '../components.jsx'
 import { useApp, useLoad, useOnce } from '../hooks.js'
+import { useTypedLinks } from '../TypedLinks.jsx'
 import { PictureChips, pictureUse, TurnPictures, unusableAlone, useFileDrop, usePictureUploads } from '../pictures.jsx'
 import { VoiceButton } from '../VoiceButton.jsx'
 import { LIMITS } from '../../core/course-model.js'
@@ -45,7 +46,28 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
     intake.take({ files: files.filter(file => !isPictureFile(file)), folders })
   })
 
-  async function send(text = request, shown = pictures.ready) {
+  // Web addresses in the question: read first, if the learner wants. The home
+  // page has asked already about those of a question typed there.
+  const links = useTypedLinks({
+    asking: true,
+    attached: materialIds,
+    go: (text, ids) => {
+      setRequest(text)
+      setMaterialIds(ids)
+      return send(text, pictures.ready, ids)
+    },
+    stop: (text, ids) => {
+      setRequest(text)
+      setMaterialIds(ids)
+    },
+  })
+  async function ask() {
+    setError(null)
+    if (pictures.busy || links.busy || await links.check(request)) return
+    await send()
+  }
+
+  async function send(text = request, shown = pictures.ready, materials = materialIds) {
     const ask = text.trim()
     if (!ask && !shown.length) return
     setError(null)
@@ -59,7 +81,7 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
     // Asking again while the previous answer is still being written replaces it.
     if (session?.stream && !session.done) api.cancel(session.stream)
     try {
-      const { job } = await api.call('assist/ask', { mode, request: ask, materialIds, pictureIds: shown.map(picture => picture.id), threadId: session?.threadId, newThreadId: session?.threadId ? undefined : threadId })
+      const { job } = await api.call('assist/ask', { mode, request: ask, materialIds: materials, pictureIds: shown.map(picture => picture.id), threadId: session?.threadId, newThreadId: session?.threadId ? undefined : threadId })
       const title = ask || pictureAsk(mode, language)
       setSession(current => ({ threadId, turn: current ? current.turn + 1 : 0, stream: job, done: false, steps: [], title: title.slice(0, 80), language: undefined, key: `${threadId}:${Date.now()}`, pictures: shown.map(picture => ({ id: picture.id, seen: pictureUse(picture) })) }))
       setRequest('')
@@ -112,19 +134,20 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
         </div>}
         <div className="aha-composer" {...drop.box}>
           <div className="aha-row" style={{ gap: 6 }}>{MODES.map(([value, label, emoji]) => <button key={value} type="button" className="aha-chip" data-active={mode === value} onClick={() => setMode(value)}>{emoji} {t(label)}</button>)}</div>
-          <textarea value={request} placeholder={session ? t('followUp') : t('assistPlaceholder')} onChange={event => setRequest(event.currentTarget.value)} onPaste={drop.paste} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !pictures.busy) send() }} />
+          <textarea value={request} readOnly={links.busy} placeholder={session ? t('followUp') : t('assistPlaceholder')} onChange={event => setRequest(event.currentTarget.value)} onPaste={drop.paste} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) ask() }} />
           <PictureChips uploads={pictures} />
           <div className="aha-spread">
             <button type="button" className="aha-btn" data-size="sm" onClick={() => setPicking(true)}>{materialIds.length ? t('attached', { count: materialIds.length }) : t('attach')}</button>
             <div className="aha-row">
               {session ? <button type="button" className="aha-btn" data-kind="ghost" onClick={() => setSession(null)}>{t('newThread')}</button> : null}
               <VoiceButton onText={text => setRequest(current => (current.trim() ? `${current.trimEnd()} ${text}` : text))} />
-              <button type="button" className="aha-btn" data-kind="primary" disabled={empty || pictures.busy} onClick={() => send()}>{t('ask')}</button>
+              <button type="button" className="aha-btn" data-kind="primary" disabled={empty || pictures.busy || links.busy} onClick={ask}>{t('ask')}</button>
             </div>
           </div>
           {drop.box['data-over'] ? <div className="aha-dropCover" aria-hidden="true">{t('dropToAttach')}</div> : null}
         </div>
         {intake.status}
+        {links.status({ text: request, ids: materialIds })}
         {leftOut ? <p className="aha-hint" role="status">{t('pickLeftOut', { count: leftOut, max: LIMITS.materials })}</p> : null}
         <ErrorLine error={error} />
       </div>

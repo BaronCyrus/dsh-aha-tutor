@@ -1,6 +1,7 @@
 // Turn uploaded study material into text chunks that remember where they
 // came from (page, slide, section), so lessons and cheatsheets can cite them.
-// Supported: PDF, DOCX, PPTX, plain text / Markdown, web pages and images.
+// Supported: PDF, DOCX, PPTX, plain text / Markdown, subtitles, web pages and
+// images. Of a video's page only its title and the words about it are read.
 // Text that is only in pictures (scanned pages, slides or documents made of
 // pictures, photos) is read by the learner's model when it can see images:
 // see `recognize` in ingestFile and recognize.js. Photos and PDFs are also
@@ -10,6 +11,8 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
 import { fixCjkRadicals } from '../core/cjk.js'
+import { transcriptCues, transcriptStretches } from '../core/transcript.js'
+import { isVideoUrl, videoSeconds, videoTitle } from '../core/video.js'
 import { declaredLabels, finishOutline, flattenBookmarks, headingOutline, placeOutline, readPageNumbers, sectionOutline } from '../core/outline.js'
 import { pageImage } from './page-image.js'
 import { assertPublicHostname, createGuardedFetch } from './web-fetch.js'
@@ -56,6 +59,7 @@ export function detectKind(name, bytes) {
   if (lower.endsWith('.docx')) return 'docx'
   if (lower.endsWith('.pptx')) return 'pptx'
   if (/\.(md|markdown)$/u.test(lower)) return 'markdown'
+  if (/\.(srt|vtt|ass|ssa)$/u.test(lower)) return 'subtitles'
   if (/\.(txt|text|csv|tsv|json|tex|py|js|ts|java|c|cpp|rs|go|rb|sql|html?)$/u.test(lower)) return 'text'
   const extension = lower.split('.').pop()
   if (IMAGE_TYPES[extension]) return 'image'
@@ -640,6 +644,35 @@ export function extractPlain(bytes, kind) {
   return { title: sections.find(section => section.level === 1)?.title ?? '', chunks, outline }
 }
 
+// ── what is said in a video or a talk ───────────────────────────────────────
+
+// Transcripts a learner can add to a video (extractTranscript).
+const TRANSCRIPT_FILE = /\.(?:srt|vtt|ass|ssa|json|txt|text|md|markdown|docx)$/iu
+
+// The words of a transcript as chunks. One with times makes stretches of two
+// or three minutes ("12:30–15:02", with `at` and `to` in seconds); one
+// without is plain text. Returns { chunks, seconds }, seconds being where it
+// ends, null without times.
+export function readTranscript(value, name = '') {
+  const cues = transcriptCues(value, name)
+  if (!cues) return { chunks: chunkText(value, {}), seconds: null }
+  const stretches = transcriptStretches(cues)
+  return { chunks: stretches.flatMap(({ text, ...where }) => chunkText(text, where)), seconds: stretches.at(-1).to }
+}
+
+// The same from a file: subtitles, plain text, or a Word document.
+export async function extractTranscript({ name, bytes }) {
+  if (!bytes?.length) throw new MaterialError('empty', 'The file is empty')
+  if (bytes.length > MAX_UPLOAD_BYTES) throw new MaterialError('too-large', `The file is larger than ${MAX_UPLOAD_MB} MB`)
+  const file = String(name ?? '')
+  if (!TRANSCRIPT_FILE.test(file)) throw new MaterialError('transcript-type', 'A transcript is a subtitle, text or Word file')
+  const value = /\.docx$/iu.test(file) ? (await extractDocx(bytes)).chunks.map(chunk => chunk.text).join('\n') : decodeText(bytes)
+  // JSON that holds no subtitles is some other file, not words to teach from.
+  const read = /\.json$/iu.test(file) && !transcriptCues(value, file) ? { chunks: [] } : readTranscript(value, file)
+  if (!read.chunks.length) throw new MaterialError('transcript-empty', 'No words found in this transcript')
+  return read
+}
+
 // recognize(sources), when given, reads the text in pictures (see
 // readPictures). A material made from pictures carries `ocr`: what was
 // read, what failed and why, and what was left unread.
@@ -668,6 +701,10 @@ export async function ingestFile({ name, bytes, signal, recognize }) {
     const result = await extractPptx(bytes, { recognize })
     return finish(kind, baseTitle, result.chunks, { slides: result.slides, ocr: result.ocr })
   }
+  if (kind === 'subtitles' || (kind === 'text' && /\.json$/iu.test(String(name)) && transcriptCues(decodeText(bytes), name))) {
+    const { chunks, seconds } = await extractTranscript({ name, bytes })
+    return finish('subtitles', baseTitle, chunks, { seconds })
+  }
   const result = extractPlain(bytes, kind)
   return finish(kind, result.title || baseTitle, result.chunks, { outline: result.outline })
 }
@@ -692,6 +729,51 @@ export function checkPublicUrl(value) {
   }
   return url
 }
+
+const metaOf = (document, name) => String(document.querySelector(`meta[property="${name}"]`)?.getAttribute('content') ?? document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? '').trim()
+
+// The description of its video a page gives to search engines (schema.org's
+// VideoObject), or null.
+function videoObject(document) {
+  const find = value => {
+    if (Array.isArray(value)) return value.map(find).find(Boolean) ?? null
+    if (!value || typeof value !== 'object') return null
+    return [value['@type']].flat().includes('VideoObject') ? value : find(value['@graph'])
+  }
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try {
+      const found = find(JSON.parse(script.textContent))
+      if (found) return found
+    } catch {
+      // not for us to mend
+    }
+  }
+  return null
+}
+
+// What Bilibili adds to the words about a video in the page's own summary:
+// how often it was played, who made it, what else to watch.
+const COUNTS = /[,，]\s*视频播放量\s*\d[\s\S]*$/u
+
+// The page of a video: { title, about, seconds }, about being the words the
+// page has on it, or null for any other page. A site not known for videos is
+// taken at the page's word (og:type), its text aside.
+export function videoPage(document, url) {
+  const known = isVideoUrl(url)
+  if (!known && !/^video\b/iu.test(metaOf(document, 'og:type'))) return null
+  const object = videoObject(document)
+  const string = value => (typeof value === 'string' ? value : '')
+  return {
+    known,
+    title: videoTitle(string(object?.name)) || videoTitle(metaOf(document, 'og:title')) || videoTitle(document.querySelector('title')?.textContent),
+    about: cleanText(string(object?.description) || (metaOf(document, 'og:description') || metaOf(document, 'description')).replace(COUNTS, '')),
+    seconds: videoSeconds(string(object?.duration)) ?? videoSeconds(metaOf(document, 'og:video:duration')) ?? videoSeconds(metaOf(document, 'video:duration')),
+  }
+}
+
+// A page that calls itself a video's and still has this much to read (a
+// lecture with its text below) is read like any other.
+const VIDEO_WITH_TEXT = 4000
 
 export async function ingestUrl(address, { fetchImpl = pageFetch, signal, recognize } = {}) {
   let url = checkPublicUrl(address)
@@ -733,11 +815,18 @@ export async function ingestUrl(address, { fetchImpl = pageFetch, signal, recogn
   const { parseHTML } = await import('linkedom')
   const { Readability } = await import('@mozilla/readability')
   const { document } = parseHTML(html)
+  // Before Readability takes the page apart.
+  const video = videoPage(document, url.href)
   let article = null
   try {
     article = new Readability(document, { charThreshold: 200 }).parse()
   } catch {
     article = null
+  }
+  if (video && (video.known || visibleLength(article?.textContent) < VIDEO_WITH_TEXT)) {
+    // A page without even a title needs its scripts, or a sign-in, to say more.
+    if (!video.title) throw new MaterialError('video-no-text', 'This is the page of a video, and nothing on it could be read')
+    return finish('url', video.title.slice(0, 160), chunkText(video.about || video.title, { section: url.hostname }), { url: url.href, video: { seconds: video.seconds } })
   }
   const title = String(article?.title || document.querySelector('title')?.textContent || url.hostname).trim().slice(0, 160)
   // The article's headings make sections; without any, the page is one.

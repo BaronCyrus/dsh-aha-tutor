@@ -92,5 +92,5 @@ test('a folder upload is planned: into the folder of its name, new files only, t
 
 test('long lists are cut for a sentence', () => {
   assert.equal(shortList(['a', 'b'], t), 'a、b')
-  assert.equal(shortList(['a', 'b', 'c', 'd'], t, 2), 'a、b 等 2 个')
+  assert.equal(shortList(['a', 'b', 'c', 'd'], t, 2), 'a、b 和另外 2 个')
 })

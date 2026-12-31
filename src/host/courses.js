@@ -36,9 +36,10 @@ import { daysBetween, toDay } from '../core/planner.js'
 import { lacksRequires, namedRequires } from '../core/prerequisites.js'
 import { deckStatus } from '../core/srs.js'
 import { courseSkeleton, isSystemCourse, keepTicks, normalizeSkeleton, pendingUnits, skeletonFields, skeletonOf, skeletonOverflow, unitLessonCap, withPrerequisites, writtenBefore } from '../core/syllabus.js'
-import { formatPassages, spreadPassages } from '../core/retrieval.js'
+import { spreadPassages } from '../core/retrieval.js'
+import { introOnly } from '../core/video.js'
 import { mentionedPages, readPages, scrubBlueprint, scrubDeep, scrubItem } from '../core/citations.js'
-import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPassages, materialsSummary, readLearner, readMaterials, readProgress, sourcing } from './context.js'
+import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPassages, materialsSummary, passageText, readLearner, readMaterials, readProgress, sourcing } from './context.js'
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
 import { createMistakes } from './mistakes.js'
@@ -211,7 +212,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         id: courseId,
         schemaVersion: COURSE_SCHEMA_VERSION,
         status: 'intake',
-        goal: cleanGoal || materials.map(item => item.meta.brief?.suggestedGoal || item.meta.title).join('; '),
+        goal: cleanGoal || materials.map(item => (introOnly(item.meta) ? '' : item.meta.brief?.suggestedGoal) || item.meta.title).join('; '),
         language: language || detectLanguage(`${cleanGoal} ${materials.map(item => item.meta.title).join(' ')}`),
         materialIds: ids,
         createdAt: stamp(),
@@ -701,9 +702,11 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const plan = sourcing(added, course.language)
       // Excerpts of each, 9,000 characters in all: fewer of them (200
       // characters at least) when many materials share the room.
-      const share = Math.floor(9000 / added.length)
+      // The words about a video stand in the summary already.
+      const readable = added.filter(item => item.chunks.length && !introOnly(item.meta))
+      const share = Math.floor(9000 / Math.max(1, readable.length))
       const samples = Math.max(2, Math.min(8, Math.floor(share / 200)))
-      const passages = added.filter(item => item.chunks.length).map(item => formatPassages(spreadPassages(item.chunks, { maxChars: share, samples }), item.meta.title)).join('\n\n')
+      const passages = passageText(readable.map(({ meta, chunks }) => ({ meta, passages: spreadPassages(chunks, { maxChars: share, samples }) })))
       api.progress(0, 0, 'blueprint')
       const summaryText = materialsSummary(added, { refs: plan.refs, offset: before.length })
       const listed = new Set([...mentionedPages(summaryText), ...mentionedPages(passages), ...mentionedPages(JSON.stringify(current))])

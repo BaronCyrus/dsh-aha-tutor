@@ -1,12 +1,13 @@
 import { useState } from 'react'
 
 import { Empty, ErrorLine, MaterialPicker, Spinner, StudyJobLine } from '../components.jsx'
+import { shortList } from '../folders.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
 
 const TOOLS = [['sheet', 'makeSheet', 'studio/sheet'], ['cards', 'makeCards', 'studio/cards'], ['notes', 'makeNotes', 'studio/notes'], ['quiz', 'makeQuiz', 'studio/quiz']]
 
 export function StudioScreen() {
-  const { api, t, navigate } = useApp()
+  const { api, t, navigate, toast } = useApp()
   const sheets = useLoad(() => api.call('items/list', { kind: 'sheets' }), [])
   const decks = useLoad(() => api.call('items/list', { kind: 'decks' }), [])
   const [materialIds, setMaterialIds] = useState([])
@@ -25,6 +26,7 @@ export function StudioScreen() {
     setError(null)
     try {
       const result = await job.run(endpoint, { materialIds, focus })
+      if (result.leftOut?.length) toast(t('videosLeftOut', { list: shortList(result.leftOut, t, 3) }))
       openItem(result.item)
     } catch (failure) {
       if (failure?.code !== 'cancelled') setError(failure)

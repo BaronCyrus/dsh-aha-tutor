@@ -9,7 +9,7 @@ export const ALL = 'all'
 export const UNFILED = 'none'
 
 // The files the upload box takes, by extension (the host reads these).
-export const UPLOAD_EXTENSIONS = Object.freeze(['pdf', 'docx', 'pptx', 'md', 'markdown', 'txt', 'csv', 'json', 'tex', 'py', 'js', 'ts', 'html', 'png', 'jpg', 'jpeg', 'webp', 'gif'])
+export const UPLOAD_EXTENSIONS = Object.freeze(['pdf', 'docx', 'pptx', 'md', 'markdown', 'txt', 'srt', 'vtt', 'ass', 'ssa', 'csv', 'json', 'tex', 'py', 'js', 'ts', 'html', 'png', 'jpg', 'jpeg', 'webp', 'gif'])
 export const UPLOAD_ACCEPT = UPLOAD_EXTENSIONS.map(extension => `.${extension}`).join(',')
 
 // A computer's folder holding more files than this is not read: uploading

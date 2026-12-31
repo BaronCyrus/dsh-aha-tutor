@@ -30,7 +30,8 @@ export function usePlaces(id) {
 }
 
 // What a place is called: "第 12 页", "第 3 张", a section's title.
-export function placeWords(t, { unit, place, label, title }) {
+export function placeWords(t, { unit, place, label, title, about }) {
+  if (about) return t('placeAbout')
   if (unit === 'page') return pageWords(t, { page: place, label }).text
   if (unit === 'slide') return t('slideN', { slide: place })
   if (unit === 'picture') return t('placePhoto')
@@ -112,7 +113,7 @@ function PlaceField({ places, place, onTurn }) {
   const name = placeName(places, place)
   const shown = name.label ?? String(place)
   const [typed, setTyped] = useState(shown)
-  if (places.unit !== 'page') return <span className="aha-pagesWhere" title={name.title}>{placeWords(t, name)}<span className="aha-hint"> {place}/{places.count}</span></span>
+  if (places.unit !== 'page') return <span className="aha-pagesWhere" title={placeWords(t, name)}>{placeWords(t, name)}<span className="aha-hint"> {place}/{places.count}</span></span>
   const go = event => {
     event.preventDefault()
     if (typed.trim() === shown) return

@@ -2,6 +2,8 @@
 // passages that matter instead of whole books. CJK text is indexed as
 // character bigrams, Latin text as lowercased words; scoring is BM25.
 
+import { clock } from './video.js'
+
 const CJK_RUN = /[぀-ヿ㐀-䶿一-鿿가-힯]+/gu
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'_-]*/gu
 const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'is', 'are', 'was', 'be', 'with', 'as', 'by', 'at', 'it', 'this', 'that', 'from'])
@@ -200,6 +202,8 @@ function locationOf(passage) {
 
 // "p.12–p.40": where a run of passages starts and ends.
 export function passageRange(passages) {
+  // Of a video: from where the first stretch starts to where the last ends.
+  if (passages?.[0]?.at !== undefined && passages.at(-1).to !== undefined) return `${clock(passages[0].at)}–${clock(passages.at(-1).to)}`
   const first = locationOf(passages?.[0])
   const last = locationOf(passages?.at(-1))
   return first && last && first !== last ? `${first}–${last}` : first || last

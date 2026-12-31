@@ -5,6 +5,7 @@
 // cannot search, the course is designed without it and the reason is kept.
 
 import { text } from '../core/course-model.js'
+import { isVideoUrl } from '../core/video.js'
 import { generateJson } from './generate.js'
 import { ingestUrl } from './materials.js'
 import { examQueriesPrompt, researchQueriesPrompt } from './prompts.js'
@@ -108,7 +109,7 @@ export function createResearch({ getWeb, llm, logger, fetchImpl }) {
   // first pages found read through the guarded fetch that web import uses.
   // Returns { queries, sources, pages, at }, or { skipped } with why:
   // 'not-unified' for a school's own test.
-  async function exam({ title, hint, language, signal, readPages = EXAM_PAGES }) {
+  async function exam({ title, hint, language, signal, readPages: count = EXAM_PAGES }) {
     const web = getWeb?.()
     if (typeof web?.search !== 'function') return { skipped: 'unavailable', sources: [] }
     const planned = await generateJson(llm, {
@@ -121,18 +122,25 @@ export function createResearch({ getWeb, llm, logger, fetchImpl }) {
     if (!planned.unified) return { skipped: 'not-unified', sources: [] }
     const found = await search(web, planned.queries, signal)
     if (found.skipped) return found
-    const pages = []
-    for (const source of found.sources.slice(0, readPages)) {
+    return { ...found, pages: await readPages(found.sources.filter(source => !isVideoUrl(source.url)).slice(0, count), signal) }
+  }
+
+  // Pages read in full, through the guarded fetch web import uses. One that
+  // cannot be read is passed over, and so is a video's: its page does not say
+  // what is said in it.
+  async function readPages(sources, signal) {
+    const read = []
+    for (const source of sources) {
       try {
         const page = await ingestUrl(source.url, { signal, ...(fetchImpl ? { fetchImpl } : {}) })
-        const body = page.chunks.map(chunk => chunk.text).join('\n').slice(0, PAGE_CHARS)
-        if (body.trim()) pages.push({ url: source.url, title: text(page.title || source.title, 200), text: body })
+        const body = page.video ? '' : page.chunks.map(chunk => chunk.text).join('\n').slice(0, PAGE_CHARS)
+        if (body.trim()) read.push({ url: source.url, title: text(page.title || source.title, 200), text: body })
       } catch (error) {
         if (signal?.aborted) throw error
-        logger?.debug?.('aha-tutor exam research page skipped: %s', error?.code ?? error?.message)
+        logger?.debug?.('aha-tutor research page skipped: %s', error?.code ?? error?.message)
       }
     }
-    return { ...found, pages }
+    return read
   }
 
   // A few of the pages a course's research found, read in full for a 系统课
@@ -141,19 +149,8 @@ export function createResearch({ getWeb, llm, logger, fetchImpl }) {
   // fetch and caps as an exam's pages. Returns [{ url, title, text }].
   async function pages({ sources = [], signal, count = SYSTEM_PAGES }) {
     const syllabus = source => SYLLABUS.test(`${source.title} ${source.snippet ?? ''}`)
-    const picked = [...sources.filter(syllabus), ...sources.filter(source => !syllabus(source))].slice(0, count)
-    const read = []
-    for (const source of picked) {
-      try {
-        const page = await ingestUrl(source.url, { signal, ...(fetchImpl ? { fetchImpl } : {}) })
-        const body = page.chunks.map(chunk => chunk.text).join('\n').slice(0, PAGE_CHARS)
-        if (body.trim()) read.push({ url: source.url, title: text(page.title || source.title, 200), text: body })
-      } catch (error) {
-        if (signal?.aborted) throw error
-        logger?.debug?.('aha-tutor course research page skipped: %s', error?.code ?? error?.message)
-      }
-    }
-    return read
+    const readable = sources.filter(source => !isVideoUrl(source.url))
+    return readPages([...readable.filter(syllabus), ...readable.filter(source => !syllabus(source))].slice(0, count), signal)
   }
 
   return Object.freeze({ run, exam, pages })

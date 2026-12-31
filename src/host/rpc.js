@@ -382,7 +382,8 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'paper/regrade': payload => ({ job: exams.regrade({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), itemId: questionId(payload.itemId), ...(payload.pictureIds === undefined ? {} : { pictureIds: answerPictures(payload).pictureIds ?? [] }) }) }),
 
     'material/upload': payload => ({ job: studio.upload({ name: payload.name, base64: payload.base64, folderId: folderOf(payload) }) }),
-    'material/url': payload => ({ job: studio.addUrl({ url: payload.url, folderId: folderOf(payload) }) }),
+    'material/url': payload => ({ job: studio.addUrl({ url: payload.url, folderId: folderOf(payload), skipKnown: payload.skipKnown === true }) }),
+    'material/transcript': payload => ({ job: studio.addTranscript({ id: need(payload, 'id', 'mat'), name: payload.name, base64: payload.base64, text: payload.text }) }),
     'material/list': () => studio.listMaterials(),
     'material/search': payload => studio.searchMaterials({ query: typeof payload.query === 'string' ? payload.query : '', folder: payload.folder === 'none' ? 'none' : payload.folder === undefined || payload.folder === null ? undefined : need(payload, 'folder', 'fld') }),
     'material/get': payload => studio.getMaterial({ id: need(payload, 'id', 'mat') }),

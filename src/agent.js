@@ -7,9 +7,11 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { orderOptions } from './core/choice-order.js'
 import { normalizePractice, text } from './core/course-model.js'
 import { newId } from './core/ids.js'
-import { readProfile } from './host/context.js'
+import { cleanMethods, methodIndex, methodsText, pickMethods } from './core/methods.js'
+import { cleanSubject } from './core/subjects.js'
+import { readProfile, readTeaching } from './host/context.js'
 import { generateJson } from './host/generate.js'
-import { detectLanguage, quizPrompt } from './host/prompts.js'
+import { detectLanguage, quizPrompt, styleNote } from './host/prompts.js'
 import { versionIn } from './host/manifest.js'
 import { getRuntime, noteAgentVersion } from './host/runtime.js'
 
@@ -23,6 +25,7 @@ export const TOOL_GUIDE = `## Teaching tools (Aha Tutor)
 - aha_quiz: check understanding with a few interactive questions. The learner answers them right below your reply, once it ends. Use it after explaining something important, or when the learner asks for questions on a topic. The learner's next message reports each question with their answer, the right answer when they missed it and the grading of open answers; then correct each mistake: say what they probably thought, why it fails and how to get it right (on aha_whiteboard when it needs working), and fill the gaps.
 - aha_course: when the learner wants to learn a whole subject systematically, design a personal course in Aha Tutor instead of teaching everything in chat.
 - aha_cheatsheet: make a printable cheat sheet before exams or at the end of a topic.
+- aha_methods: the learner's own methods for solving and answering questions. Look them up before you solve, explain or mark an exam-style question, and go by the one that fits.
 - aha_learner: read what Aha remembers about the learner (background, goals, weak spots, active courses) before planning or when personalizing.
 You can read the files in the learner's workspace but not change them, and nothing the learner allows changes that. When they want a file changed, say so, give them the finished text to paste, and tell them that a new DSH session in Standard mode (标准模式) can edit files.
 Teach for understanding: ask what the learner already knows, check often, and do not just hand over homework answers.`
@@ -30,7 +33,7 @@ Teach for understanding: ask what the learner already knows, check often, and do
 // Everything the tutor may call: its own tools and the read-only ones its
 // preset declares (cordis.patch.yml).
 export const TUTOR_TOOLS = Object.freeze([
-  'aha_whiteboard', 'aha_quiz', 'aha_course', 'aha_cheatsheet', 'aha_learner',
+  'aha_whiteboard', 'aha_quiz', 'aha_course', 'aha_cheatsheet', 'aha_methods', 'aha_learner',
   'read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question',
 ])
 
@@ -72,6 +75,34 @@ export function limitTools(ctx) {
   })
 }
 
+const TOOL_SECTION = 'aha-tutor:tools'
+
+// What the learner set for every answer: how they want to be taught, and
+// which kinds of questions they have a method of their own for. '' when they
+// set nothing.
+async function learnerWishes() {
+  const runtime = getRuntime()
+  await runtime.ready
+  const [{ style }, kept] = await Promise.all([readTeaching(runtime.store), runtime.store.readJson(runtime.store.paths.methods(), null)])
+  const index = methodIndex(cleanMethods(kept).methods)
+  return [
+    styleNote(style),
+    index ? `The learner has methods of their own for these kinds of questions. When one comes up, look it up with aha_methods before you answer, then go by it: call it by its name and take its steps in their order.\n${index}` : '',
+  ].filter(Boolean).join('\n\n')
+}
+
+// They go behind the guide to the tools each time DSH puts the prompt
+// together, so that a change holds from the next answer on (DSH tells a
+// conversation that has begun). DSH 0.2 may not ask; aha_learner and
+// aha_methods still tell of them there.
+function tellWishes(ctx) {
+  ctx.on?.('system-prompt/assemble', async (_assembly, _context, next) => {
+    const assembly = await next()
+    const wishes = await learnerWishes().catch(() => '')
+    return wishes ? { ...assembly, sections: assembly.sections.map(section => (section.name === TOOL_SECTION ? { ...section, text: `${section.text}\n\n${wishes}` } : section)) } : assembly
+  })
+}
+
 const MODES = ['explain', 'solve', 'visualize']
 const TIMELINES = ['intensive', 'balanced', 'relaxed']
 
@@ -90,7 +121,8 @@ async function waitForJob(jobs, id, signal, timeoutMs = 90_000) {
 
 export function apply(ctx) {
   limitTools(ctx)
-  ctx.systemPrompt.section({ name: 'aha-tutor:tools', order: 2950, interpolate: false, text: TOOL_GUIDE })
+  tellWishes(ctx)
+  ctx.systemPrompt.section({ name: TOOL_SECTION, order: 2950, interpolate: false, text: TOOL_GUIDE })
 
   ctx.tools.register(defineTool({
     name: 'aha_whiteboard',
@@ -144,7 +176,7 @@ export function apply(ctx) {
       const language = detectLanguage(topic)
       const quiz = await generateJson(runtime.llm, {
         purpose: 'quick',
-        prompt: quizPrompt({ scopeTitle: `${topic}${args.level ? ` (${text(args.level, 80)})` : ''}`, outline: '', concepts: '', language, count }),
+        prompt: quizPrompt({ scopeTitle: `${topic}${args.level ? ` (${text(args.level, 80)})` : ''}`, outline: '', concepts: '', language, count, learner: await readTeaching(runtime.store, { said: topic }) }),
         maxTokens: 6000,
         signal: exec.signal,
         normalize: raw => {
@@ -204,8 +236,30 @@ export function apply(ctx) {
   }))
 
   ctx.tools.register(defineTool({
+    name: 'aha_methods',
+    description: 'Look up the learner\'s own methods for solving and answering questions (steps, phrases that score, traps), distilled from their materials. Call it before you solve, explain or mark an exam-style question.',
+    parameters: {
+      subject: { type: 'string', description: 'The school subject, e.g. history, math, 政治; leave it out when you are not sure' },
+      question: { type: 'string', description: 'The question or topic at hand, to find the methods that fit' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (args, value) => [{ type: 'text', text: value }],
+    },
+    timeoutMs: 15_000,
+    isConcurrencySafe: () => true,
+    async execute(args) {
+      const runtime = getRuntime()
+      const { methods } = cleanMethods(await runtime.store.readJson(runtime.store.paths.methods(), null))
+      const subject = cleanSubject(args.subject)
+      const found = methodsText(pickMethods(methods, { subjects: subject ? [subject] : null, query: text(args.question, 2000) }))
+      return found ? `The learner's own methods. Go by the one that fits the question at hand, and leave out the rest without a word:\n\n${found}` : 'The learner has no method of their own for this.'
+    },
+  }))
+
+  ctx.tools.register(defineTool({
     name: 'aha_learner',
-    description: 'Read what Aha Tutor remembers about the learner: background, goals, strengths, weak spots, preferred explanations and active courses.',
+    description: 'Read what Aha Tutor remembers about the learner: background, goals, strengths, weak spots, how they want to be taught and active courses.',
     parameters: {},
     output: {
       schema: { type: 'string' },
@@ -222,7 +276,7 @@ export function apply(ctx) {
       if (profile.goals.length) lines.push(`Goals: ${profile.goals.join('; ')}`)
       if (profile.strengths.length) lines.push(`Strengths: ${profile.strengths.join('; ')}`)
       if (profile.weaknesses.length) lines.push(`Weak spots: ${profile.weaknesses.join('; ')}`)
-      if (profile.preferences?.style) lines.push(`Prefers: ${profile.preferences.style}`)
+      if (profile.preferences?.style) lines.push(`${profile.own.style ? 'Asked to be taught this way' : 'Prefers'}: ${profile.preferences.style}`)
       for (const note of profile.notes) lines.push(`Note: ${note}`)
       // What the tutor noted in a course is about that course only.
       for (const course of courses.slice(0, 6)) {

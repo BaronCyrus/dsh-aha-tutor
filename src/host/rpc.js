@@ -6,6 +6,7 @@
 import { ITEM_KINDS as QUESTION_KINDS, LIMITS } from '../core/course-model.js'
 import { EXAM_LIMITS } from '../core/exam.js'
 import { MATERIAL_REMOVE_BATCH } from '../core/library.js'
+import { METHOD_LIMITS } from '../core/methods.js'
 import { OUTLINE_LIMITS } from '../core/outline.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { NOTE_CHARS, PROFILE_FIELDS } from '../core/profile.js'
@@ -16,7 +17,7 @@ import { MAX_IMAGE_BYTES } from './materials.js'
 import { MAX_SPEECH_BYTES } from './speech.js'
 
 const ID = prefix => new RegExp(`^${prefix}_[a-z0-9]{6,40}$`, 'u')
-const IDS = { crs: ID('crs'), les: ID('les'), unt: ID('unt'), prj: ID('prj'), mat: ID('mat'), job: ID('job'), thd: ID('thd'), sht: ID('sht'), chs: ID('chs'), dck: ID('dck'), exm: ID('exm'), nte: ID('nte'), asd: ID('asd'), evd: ID('evd'), cpt: ID('cpt'), fld: ID('fld'), pic: ID('pic'), ppr: ID('ppr') }
+const IDS = { crs: ID('crs'), les: ID('les'), unt: ID('unt'), prj: ID('prj'), mat: ID('mat'), job: ID('job'), thd: ID('thd'), sht: ID('sht'), chs: ID('chs'), dck: ID('dck'), exm: ID('exm'), nte: ID('nte'), asd: ID('asd'), evd: ID('evd'), cpt: ID('cpt'), fld: ID('fld'), pic: ID('pic'), ppr: ID('ppr'), mth: ID('mth') }
 
 // A picture's base64, within the bytes a picture may have.
 const PICTURE_BASE64_MAX = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 8
@@ -259,7 +260,28 @@ function filingOf(payload, fields = ['subject', 'genre']) {
   return set
 }
 
-export function createRoutes({ courses, merger, lessons, learner, studio, folders, filing, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter }) {
+// A method in the learner's words: strings and lists of strings, which the
+// service cuts to size, and its subject, null for every one.
+function methodOf(value) {
+  if (!value || typeof value !== 'object') throw new TutorError('invalid', 'Invalid method')
+  const words = entry => (typeof entry === 'string' ? entry : '')
+  const list = entry => (Array.isArray(entry) ? entry.filter(item => typeof item === 'string').slice(0, 100) : [])
+  const { subject = null } = value
+  if (subject !== null && (typeof subject !== 'string' || subject.length > 200)) throw new TutorError('invalid', 'Invalid subject')
+  return { title: words(value.title), when: words(value.when), steps: list(value.steps), phrases: list(value.phrases), pitfalls: list(value.pitfalls), subject }
+}
+
+// Suggestions of a distilling, by their keys.
+const suggestionKey = value => {
+  if (typeof value !== 'string' || !/^s\d{1,3}$/u.test(value)) throw new TutorError('invalid', 'Invalid suggestion')
+  return value
+}
+function suggestionKeys(value) {
+  if (!Array.isArray(value) || !value.length || value.length > METHOD_LIMITS.found) throw new TutorError('invalid', 'Pick at least one method')
+  return value.map(suggestionKey)
+}
+
+export function createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter }) {
   return {
     'app/info': () => info(),
 
@@ -336,7 +358,7 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
         itemKind: QUESTION_KINDS.includes(payload.evidence?.itemKind) ? payload.evidence.itemKind : undefined,
       },
     }),
-    'lesson/grade': payload => lessons.grade({ item: payload.item, response: answerOf(payload.response), ...answerPictures(payload), language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined, doubt: typeof payload.doubt === 'string' ? payload.doubt.slice(0, 300) : '' }),
+    'lesson/grade': payload => lessons.grade({ item: payload.item, response: answerOf(payload.response), ...answerPictures(payload), scope: quoteScope(payload), language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined, doubt: typeof payload.doubt === 'string' ? payload.doubt.slice(0, 300) : '' }),
     // An answer given by mistake (evidenceId: what recording it returned), in a
     // course or in a round of an exam's own mistakes.
     'item/take-back': payload => {
@@ -436,6 +458,17 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
     'material/file': payload => filing.setMaterial({ id: need(payload, 'id', 'mat'), ...filingOf(payload) }),
     'library/filing': () => filing.state(),
     'library/file-all': () => ({ job: filing.fileAll() }),
+    // The learner's own methods (see host/methods.js): distilled from
+    // materials, looked over, kept, and written or changed by hand.
+    'method/list': () => methods.list(),
+    'method/save': payload => methods.save({ id: optional(payload, 'id', 'mth'), method: methodOf(payload.method) }),
+    'method/on': payload => methods.setOn({ id: need(payload, 'id', 'mth'), on: payload.on === true }),
+    'method/remove': payload => methods.remove({ id: need(payload, 'id', 'mth') }),
+    'method/estimate': payload => methods.estimate({ materialIds: idList(payload.materialIds, 'mat', METHOD_LIMITS.materials) }),
+    'method/distill': payload => ({ job: methods.distill({ materialIds: idList(payload.materialIds, 'mat', METHOD_LIMITS.materials), focus: payload.focus }) }),
+    'method/found-edit': payload => methods.editFound({ key: suggestionKey(payload.key), method: methodOf(payload.method) }),
+    'method/found-apply': payload => methods.apply({ keys: suggestionKeys(payload.keys) }),
+    'method/found-discard': () => methods.discard(),
     'folder/list': () => folders.list(),
     'folder/create': payload => folders.create({ name: typeof payload.name === 'string' ? payload.name : '', reuse: payload.reuse === true }),
     'folder/rename': payload => folders.rename({ id: need(payload, 'id', 'fld'), name: typeof payload.name === 'string' ? payload.name : '' }),

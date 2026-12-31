@@ -688,7 +688,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
           {preparing ? <PrepProgress prep={prep} label={bufferingLabel} first={!steps.length} hand={settings.boardFont !== 'standard'} /> : null}
           {check ? <div ref={checkCard} className="aha-checkCard">
             <div className="aha-spread"><b>{t('checkTitle')}</b></div>
-            <ItemCard key={check.id} item={check} language={language} allowPictures={scope.kind === 'lesson' && recordChecks && !current?.aside} onResult={onCheckResult} onContinue={continueCheck} continueLabel={needsCorrection ? t('seeCorrection') : undefined} keyboard
+            <ItemCard key={check.id} item={check} language={language} from={scope.kind === 'lesson' ? { courseId: scope.courseId, lessonId: scope.lessonId } : undefined} allowPictures={scope.kind === 'lesson' && recordChecks && !current?.aside} onResult={onCheckResult} onContinue={continueCheck} continueLabel={needsCorrection ? t('seeCorrection') : undefined} keyboard
               onTakeBack={countsFor?.courseId ? takeBackCheck : undefined} takenBack={takenChecks.includes(check.id)} comesBack={lesson && !current?.aside} />
           </div> : null}
         </div>

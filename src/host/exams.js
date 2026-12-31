@@ -39,7 +39,7 @@ import { correctedItem, itemForCheck } from '../core/item-fix.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { toDay } from '../core/planner.js'
 import { introOnly } from '../core/video.js'
-import { materialKind, materialMeta, materialPassages, outlineText, readMaterials } from './context.js'
+import { materialKind, materialMeta, materialPassages, outlineText, readMaterials, readTeaching } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { askedItem, createPapers, rescored } from './papers.js'
 import { checkSectionPrompt, detectLanguage, examStructurePrompt, gradePaperPrompt, paperSectionPrompt, reviseStructurePrompt } from './prompts.js'
@@ -90,6 +90,13 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
 
   async function linkedCourse(exam) {
     return exam.courseId ? courses.readCourse(exam.courseId).catch(() => null) : null
+  }
+
+  // What the teacher is told of the learner for an exam: how they want to be
+  // spoken to, and their methods for its subject, which its course, its
+  // materials, its title or its paper's structure name.
+  async function teaching(exam, { course, materials = [], subject = '', query, few }) {
+    return readTeaching(store, { course, materials: materials.map(({ meta }) => meta), said: `${exam.title} ${subject}`, query, few })
   }
 
   const conceptsOf = course => (course ? [...conceptIndex(course).values()] : [])
@@ -407,12 +414,13 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
 
       // One section's questions (also a few to replace repeats: section then
       // holds how many and their points), with what the paper asks already.
-      const write = (section, asked) => {
+      const write = async (section, asked) => {
         const query = [section.title, ...topics.map(topic => topic.name)].join('\n')
         const found = materialPassages(materials, { query, maxChars: 6000 })
         const sample = samples.length ? materialPassages(samples, { query: section.title || section.kind, maxChars: 2500 }) : { text: '' }
         const allowed = readPages(found.passages)
         const tidy = item => orderOptions(scrubItem(item, allowed))
+        const learner = await teaching(exam, { course, materials, subject: structure.subject, query })
         return generateJson(llm, {
           purpose: 'teach',
           prompt: paperSectionPrompt({
@@ -427,6 +435,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
             earlier: asked,
             language,
             paperLanguage,
+            learner,
           }),
           maxTokens: Math.min(16_000, 2000 + section.count * 700 + (PASSAGE_KINDS.includes(section.kind) ? (section.passages ?? 1) * 1800 : 0)),
           signal: api.signal,
@@ -548,6 +557,9 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   async function gradeOpen(paper, found, answer, { examId, signal }) {
     const { item } = found
     const key = itemKey({ kind: 'paper', paperId: paper.id, itemId: item.id })
+    // Marking goes on for an exam taken off the plan meanwhile.
+    const exam = await entry(examId).catch(() => ({ title: '' }))
+    const learner = await teaching(exam, { course: await linkedCourse(exam), subject: paper.structure?.subject, query: item.prompt, few: true })
     // doubt: what the first look was not sure about. The second one is taken
     // by the teach model, thinking.
     const look = async (doubt = '') => {
@@ -562,7 +574,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
         purpose,
         ...(doubt ? { effort: 'low' } : {}),
         ...input.attachments,
-        prompt: gradePaperPrompt({ item: askedItem(found), response: answer.response ?? '', views: input.views, language: paper.language, doubt }),
+        prompt: gradePaperPrompt({ item: askedItem(found), response: answer.response ?? '', views: input.views, language: paper.language, doubt, learner }),
         maxTokens: 3000,
         signal,
         normalize: raw => {

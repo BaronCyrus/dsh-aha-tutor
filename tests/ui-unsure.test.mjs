@@ -129,6 +129,7 @@ test('the teacher asks back without telling; the learner adds to the answer and 
   await page.press(zh.confSure)
   await page.press(zh.submit)
   assert.deepEqual(page.sent('lesson/grade').map(payload => payload.doubt), [undefined, ASKS], 'a second look before asking')
+  assert.equal(page.sent('lesson/grade').some(payload => 'scope' in payload), false, 'nothing is known of where this one is from')
   assert.match(page.shows(), new RegExp(`${zh.unsureTitle}${ASKS}`, 'u'))
   assert.doesNotMatch(page.shows(), new RegExp(TELLS, 'u'), 'the grader\'s feedback would give the answer away')
   assert.equal(results.length, 0)
@@ -186,6 +187,7 @@ test('a round records an unsettled answer only once the teacher has checked it',
   await page.press(zh.confSure)
   await page.press(zh.submit)
   await page.press(zh.unsureReveal)
+  assert.deepEqual(page.sent('lesson/grade').map(payload => payload.scope), Array(2).fill({ courseId: COURSE, lessonId: LESSON.id }), 'both looks are told the lesson, for its methods and style')
   assert.equal(page.sent('lesson/record').length, 0)
 
   await page.press(zh.unsureCheck)
@@ -203,6 +205,26 @@ test('a round records an unsettled answer only once the teacher has checked it',
   await page.press(zh.skip)
   assert.match(page.shows(), /本组练习完成：答对 1\/2/u)
   await act(async () => page.renderer.unmount())
+})
+
+test('an answer is marked knowing the course, lesson, unit or materials its question belongs to', async context => {
+  globalThis.window = { addEventListener() {}, removeEventListener() {} }
+  context.after(() => { delete globalThis.window })
+  const [COURSE, OTHER, LESSON, UNIT, MATERIAL] = ['crs_marked0001', 'crs_marked0002', 'les_marked0001', 'unt_marked0001', 'mat_marked0001']
+  const round = { 'concept/drill': () => ({ drill: { items: [ITEM], conceptName: '传热方式', lessonId: LESSON } }), 'unit/quiz': () => ({ quiz: { items: [ITEM] } }), 'items/get': () => ({ item: { title: '热学', items: [ITEM], materialIds: [MATERIAL] } }), 'review/session': () => ({ items: [{ item: ITEM, courseId: OTHER, lessonId: LESSON }] }) }
+  for (const [screen, scope] of [
+    [{ courseId: COURSE, unitId: UNIT }, { courseId: COURSE, unitId: UNIT }],
+    [{ courseId: COURSE, conceptId: 'cpt_heatflow1' }, { courseId: COURSE, lessonId: LESSON }],
+    [{ review: true }, { courseId: OTHER, lessonId: LESSON }],
+    [{ deckId: 'dck_marked0001' }, { materialIds: [MATERIAL] }],
+  ]) {
+    const page = await render(h(bundle.PracticeScreen, screen), { grades: [settled], ...round })
+    await page.write(VAGUE)
+    await page.press(zh.confSure)
+    await page.press(zh.submit)
+    assert.deepEqual(page.sent('lesson/grade').map(payload => payload.scope), [scope], JSON.stringify(screen))
+    await act(async () => page.renderer.unmount())
+  }
 })
 
 test('a round says how many answers did not count', async context => {

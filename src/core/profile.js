@@ -2,14 +2,16 @@
 // what the tutor noted in each course, which only that course uses.
 //
 // The learner's part is theirs alone: what they write on the profile page,
-// plus the background and the preferred style, which the tutor fills in
-// until the learner writes their own. The tutor's goals, strengths, weak
+// plus the background and how they want to be taught (the style, written in
+// the settings, see teaching-style.js), which the tutor fills in until the
+// learner writes their own. The tutor's goals, strengths, weak
 // spots and notes belong to the course they were noted in. Before they did,
 // the tutor wrote them into the learner's lists; reading such a profile
 // moves the tutor's entries to `earlier`, which no prompt uses and which the
 // learner can delete or keep as their own.
 
 import { text } from './course-model.js'
+import { cleanStyle, GUESS_CHARS } from './teaching-style.js'
 
 export const PROFILE_VERSION = 2
 // The lists the learner and the tutor both keep.
@@ -94,7 +96,7 @@ export function cleanProfile(raw) {
     name: text(profile.name, 20).replace(/[\r\n]+/gu, ' '),
     background: text(profile.background, 600),
     preferences: {
-      style: text(profile.preferences?.style, 120),
+      style: profile.own?.style === true ? cleanStyle(profile.preferences?.style) : text(profile.preferences?.style, GUESS_CHARS),
       pace: ['slow', 'normal', 'fast'].includes(profile.preferences?.pace) ? profile.preferences.pace : 'normal',
     },
     // Whether the learner wrote the background and the style themselves.

@@ -671,11 +671,16 @@ export function MaterialPicker({ selected, onChange, onClose, exclude = [], max 
   </Modal>
 }
 
-// The library's two pages: materials, and the learner's courses as materials.
-export function LibraryTabs({ page, onChange, materials, courses }) {
+// The library's pages: materials, the learner's courses as materials (once
+// there are any) and, given their count, the learner's methods.
+export function LibraryTabs({ page, onChange, materials, courses, methods }) {
   const { t } = useApp()
+  const pages = [['materials', 'libraryMaterials', materials], ...(courses ? [['courses', 'libraryCourses', courses]] : []), ...(methods === undefined ? [] : [['methods', 'libraryMethods', methods]])]
+  // On a narrow page the row is wider than the screen.
+  const active = useRef(null)
+  useEffect(() => { active.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [page])
   return <div className="aha-tabs" role="tablist">
-    {[['materials', 'libraryMaterials', materials], ['courses', 'libraryCourses', courses]].map(([key, label, count]) => <button key={key} type="button" role="tab" className="aha-tab" data-active={page === key} aria-selected={page === key} onClick={() => onChange(key)}>{t(label)} <small>{count}</small></button>)}
+    {pages.map(([key, label, count]) => <button key={key} ref={page === key ? active : undefined} type="button" role="tab" className="aha-tab" data-active={page === key} aria-selected={page === key} onClick={() => onChange(key)}>{t(label)} <small>{count}</small></button>)}
   </div>
 }
 

@@ -398,6 +398,23 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-mergedNote{gap:8px;background:color-mix(in srgb,var(--aha-brand) 6%,var(--aha-surface))}
 /* The course the units under it came from. */
 .aha-unitPart{margin:6px 0 2px;color:var(--aha-muted);font-size:${px(13.5)};font-weight:600}
+/* 解题方法 (LibraryMethods.jsx): what a method says, and what was found. */
+.aha-method{display:flex;flex-direction:column;gap:6px;line-height:1.6}
+.aha-method ol,.aha-method ul{margin:0;padding-left:1.6em;display:flex;flex-direction:column;gap:2px}
+.aha-methodPart{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.aha-methodPart>b{flex:none;color:var(--aha-muted);font-size:${px(13.5)};font-weight:600}
+.aha-methodPart>.aha-markdown,.aha-methodPart>ul,.aha-methodPart>.aha-row{flex:1 1 16em;min-width:0}
+.aha-methodDiff{flex:1 1 12em;min-width:0;overflow-wrap:anywhere}
+.aha-methodOn{gap:6px;flex:none;cursor:pointer;font-size:${px(14)};color:var(--aha-muted)}
+.aha-card[data-off=true]>:not(.aha-spread){opacity:.6}
+.aha-found{gap:12px;border-color:color-mix(in srgb,var(--aha-brand) 45%,var(--aha-border))}
+.aha-foundItem{display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:1px solid var(--aha-border)}
+.aha-foundItem[data-off=true]>:not(.aha-spread){opacity:.55}
+.aha-foundTitle{gap:8px;flex:1 1 14em;min-width:0;flex-wrap:nowrap;cursor:pointer}
+.aha-foundTitle>.aha-tag{flex:none}
+.aha-textLink{padding:0;border:0;background:none;color:var(--aha-brand);font:inherit;font-size:${px(14)};cursor:pointer}.aha-textLink:hover{text-decoration:underline}
+.aha-tagX{padding:0 0 0 2px;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.aha-styleIdea{padding:3px 10px;font-size:${px(13.5)}}
 /* What there is to pick from, in the material picker. */
 .aha-pickList{gap:6px;flex:0 1 auto;min-height:min(150px,30vh);max-height:320px;overflow:auto}
 .aha-pickRow{flex-direction:row;align-items:center;gap:10px}

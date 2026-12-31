@@ -186,7 +186,7 @@ test('one subject for everything needs no row of subjects', async () => {
 
 test('the library\'s second page lists the learner\'s courses, to build on once begun', async () => {
   const { renderer, calls, visited } = await render('MaterialsScreen', library(LIBRARY, { 'library/courses': { courses: [course('methods001', 12, { subject: 'history' }), course('fresh00001', 0)] }, 'course/start': { job: { id: 'job_x' } } }))
-  assert.deepEqual(renderer.root.findAll(node => node.props.role === 'tab').map(textOf), ['资料 4', '我的课程 2'])
+  assert.deepEqual(renderer.root.findAll(node => node.props.role === 'tab').map(textOf), ['资料 4', '我的课程 2', '解题方法 0'])
   await act(async () => { renderer.root.findAll(node => node.props.role === 'tab')[1].props.onClick() })
   assert.match(textOf(renderer.root), /已讲 12 \/ 40 讲/u)
   assert.match(textOf(renderer.root), /还没开讲，先学一讲才能当资料/u)

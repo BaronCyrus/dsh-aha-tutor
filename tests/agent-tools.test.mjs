@@ -7,12 +7,12 @@ import { parse } from 'yaml'
 import { apply, inject, limitTools, TOOL_GUIDE, TUTOR_TOOLS } from '../src/agent.js'
 import { agentVersion, publishRuntime } from '../src/host/runtime.js'
 
-test('the preset registers five tools with schemas DSH accepts and a guide section', async () => {
+test('the preset registers its tools with schemas DSH accepts and a guide section', async () => {
   const tools = []
   const sections = []
   apply({ tools: { register: definition => { tools.push(definition); return () => undefined } }, systemPrompt: { section: section => { sections.push(section); return () => undefined } } })
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['aha_cheatsheet', 'aha_course', 'aha_learner', 'aha_quiz', 'aha_whiteboard'])
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['aha_cheatsheet', 'aha_course', 'aha_learner', 'aha_methods', 'aha_quiz', 'aha_whiteboard'])
   assert.equal(sections[0].interpolate, false)
   assert.equal(sections[0].text, TOOL_GUIDE)
 
@@ -134,4 +134,39 @@ test('the tutor knows that it cannot change files, and what can', () => {
   const line = TOOL_GUIDE.split('\n').find(text => /files/u.test(text)) ?? ''
   assert.match(line, /read .* not change/u)
   assert.match(line, /Standard mode \(标准模式\)/u)
+})
+
+test('a conversation is told how the learner wants to be taught and what they have methods for, as it is by then', async () => {
+  const handlers = new Map()
+  const tools = new Map()
+  apply({ tools: { register: tool => { tools.set(tool.name, tool) } }, systemPrompt: { section() {} }, on: (event, handler) => handlers.set(event, handler) })
+  const guide = { name: 'aha-tutor:tools', order: 2950, text: TOOL_GUIDE }
+  const other = { name: 'persona', order: 1, text: 'x' }
+  const assemble = async () => (await handlers.get('system-prompt/assemble')({}, {}, async () => ({ sections: [other, guide], contexts: [] }))).sections
+  // The host row may not be there (yet): the prompt is as it was.
+  assert.deepEqual(await assemble(), [other, guide])
+
+  const files = { 'profile.json': null, 'methods.json': null }
+  const unpublish = publishRuntime({
+    ready: Promise.resolve(),
+    store: { readJson: async path => { if (files[path] instanceof Error) throw files[path]; return files[path] }, paths: { profile: () => 'profile.json', methods: () => 'methods.json' } },
+  })
+  try {
+    assert.deepEqual(await assemble(), [other, guide], 'nothing set, nothing said')
+    files['profile.json'] = { version: 2, preferences: { style: '先给结论' }, own: { style: true } }
+    const method = (id, title, subject, on = true) => ({ id, title, when: `${title}的题`, steps: ['审题'], subject, on })
+    files['methods.json'] = { methods: [method('mth_aaaaaa1', '历史四步法', 'history'), method('mth_bbbbbb2', '政治主体法', 'politics'), method('mth_cccccc3', '关掉的', 'history', false)] }
+    const [first, second] = await assemble()
+    assert.equal(first, other)
+    assert.ok(second.text.startsWith(TOOL_GUIDE))
+    assert.match(second.text, /<teaching_style>\n先给结论\n<\/teaching_style>[\s\S]*look it up with aha_methods before you answer[\s\S]*- 历史四步法 \(history\): 历史四步法的题\n- 政治主体法 \(politics\): 政治主体法的题$/u)
+    const look = args => tools.get('aha_methods').execute(args)
+    assert.match(await look({ subject: '历史', question: '分封制' }), /Go by the one that fits[\s\S]*\[1\] 历史四步法\nFor: 历史四步法的题\nSteps: \(1\) 审题$/u)
+    assert.match(await look({}), /\[1\] 历史四步法[\s\S]*\[2\] 政治主体法/u)
+    assert.match(await look({ subject: '数学' }), /no method of their own/u)
+    files['methods.json'] = new Error('EACCES')
+    assert.deepEqual(await assemble(), [other, guide], 'a file that cannot be read stops no conversation')
+  } finally {
+    unpublish()
+  }
 })

@@ -207,7 +207,7 @@ saving('what a course does not have cannot be chosen', async render => {
   const resolved = await render(practice(), coursePage({ ready: { boards: [], practice: [], sheets: [], cards: none }, mistakes: [row(3, { resolvedAt: '2026-12-01T00:00:00.000Z' })] }))
   // From the menu of the course as well.
   await resolved.press('⋯')
-  await resolved.press(resolved.home.querySelector('.aha-spread').parentNode.querySelectorAll('.aha-card button')[3])
+  await resolved.press([...resolved.home.querySelectorAll('.aha-spread .aha-card button')].find(node => node.textContent === zh.ankiExport))
   assert.deepEqual(resolved.boxes(), [[zh.ankiNoCards, false, true], [zh.ankiNoMissed, false, true], ['也带上已经解决的 1 道', false, false]])
   assert.ok(resolved.button(zh.ankiMake, resolved.dialog()).hasAttribute('disabled'))
   await resolved.tick(2)

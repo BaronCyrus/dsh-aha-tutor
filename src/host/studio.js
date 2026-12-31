@@ -13,8 +13,8 @@ import { fileAs, genreOf, saidFiling, subjectOf, titleSubject } from '../core/su
 import { checkRange, checkSheet, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownBoard, shownSheet } from '../core/citations.js'
 import { buildIndex, documentParts, formatPassages, materialParts, passageRange, search, snippetOf, spreadPassages } from '../core/retrieval.js'
 import { introOnly, isVideoUrl } from '../core/video.js'
-import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readLearner, readMaterials } from './context.js'
-import { fieldCounter, generateJson, generateSteps, generateText, TutorError } from './generate.js'
+import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readMaterials, readTeaching } from './context.js'
+import { fieldCounter, generateJson, generateSteps, generateText, PART_FAILURES, TutorError } from './generate.js'
 import { createFiling } from './filing.js'
 import { createFolders } from './folders.js'
 import { waitAtMost } from './jobs.js'
@@ -37,10 +37,8 @@ const DIGEST_NOTES_CHARS = 48_000
 // transcript comes near.
 const PASTED_CHARS = 1_000_000
 const TRANSCRIPT_BYTES = 20 * 1024 * 1024
-// Parts of a material written at the same time for a deck or a quiz, and
-// the failures that only cost a part.
+// Parts of a material written at the same time for a deck or a quiz.
 const PART_WORKERS = 3
-const PART_FAILURES = new Set(['bad-output', 'llm-empty', 'llm-timeout', 'llm-failed', 'llm-context'])
 
 // A study aid's title: the materials, and the focus when there is one.
 const titleOf = (scope, focus) => (focus ? `${scope.title} · ${focus}` : scope.title)
@@ -541,6 +539,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     return jobs.start('studio/quiz', async api => {
       const scope = await scopeOf(materialIds)
       const wanted = text(focus, 300)
+      const learner = await readTeaching(store, { materials: scope.materials.map(({ meta }) => meta), query: wanted || scope.outline })
       const parts = partsOf(scope)
       const whole = materialQuizRange(parts.reduce((sum, part) => sum + part.chars, 0))
       const rangeOf = part => (wanted ? materialQuizRange(part.chars) : shareRange(whole, parts.length))
@@ -548,7 +547,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
         const range = rangeOf(part)
         return generateJson(llm, {
           purpose: 'teach',
-          prompt: quizPrompt({ scopeTitle: scope.title, outline: scope.outline, concepts: '', passages: formatPassages(part.passages, part.source), language: scope.language, range, part: part.label, focus: wanted }),
+          prompt: quizPrompt({ scopeTitle: scope.title, outline: scope.outline, concepts: '', passages: formatPassages(part.passages, part.source), language: scope.language, range, part: part.label, focus: wanted, learner }),
           maxTokens: 2000 + range.max * 500,
           signal: api.signal,
           onText,
@@ -655,7 +654,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
         const failed = ownViews.map(view => view.meta.failed).find(code => code && code !== 'failed')
         throw new TutorError(failed ?? 'pictures-unread', 'No text could be read from the pictures')
       }
-      const profile = await readLearner(store)
+      const learner = await readTeaching(store, { materials: materials.map(({ meta }) => meta), said: typed, query: [typed, ...views.map(view => view.text)].filter(Boolean).join('\n') })
       const history = (thread?.turns ?? []).slice(-4).map(turn => `Learner (${turn.mode}): ${turn.request}${turn.pictures?.length ? ` [with ${turn.pictures.length} picture(s)]` : ''}\nTutor board: ${(shownBoard(turn.board)?.steps ?? []).slice(0, 6).map(step => step.say).join(' ')}`).join('\n\n')
       const pictureImages = await pictures.images(views)
       const images = [...pictureImages, ...await assistImages(ids)].slice(0, QUESTION_PICTURES)
@@ -672,7 +671,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
           language,
           passages: found.text,
           history,
-          learner: { profile },
+          learner,
           pictures: views.length ? { shown: pictureImages.length, earlier: Math.min(seenEarlier, pictureImages.length), texts, unseen: ownViews.filter(view => view.seen === 'none').length } : undefined,
         }),
         images: images.length ? images : undefined,

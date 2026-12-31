@@ -24,6 +24,11 @@ export class TutorError extends Error {
   }
 }
 
+// What may go wrong with one part of something read or written part by part
+// and be left to another try, or left out: the model's sign-in, its quota or
+// its absence stops the whole of it.
+export const PART_FAILURES = new Set(['bad-output', 'llm-empty', 'llm-timeout', 'llm-failed', 'llm-context', 'llm-cut-off'])
+
 const REPAIR = 'Your previous reply could not be parsed as JSON. Reply again with the complete answer as valid JSON only — no code fences, no commentary.'
 
 // onText(delta), when given, streams the first answer (used for progress);

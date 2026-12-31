@@ -2,6 +2,25 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **解题方法** (Methods), a page of the library: which questions a method is for, its steps, the phrases that score and the traps. **提炼方法** (Distill methods) reads materials and taught courses, up to 60 at a time, and lists the methods they teach; the learner changes them, picks, and only then are they kept. Distilling more of a subject says what is new and what it would add to a method that is there. Methods can be written by hand, changed, switched off and deleted.
+- The tutor goes by the methods of a subject by itself, and by those for every subject: it works examples and questions by them, by name and step by step, in class, in instant help, when it explains a question and in a DSH chat, where it looks them up (`aha_methods`). Practice, quizzes and mock papers explain by them. Comments on an answer say which step or phrase was missing; the score stays that of the model answer.
+- **导出 Skill** (Export as Skill): the methods in use as `SKILL.md` files, a folder for each subject, for Claude, Codex or DSH's Standard mode.
+- **授课风格** (Teaching style) in Settings: how the learner wants to be taught, in their own words, up to 600 characters. Lessons, answers, explanations and comments follow it, and so does the tutor in a DSH chat; facts, scores and the language of a course do not change. A course can have its own, from its ⋯ menu.
+
+### Changed
+
+- Lessons open in different ways, by what they teach: with what they are for, the result, an exercise, an everyday case, a common mistake, or where the last one stopped. They used to open with a riddle or a surprising fact nearly every time.
+- What the learner wrote under "How I like things explained" in My profile is now the teaching style in Settings, and clearing the profile leaves it. What the tutor noted there itself is shown in Settings, to take over or delete.
+- Solving a problem in instant help ends with another question of its kind, not the same one again.
+
+### Fixed
+
+- A step of a board was lost when the model wrote a formula's backslashes single, or two steps on one line; it was the first step, with the lesson's title, in two of five lessons looked at. Commands such as `\frac` and `\theta` that came through as control characters are read as they were meant.
+
 ## 2.2.0 - 2026-12-31
 
 ### Added

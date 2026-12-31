@@ -6,6 +6,7 @@ import { join, relative, sep } from 'node:path'
 
 import { safeRelativePath, text } from '../core/course-model.js'
 import { assertId } from '../core/ids.js'
+import { readTeaching } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { safeFileName } from './courses.js'
 import { projectReviewPrompt } from './prompts.js'
@@ -177,7 +178,7 @@ export function createProjects({ store, llm, jobs, courses, projectsRoot = resol
       if (!parts.length) throw new TutorError('nothing-to-review', 'Nothing to review yet: write a note or work in the project folder first')
       const result = await generateJson(llm, {
         purpose: 'teach',
-        prompt: projectReviewPrompt({ project, submission: parts.join('\n\n'), language: course.language }),
+        prompt: projectReviewPrompt({ project, submission: parts.join('\n\n'), language: course.language, learner: await readTeaching(store, { course }) }),
         maxTokens: 5000,
         signal: api.signal,
         normalize: raw => {

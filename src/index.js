@@ -19,6 +19,7 @@ import { createJobs } from './host/jobs.js'
 import { createLearner } from './host/learner.js'
 import { createLessons } from './host/lessons.js'
 import { createLlmPort } from './host/llm.js'
+import { createMethods } from './host/methods.js'
 import { createMerger } from './host/merge.js'
 import { createMistakes } from './host/mistakes.js'
 import { createOriginals } from './host/originals.js'
@@ -74,6 +75,7 @@ export function apply(ctx) {
   const folders = createFolders({ store })
   const originals = createOriginals({ store, jobs })
   const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, filing, pictures, originals })
+  const methods = createMethods({ store, llm, jobs, filing, uiLanguage: () => uiLanguage })
   const projects = createProjects({ store, llm, jobs, courses })
   const samples = createSamples({ dirUrl: new URL('../samples/', import.meta.url), courses })
   const tts = createTts({ cacheDir: store.paths.ttsCache(), getSecret: provider => keys.read(provider) })
@@ -96,7 +98,7 @@ export function apply(ctx) {
   }
 
   const routes = {
-    ...createRoutes({ courses, merger, lessons, learner, studio, folders, filing, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter }),
+    ...createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter }),
     'app/info': payload => info(payload),
     'samples/list': () => samples.list(),
     'samples/import': payload => samples.importSample({ id: payload.id }),

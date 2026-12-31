@@ -21,6 +21,7 @@ import { dueMistakes, itemSig, MISTAKE_ROUND, mistakeState } from '../core/mista
 import { addDays, buildPlan, daysBetween, inOrder, mergeAgenda, planCalendar, REVIEW_MINUTES, ROUND_EARLIEST, roundStarts, toDay, WEEKLY_CHOICES } from '../core/planner.js'
 import { WARM_UP } from '../core/prerequisites.js'
 import { cleanProfile, COURSE_NOTES, emptyProfile, entryList, LIST_ITEMS, MY_NOTES, NOTE_CHARS, PROFILE_FIELDS, PROFILE_LISTS } from '../core/profile.js'
+import { cleanStyle, GUESS_CHARS } from '../core/teaching-style.js'
 import { readProfile, readProgress } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
@@ -83,17 +84,18 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     return { ...profile, courses }
   }
 
-  // The learner saves the profile page. Fields left out keep their values;
-  // the lists and the notes are theirs as they give them. The background and
-  // the style are theirs once they change them, and the tutor's again once
-  // they empty them.
+  // The learner saves the profile page, or how they want to be taught (the
+  // style, in the settings). Fields left out keep their values; the lists and
+  // the notes are theirs as they give them. The background is theirs once
+  // they change it, the style once they save one, even the tutor's words;
+  // both are the tutor's again once they empty them.
   async function saveProfile(patch = {}) {
     await updateProfile(current => {
       const own = { ...current.own }
       const background = patch.background === undefined ? current.background : text(patch.background, 600)
       if (background !== current.background) own.background = Boolean(background)
-      const style = patch.preferences?.style === undefined ? current.preferences.style : text(patch.preferences.style, 120)
-      if (style !== current.preferences.style) own.style = Boolean(style)
+      const style = patch.preferences?.style === undefined ? current.preferences.style : cleanStyle(patch.preferences.style)
+      if (patch.preferences?.style !== undefined) own.style = Boolean(style)
       return {
         ...current,
         ...(patch.name === undefined ? {} : { name: patch.name }),
@@ -107,9 +109,10 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     return getProfile()
   }
 
-  // Everything goes: the learner's part and all the tutor noted.
+  // Everything goes: the learner's part and all the tutor noted. How they
+  // want to be taught stays: it is one of their settings.
   async function clearProfile() {
-    await store.writeJson(store.paths.profile(), { ...emptyProfile(), updatedAt: now().toISOString() })
+    await updateProfile(current => ({ ...emptyProfile(), ...(current.own.style ? { preferences: { ...emptyProfile().preferences, style: current.preferences.style }, own: { background: false, style: true } } : {}) }))
     return getProfile()
   }
 
@@ -208,7 +211,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
         const note = text(update?.newNote, NOTE_CHARS)
         const fresh = note && ![...before.notes, ...current.notes, ...current.removed.notes].includes(note)
         const background = text(update?.background, 600)
-        const style = text(update?.preferences?.style, 120)
+        const style = text(update?.preferences?.style, GUESS_CHARS)
         return {
           ...current,
           background: current.own.background ? current.background : background || current.background,

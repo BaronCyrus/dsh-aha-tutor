@@ -309,7 +309,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
         <summary>{t('previousAnswerPictures')}</summary>
         <TurnPictures answer pictures={item.context.mistake.pictures} />
       </details> : null}
-      <Askable from="question" title={set.title} off={!isAnswered(results, index)} scope={askedFrom(set, item)} className="aha-card"><PageScope scope={set.pages ?? contextPages(item.context)}><ItemCard key={`${index}`} item={item} language={set.language} allowPictures onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null && !asker.open}
+      <Askable from="question" title={set.title} off={!isAnswered(results, index)} scope={askedFrom(set, item)} className="aha-card"><PageScope scope={set.pages ?? contextPages(item.context)}><ItemCard key={`${index}`} item={item} language={set.language} from={markedFor(place, set, item)} allowPictures onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null && !asker.open}
         onExplain={itemSource(place, item) ? () => setExplaining(index) : undefined}
         onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null}
         onTakeBack={() => takeBack(index)} takenBack={results.some(result => result.index === index && result.takenBack)} comesBack={!deckId} draft={draftOf(index)} /></PageScope></Askable>
@@ -332,6 +332,14 @@ function contextPages(context) {
 function askedFrom(set, item) {
   if (set.pages?.ids?.length) return { materialIds: set.pages.ids }
   return item.context?.courseId ? { courseId: item.context.courseId, ...(item.context.lessonId ? { lessonId: item.context.lessonId } : {}) } : undefined
+}
+
+// The same for whoever marks the answer, who does not know the screen: a
+// round of a lesson, a unit or a concept is of its course.
+function markedFor({ courseId, lessonId, unitId }, set, item) {
+  const lesson = lessonId ?? set.lessonId
+  const round = courseId ? { courseId, ...(lesson ? { lessonId: lesson } : {}), ...(unitId ? { unitId } : {}) } : undefined
+  return askedFrom(set, item) ?? round
 }
 
 // A question a check fixed, with where the round's question came from (a

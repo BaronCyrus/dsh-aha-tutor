@@ -10,7 +10,7 @@ import { fixCjkRadicals } from './cjk.js'
 export const QUOTE_LIMITS = Object.freeze({ text: 2400, around: 700, figure: 12_000, title: 160 })
 
 // Where it can be selected. The teacher is told in words (host/prompts.js).
-export const QUOTE_PLACES = Object.freeze(['board', 'transcript', 'caption', 'goals', 'page', 'question', 'mistake', 'paper', 'sheet', 'handout', 'notes', 'digest', 'card'])
+export const QUOTE_PLACES = Object.freeze(['board', 'transcript', 'caption', 'goals', 'page', 'question', 'mistake', 'paper', 'sheet', 'handout', 'notes', 'digest', 'card', 'method'])
 
 // Text read off the page: no invisible characters, one space where there
 // were several, no empty lines.

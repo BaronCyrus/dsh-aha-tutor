@@ -4,7 +4,8 @@
 #    upload / speech routes.
 # 2. A conversation preset "AI 私人老师": a patient tutor persona with
 #    read-only file tools, web search and the plugin's teaching tools
-#    (whiteboard, quiz, course, cheat sheet, learner profile). Compaction
+#    (whiteboard, quiz, course, cheat sheet, the learner's methods and
+#    profile). Compaction
 #    stays so long tutoring sessions keep working. No shell, no file writes.
 #    DSH adds tools of its own to every agent; the tutor is offered only what
 #    is listed in src/agent.js (TUTOR_TOOLS), so a tool row added here needs

@@ -41,9 +41,10 @@ import { deckStatus } from '../core/srs.js'
 import { fileAs, keepOwnFiling, saidFiling, sharedSubject } from '../core/subjects.js'
 import { courseSkeleton, isSystemCourse, keepTicks, normalizeSkeleton, pendingUnits, skeletonFields, skeletonOf, skeletonOverflow, unitLessonCap, withPrerequisites, writtenBefore } from '../core/syllabus.js'
 import { spreadPassages } from '../core/retrieval.js'
+import { cleanStyle } from '../core/teaching-style.js'
 import { introOnly } from '../core/video.js'
 import { mentionedPages, readPages, scrubBlueprint, scrubDeep, scrubItem } from '../core/citations.js'
-import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPassages, materialsSummary, passageText, readLearner, readMaterials, readProgress, sourcing } from './context.js'
+import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPassages, materialsSummary, passageText, readLearner, readMaterials, readProgress, readTeaching, sourcing } from './context.js'
 import { createFiling } from './filing.js'
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
@@ -868,9 +869,10 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     const sources = materials ?? await readMaterials(store, course.materialIds ?? [])
     const found = materialPassages(sources, { query, maxChars: 5000, around: courseSpan(course, lessons.map(lesson => lesson.id)), sources: sourcesOf(lessons) })
     const read = readPages(found.passages)
+    const learner = await readTeaching(store, { course, materials: sources.map(({ meta }) => meta), query })
     const sets = await generateJson(llm, {
       purpose: 'teach',
-      prompt: practicePrompt({ course, lecture, lessons, language: course.language, passages: found.text }),
+      prompt: practicePrompt({ course, lecture, lessons, language: course.language, passages: found.text, learner }),
       // 4–6 items per lesson with hints and explanations: room for all of them,
       // so the last lessons of a long lecture are not cut off.
       maxTokens: Math.min(16000, 3000 + lessons.length * 2600),
@@ -961,6 +963,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         ...course.settings,
         ...(settings.weeklyMinutes !== undefined ? { weeklyMinutes: clampMinutes(settings.weeklyMinutes) } : {}),
         ...(settings.deadline !== undefined ? { deadline: /^\d{4}-\d{2}-\d{2}$/u.test(String(settings.deadline)) ? settings.deadline : null } : {}),
+        // How the learner wants this course taught ('': as everything else).
+        ...(settings.style !== undefined ? { style: cleanStyle(settings.style) } : {}),
       }
     }
     await saveCourse(next)

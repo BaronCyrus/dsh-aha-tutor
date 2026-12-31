@@ -7,11 +7,12 @@ import { Confirm, courseNames, Empty, ErrorLine, errorText, LessonSources, Maste
 import { useApp, useLoad, usePersistentState } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
 import { SubjectTag, useFiling } from '../Filing.jsx'
+import { CourseStyle } from '../TeachingStyle.jsx'
 import { usageOf } from '../folders.js'
 import { TocLine } from '../TocCheck.jsx'
 import { UnitPart } from '../UnitPart.jsx'
 import { Icon } from '../icons.jsx'
-import { courseMaterialId } from '../../core/course-material.js'
+import { courseMaterialId, taughtLessons } from '../../core/course-material.js'
 import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } from '../../core/course-model.js'
 import { masteryNeeds, masteryPercent, masteryStage } from '../../core/mastery.js'
 import { RichText } from '../markdown.jsx'
@@ -39,6 +40,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
   // a material.
   const [deleting, setDeleting] = useState(null)
   const [splitting, setSplitting] = useState(false)
+  const [styling, setStyling] = useState(false)
   const course = detail.value?.course
   const progress = detail.value?.progress
   const cards = detail.value?.ready?.cards
@@ -81,6 +83,8 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
   // Made of others, and standing for them now: not split again, nor joined
   // with others itself.
   const merged = course.origin?.kind === 'merged' && !course.archived
+  // Whether there is something taught to distill methods from.
+  const taught = taughtLessons(course, progress, detail.value.ready?.boards ?? []).length > 0
   const tidy = () => navigate('craft', { courseId, edit: true, tidy: true, token: Date.now().toString(36) })
   async function split() {
     setSplitting(false)
@@ -106,6 +110,8 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
         {menu ? <div className="aha-card" style={{ position: 'absolute', right: 0, top: '110%', zIndex: 20, padding: 6, gap: 2, minWidth: 180 }} onMouseLeave={() => setMenu(false)}>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true }) }}>{t('editOutline')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true, add: true }) }}>{t('addMaterials')}</button>
+          <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setStyling(true) }}>{t('styleCourse')}</button>
+          {taught ? <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('materials', { page: 'methods', distill: [courseMaterialId(courseId)] }) }}>{t('methodDistillCourse')}</button> : null}
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setExporting(true) }}>{t('exportPack')}</button>
           {merged ? <>
             <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); tidy() }}>{t('mergeTidy')}</button>
@@ -213,6 +219,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
       <button type="button" className="aha-btn" data-kind="primary" onClick={() => exportPack(true)}>{t('exportWithProgress')}</button>
     </>}><p className="aha-hint">{course.title}</p></Modal> : null}
     {anki ? <AnkiDialog course={course} cards={cards} mistakes={mistakes ?? []} onClose={() => setAnki(false)} /> : null}
+    {styling ? <CourseStyle course={course} onClose={() => setStyling(false)} onSaved={() => { setStyling(false); detail.reload() }} /> : null}
     {splitting ? <Confirm text={t('mergeSplitConfirm', { count: course.origin.courses.length })} detail={t('mergeSplitDetail')} onCancel={() => setSplitting(false)} onConfirm={split} /> : null}
     {deleting ? <Confirm danger text={t('deleteConfirm', { title: course.title })} detail={[deleting.users.length ? t('courseInUse', { courses: deleting.users.length, names: courseNames(t, deleting.users) }) : '', merged ? t('mergeDeleteNote') : ''].filter(Boolean).join(t('sentenceJoin')) || null} onCancel={() => setDeleting(null)} onConfirm={async () => {
       await api.call('course/remove', { courseId })

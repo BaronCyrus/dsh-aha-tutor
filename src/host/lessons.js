@@ -23,7 +23,8 @@ import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
 import { quotedQuestion } from '../core/quote.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
-import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
+import { openingFor } from '../core/teaching-style.js'
+import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readMaterials, readProgress, readTeaching } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
 import { createPapers } from './papers.js'
@@ -144,9 +145,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   async function buildBoard({ course: whole, row, signal, onStep, onProgress, directive, style }) {
     const course = courseFor(whole, row.unit)
     const progress = await readProgress(store, course.id)
-    const profile = await readLearner(store, course.id)
     const materials = await readMaterials(store, course.materialIds ?? [])
     const query = lessonQuery([row.lesson])
+    const learner = await readTeaching(store, { course, materials: materials.map(({ meta }) => meta), query })
     const rows = conceptIndex(course)
     const lessonsInOrder = [...new Set([...rows.values()].map(concept => concept.lessonId))]
     const previousId = lessonsInOrder[lessonsInOrder.indexOf(row.lesson.id) - 1]
@@ -166,7 +167,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       lecture: row.lecture,
       lesson: row.lesson,
       language: course.language,
-      learner: { profile, mastery: masteryFor(course, progress, row.lesson.id) },
+      learner: { ...learner, mastery: masteryFor(course, progress, row.lesson.id) },
+      opening: openingFor(course, row.lesson.id),
       passages: read.text,
       previous: previous ? `${previous.title}: ${previous.summary}` : '',
       context: lessonContext(course, row.lesson.id),
@@ -287,11 +289,11 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // the part of the materials about where the lesson sits in the course.
   // lessons: the course's lessons it is about, when that is a whole unit;
   // their words would drown the question's, so they only say where to look.
-  // Returns the text for the prompt, the pages in it, and the open page: its
-  // material and what it is called.
+  // Returns the text for the prompt, the pages in it, the open page: its
+  // material and what it is called, and the materials' metas.
   async function askPassages({ course, lesson, lessons = lesson?.id ? [lesson] : [], materialIds, question, page }) {
     const ids = [...new Set([...(page ? [page.materialId] : []), ...(materialIds ?? [])])]
-    if (!ids.length) return { text: '', read: new Set(), open: null }
+    if (!ids.length) return { text: '', read: new Set(), open: null, metas: [] }
     const materials = await readMaterials(store, ids)
     const query = [question, lesson?.title, ...(lesson?.concepts ?? []).map(concept => concept.name), ...(lesson?.terms ?? [])].filter(Boolean).join(' ')
     const book = page ? materials.find(({ meta }) => meta.id === page.materialId) : null
@@ -308,7 +310,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const read = readPages(found.passages)
     // A page that is all picture has no passage, but the learner sees it.
     if (open?.unit === 'page') read.add(open.label ?? String(open.place))
-    return { text: found.text, read, open }
+    return { text: found.text, read, open, metas: materials.map(({ meta }) => meta) }
   }
 
   // The open page as it looks, for a model that can see it: the picture the
@@ -349,15 +351,15 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     if (!request && !quote) throw new TutorError('empty-question', 'Type your question')
     return jobs.start('lesson/ask', async api => {
       const { course, lesson, board, language, materialIds } = await scopeBoard(scope)
-      const profile = await readLearner(store, course?.id)
       const boardSoFar = board ? boardToPlainText(board, { uptoStep: Number(stepIndex) || 0, maxChars: 6000, fromEnd: true }) : ''
       const passages = await askPassages({ course, lesson, materialIds, question: [request, quote?.text].filter(Boolean).join('\n'), page })
       const { open } = passages
+      const learner = await readTeaching(store, { course, materials: passages.metas, said: course ? '' : lesson.title, query: [request, quote?.text, lesson?.title].filter(Boolean).join('\n') })
       const picture = await openPicture(open, page?.image)
       const allowed = pagesFor(passages.read, boardSoFar)
       const answer = await generateSteps(llm, {
         purpose: 'quick',
-        prompt: askPrompt({ course, lesson, language, boardSoFar, question: request, quote, learner: { profile }, passages: passages.text, open: open ? { ...open, book: open.meta.title, picture: Boolean(picture) } : null }),
+        prompt: askPrompt({ course, lesson, language, boardSoFar, question: request, quote, learner, passages: passages.text, open: open ? { ...open, book: open.meta.title, picture: Boolean(picture) } : null }),
         images: picture ? [picture] : undefined,
         maxTokens: 5000,
         signal: api.signal,
@@ -383,7 +385,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const answer = await generateSteps(llm, {
         purpose: 'teach',
         effort: 'lowest',
-        prompt: reexplainPrompt({ lesson, language, step, boardSoFar, style }),
+        prompt: reexplainPrompt({ lesson, language, step, boardSoFar, style, learner: await readTeaching(store, { course, said: course ? '' : lesson.title, query: step }) }),
         maxTokens: 6000,
         signal: api.signal,
         conceptIds: lesson?.concepts?.map(concept => concept.id) ?? [],
@@ -512,6 +514,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           verdict: checked.verdict,
           summary: checked.summary,
           fixes: describeFixes(checked.fixes, place.steps),
+          learner: await readTeaching(store, { course }),
         }),
         maxTokens: 5000,
         signal: api.signal,
@@ -827,7 +830,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         purpose: 'teach',
         effort: 'low',
         ...input.attachments,
-        prompt: verifyItemPrompt({ scope: place.scope, language: place.language, item: itemForCheck(place.item), kind: place.item.kind, response: responseText(place.item, answer), grading: told, note: doubt, views: input.views, ungraded }),
+        prompt: verifyItemPrompt({ scope: place.scope, language: place.language, item: itemForCheck(place.item), kind: place.item.kind, response: responseText(place.item, answer), grading: told, note: doubt, views: input.views, ungraded, learner: await readTeaching(store, { course: place.course }) }),
         maxTokens: 5000,
         signal: api.signal,
         // The check saw no material: it names only pages the question named.
@@ -905,7 +908,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       // of the library quiz it is in.
       const lessons = course ? [...new Set([place.lessonId, ...concepts.map(concept => concept.lessonId)].filter(Boolean))].map(lessonId => findLesson(course, lessonId)?.lesson).filter(Boolean) : []
       const materialIds = place.materialIds?.length ? place.materialIds : course ? course.materialIds ?? [] : source.kind === 'deck' ? (await store.readJson(store.paths.item('decks', source.deckId), null))?.materialIds ?? [] : []
-      const found = materialPassages(await readMaterials(store, materialIds), {
+      const materials = await readMaterials(store, materialIds)
+      const found = materialPassages(materials, {
         query: [item.prompt, ...concepts.map(concept => concept.name), lessons.length ? lessonQuery(lessons) : ''].filter(Boolean).join('\n'),
         maxChars: 5000,
         ...(lessons.length ? { around: courseSpan(course, lessons.map(lesson => lesson.id)), sources: sourcesOf(lessons) } : {}),
@@ -929,7 +933,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           misconceptions,
           passages: found.text,
           language: place.language,
-          learner: { profile: await readLearner(store, course?.id) },
+          learner: await readTeaching(store, { course, materials: materials.map(({ meta }) => meta), said: course ? '' : place.scope, query: item.prompt }),
         }),
         maxTokens: 10000,
         signal: api.signal,
@@ -988,7 +992,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           passages: found.text,
           open: found.open ? { ...found.open, book: found.open.meta.title, picture: Boolean(picture) } : null,
           language,
-          learner: { profile: await readLearner(store, course?.id) },
+          learner: await readTeaching(store, { course, materials: found.metas, said: course ? '' : quote.title ?? '', query: [request, quote.text].filter(Boolean).join('\n') }),
         }),
         images: picture ? [picture] : undefined,
         maxTokens: 6000,
@@ -1012,13 +1016,24 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }, { meta: { threadId: id, materialIds: ids } })
   }
 
+  // What the teacher is told of the learner (readTeaching) for something of a
+  // course, down to its lesson or unit, or of some materials: scope, as for
+  // explainQuote. One that is gone by now leaves what holds for anything.
+  async function teachingFor({ courseId, lessonId, unitId, materialIds = [] }, options) {
+    const whole = courseId ? await courses.readCourse(courseId).catch(() => null) : null
+    const unit = whole && (lessonId ? findLesson(whole, lessonId)?.unit : whole.units?.find(entry => entry.id === unitId))
+    const metas = whole ? [] : (await Promise.all(materialIds.map(id => materialMeta(store, id).catch(() => null)))).filter(Boolean)
+    return readTeaching(store, { course: whole && courseFor(whole, unit), materials: metas, ...options })
+  }
+
   // Open answers. A "work" item (a written-out working) also gets the first
   // wrong line and its fix, for the correction at the board.
   //
   // unsure: what the grader would have to ask the learner before it could
   // settle the grade; such an answer counts for nothing. doubt takes the
   // second look at one: the teach model, thinking, settles it or asks too.
-  async function grade({ item, response, pictureIds, language = 'zh-CN', signal, owner, doubt = '' }) {
+  // scope: what the question belongs to, as for explainQuote.
+  async function grade({ item, response, pictureIds, language = 'zh-CN', signal, owner, scope = {}, doubt = '' }) {
     if (!item?.prompt) throw new TutorError('invalid', 'Missing question')
     const work = item.kind === 'work'
     const answer = text(response, 4000)
@@ -1027,11 +1042,12 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const purpose = asked ? 'teach' : 'quick'
     const input = await answerInput(pictureIds, answer, { purpose, signal, ...owner })
     if (!answer && !input.refs) return { score: 0, verdict: 'incorrect', feedback: '', errorTag: '', misconception: false, ...(work ? { wrongStep: '', why: '', fix: '' } : {}) }
+    const learner = await teachingFor({ courseId: owner?.courseId, ...scope }, { query: text(item.prompt, 2000), few: true })
     const result = await generateJson(llm, {
       purpose,
       ...(asked ? { effort: 'low' } : {}),
       ...input.attachments,
-      prompt: gradePrompt({ item: { kind: work ? 'work' : 'short', prompt: text(item.prompt, 2000), answer: text(item.answer, 3000), rubric: Array.isArray(item.rubric) ? item.rubric.map(entry => text(entry, 300)) : [] }, response: answer, language, views: input.views, doubt: asked }),
+      prompt: gradePrompt({ item: { kind: work ? 'work' : 'short', prompt: text(item.prompt, 2000), answer: text(item.answer, 3000), rubric: Array.isArray(item.rubric) ? item.rubric.map(entry => text(entry, 300)) : [] }, response: answer, language, views: input.views, doubt: asked, learner }),
       maxTokens: work ? 2000 : 1400,
       signal,
       normalize: raw => {
@@ -1074,6 +1090,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           boardSoFar,
           item: { prompt: text(item.prompt, 2000), answer: text(item.answer, 3000) },
           response: working,
+          learner: await readTeaching(store, { course, said: course ? '' : lesson.title, query: text(item.prompt, 2000) }),
           grade: { feedback: text(notes.feedback, 1200), wrongStep: text(notes.wrongStep, 400), why: text(notes.why, 400), fix: text(notes.fix, 400) },
         }),
         maxTokens: 4000,
@@ -1251,8 +1268,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     // What the unit covers in the course's materials, found by its lessons
     // and concepts.
     const passages = async () => {
-      const found = materialPassages(await readMaterials(store, course.materialIds ?? []), { query: `${outline}\n${lessonQuery(unitLessons(unit))}`, maxChars: 9000, around: unitSpan(course, unit), sources: sourcesOf(unitLessons(unit)) })
-      return { text: found.text, read: readPages(found.passages) }
+      const materials = await readMaterials(store, course.materialIds ?? [])
+      const found = materialPassages(materials, { query: `${outline}\n${lessonQuery(unitLessons(unit))}`, maxChars: 9000, around: unitSpan(course, unit), sources: sourcesOf(unitLessons(unit)) })
+      return { text: found.text, read: readPages(found.passages), metas: materials.map(({ meta }) => meta) }
     }
     return { course, unit, concepts, outline, passages, about: { title: unit.title, n: index + 1 } }
   }
@@ -1281,7 +1299,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const found = await passages()
       const quiz = await generateJson(llm, {
         purpose: 'teach',
-        prompt: quizPrompt({ scopeTitle: `${course.title} — ${unit.title}`, outline, concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '), weak: weak.map(concept => `${concept.id}=${concept.name}`).join(', '), passages: found.text, earlier: earlierQuestions(previous), language: course.language, range }),
+        prompt: quizPrompt({ scopeTitle: `${course.title} — ${unit.title}`, outline, concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '), weak: weak.map(concept => `${concept.id}=${concept.name}`).join(', '), passages: found.text, earlier: earlierQuestions(previous), language: course.language, range, learner: await readTeaching(store, { course, materials: found.metas, query: outline }) }),
         maxTokens: 2000 + range.max * 500,
         signal: api.signal,
         onText: countWritten(api, '"prompt"', range.max),
@@ -1342,6 +1360,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
           language: course.language,
           count: DRILL_SIZE,
           written: DRILL_WRITTEN,
+          learner: await readTeaching(store, { course, materials: materials.map(({ meta }) => meta), query: `${concept.name}\n${lessonQuery([row.lesson])}` }),
         }),
         // Room for the model's thinking as well as the questions.
         maxTokens: 9000,

@@ -12,7 +12,6 @@ const draftOf = profile => ({
   name: profile.name ?? '',
   background: profile.background ?? '',
   ...Object.fromEntries(LIST_FIELDS.map(([field]) => [field, (profile[field] ?? []).join('\n')])),
-  style: profile.preferences?.style ?? '',
 })
 
 const hasEntries = group => LIST_FIELDS.some(([field]) => group?.[field]?.length)
@@ -23,7 +22,7 @@ const hasEntries = group => LIST_FIELDS.some(([field]) => group?.[field]?.length
 // are listed apart: no lesson uses them, and the learner deletes them or
 // keeps them as their own.
 export function ProfileScreen() {
-  const { api, t, toast } = useApp()
+  const { api, t, toast, navigate } = useApp()
   const profile = useLoad(() => api.call('profile/get'), [])
   const [draft, setDraft] = useState(null)
   const [clearing, setClearing] = useState(false)
@@ -39,7 +38,7 @@ export function ProfileScreen() {
   async function save() {
     setError(null)
     try {
-      const saved = await api.call('profile/save', { name: draft.name.trim(), background: draft.background, ...Object.fromEntries(LIST_FIELDS.map(([field]) => [field, lines(draft[field])])), preferences: { ...profile.value.preferences, style: draft.style } })
+      const saved = await api.call('profile/save', { name: draft.name.trim(), background: draft.background, ...Object.fromEntries(LIST_FIELDS.map(([field]) => [field, lines(draft[field])])) })
       profile.setValue(saved)
       setDraft(draftOf(saved))
       toast(t('saved'))
@@ -74,8 +73,8 @@ export function ProfileScreen() {
       <label className="aha-label">{t('profileName')} <span className="aha-hint">（{t('profileNameHint')}）</span><input className="aha-input" maxLength={20} value={draft.name} placeholder={t('profileNamePlaceholder')} onChange={event => setDraft({ ...draft, name: event.currentTarget.value })} /></label>
       <label className="aha-label">{t('background')}<textarea className="aha-textarea" value={draft.background} onChange={event => setDraft({ ...draft, background: event.currentTarget.value })} /></label>
       {LIST_FIELDS.slice(0, 3).map(([key, label]) => <ListField key={key} field={key} label={label} draft={draft} setDraft={setDraft} t={t} />)}
-      <label className="aha-label">{t('learningStyle')}<input className="aha-input" value={draft.style} onChange={event => setDraft({ ...draft, style: event.currentTarget.value })} /></label>
       <ListField field="notes" label="profileNotes" draft={draft} setDraft={setDraft} t={t} />
+      <div className="aha-label">{t('styleTitle')}<span className="aha-row" style={{ gap: 8 }}><span className="aha-hint">{profile.value.own?.style ? profile.value.preferences.style : t('styleUnset')}</span><button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('settings')}>{t('styleInSettings')}</button></span></div>
       <div className="aha-row"><button type="button" className="aha-btn" data-kind="primary" onClick={save}>{t('save')}</button><button type="button" className="aha-btn" data-kind="danger" onClick={() => setClearing(true)}>{t('clearProfile')}</button></div>
       <ErrorLine error={error} />
     </section>

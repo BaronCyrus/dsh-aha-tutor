@@ -337,6 +337,29 @@ test('an open answer the marker is not sure about counts toward the total, and n
   }
 })
 
+test('a mock paper is written and marked with the learner\'s methods for its subject, in the manner they asked for', async () => {
+  await withExam({}, async ({ store, llm, jobs, exams, learner, examId }) => {
+    const method = (id, title, subject) => ({ id, title, when: '', steps: ['先审题'], subject })
+    await store.writeJson(store.paths.methods(), { methods: [method('mth_math0001', '数学五步', 'math'), method('mth_history1', '历史四步', 'history'), method('mth_general1', '通用一步', null)] })
+    await learner.saveProfile({ preferences: { style: '错了直接说。' } })
+    await exams.saveRequirements({ examId, text: '数学期末', pictureIds: [], materialIds: [], sampleIds: [] })
+    await finish(jobs, exams.structure({ examId }))
+    // The paper's structure says it is mathematics, which the exam's title does not.
+    const saved = await store.readJson(store.paths.exam(examId), null)
+    await store.writeJson(store.paths.exam(examId), { ...saved, structure: { ...saved.structure, subject: '数学' } })
+    const { paperId, q } = await sitPaper({ exams, jobs, examId })
+    for (const user of llm.asked('Spread the questions over the topics')) {
+      assert.match(user, /<methods>\n\[1\] 数学五步[\s\S]*\[2\] 通用一步[\s\S]*its explanation and hints go by that method/u)
+      assert.doesNotMatch(user, /历史四步/u)
+    }
+    const proof = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'].find(id => q(id).kind === 'work')
+    await exams.saveAttempt({ examId, paperId, answers: { [proof]: { response: '不会' } } })
+    await finish(jobs, exams.handIn({ examId, paperId }))
+    const marked = llm.asked('"awarded":[').at(-1)
+    assert.match(marked, /<methods>\n\[1\] 数学五步[\s\S]*They never change the score[\s\S]*<teaching_style>\n错了直接说。/u)
+  })
+})
+
 test('the second look settles a mark when it can, and the first one stands when it fails', async () => {
   const looks = []
   await withExam({ marks: askingMarks(looks) }, async ({ jobs, exams, examId }) => {

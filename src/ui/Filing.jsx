@@ -95,8 +95,9 @@ function SubjectName({ onDone, onCancel }) {
 }
 
 // The subject of a material or a course, as a tag that is changed by
-// choosing another. own: the learner's own subjects; onSet({ subject }).
-export function SubjectTag({ item, own = [], onSet }) {
+// choosing another. own: the learner's own subjects; onSet({ subject });
+// none: what having no subject is called.
+export function SubjectTag({ item, own = [], onSet, none }) {
   const { t } = useApp()
   const [naming, setNaming] = useState(false)
   const subject = subjectOf(item)
@@ -105,7 +106,7 @@ export function SubjectTag({ item, own = [], onSet }) {
   return <span className="aha-tagHolder" onClick={event => event.stopPropagation()}>
     <select className="aha-tagSelect" value={subject ?? ''} data-empty={subject ? undefined : 'true'} aria-label={t('subjectSet')} title={t('subjectSet')}
       onChange={event => { const { value } = event.currentTarget; if (value === NEW) setNaming(true); else onSet({ subject: value || null }) }}>
-      <option value="">{t('subjectNone')}</option>
+      <option value="">{none ?? t('subjectNone')}</option>
       {[...SUBJECTS, ...mine].map(key => <option key={key} value={key}>{subjectName(t, key)}</option>)}
       <option value={NEW}>{t('subjectNew')}</option>
     </select>

@@ -5,6 +5,7 @@ import { ErrorLine, Spinner, UpdatedNotice } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
 import { browserSpeechAvailable, listVoices, onVoicesChanged, pickVoice } from '../speech.js'
 import { BOARD_FONT } from '../styles.js'
+import { TeachingStyle } from '../TeachingStyle.jsx'
 
 const PROVIDERS = [['deepseek', 'providerDeepseek'], ['openai', 'providerOpenai'], ['volcengine', 'providerVolcengine'], ['minimax', 'providerMinimax'], ['azure', 'providerAzure'], ['aliyun-tokenplan', 'providerAliyunTokenPlan']]
 const TEXT_SIZES = [['standard', 'textStandard'], ['large', 'textLarge'], ['larger', 'textLarger']]
@@ -81,6 +82,8 @@ export function SettingsScreen() {
   if (!settings.voiceEngine) return <div className="aha-page"><Spinner label={t('loading')} /></div>
   return <div className="aha-page" style={{ maxWidth: 820 }}>
     <h2 className="aha-title">{t('settingsTitle')}</h2>
+
+    <TeachingStyle />
 
     <section className="aha-card">
       <b>{t('textSize')}</b>

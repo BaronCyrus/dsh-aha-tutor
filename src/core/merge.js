@@ -84,6 +84,8 @@ export function mergedCourse(courses, { id, title, filing, exams = {}, at }) {
     ...(pages.size ? { pages: [...pages.values()].slice(0, SOURCES_KEPT) } : {}),
     settings: {
       ...courses[0].settings,
+      // How each was to be taught goes with its part.
+      style: undefined,
       // A day to be done by, when all of them have one: the last.
       deadline: deadlines.every(Boolean) ? [...deadlines].sort().at(-1) : null,
     },

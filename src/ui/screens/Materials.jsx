@@ -9,6 +9,7 @@ import { ALL, inView, knownView, UNFILED, usageOf } from '../folders.js'
 import { useApp, useJob, useLoad, usePersistentState } from '../hooks.js'
 import { AttachOriginal, fileSize } from '../originals.jsx'
 import { LibraryCourses } from '../LibraryCourses.jsx'
+import { LibraryMethods } from '../LibraryMethods.jsx'
 import { PageLink } from '../page-links.jsx'
 import { SubjectBar } from '../SubjectBar.jsx'
 import { ANY, genreGroups, inGenre, inSubject, knownGroup, NONE, subjectGroups, subjectName } from '../subjects.js'
@@ -75,7 +76,9 @@ function LookInside({ material, onError, onChange }) {
   </>
 }
 
-export function MaterialsScreen() {
+// page, distill: the page to open and the materials to distill methods from,
+// when another screen sends the learner here for that.
+export function MaterialsScreen({ page: asked, distill } = {}) {
   const { api, t, navigate, toast } = useApp()
   const materials = useLoad(() => api.call('material/list'), [])
   const folderList = useLoad(() => api.call('folder/list'), [])
@@ -83,7 +86,17 @@ export function MaterialsScreen() {
   // The learner's courses, on a page of their own.
   const taken = useLoad(() => api.call('library/courses'), [])
   const courses = taken.value?.courses ?? []
-  const [page, setPage] = usePersistentState('library-page', 'materials')
+  const [lastPage, keepPage] = usePersistentState('library-page', 'materials')
+  const [page, showPage] = useState(asked ?? lastPage)
+  useEffect(() => { if (asked) keepPage(asked) }, [])
+  // The learner's own methods, on another. distilling: what to begin with.
+  const methods = useLoad(() => api.call('method/list'), [])
+  const [distilling, setDistilling] = useState(distill ?? null)
+  const setPage = (next, materialIds = null) => {
+    setDistilling(materialIds)
+    showPage(next)
+    keepPage(next)
+  }
   // The view last shown (every material, the unfiled ones, or a folder).
   const [savedView, setView] = usePersistentState('library-view', ALL)
   const view = folderList.value ? knownView(savedView, folders) : ALL
@@ -296,12 +309,15 @@ export function MaterialsScreen() {
   const filtering = picked || (Boolean(wanted) && !found)
   const emptyText = inFolder.length ? t('libraryNoTitleMatch') : folder ? t('folderEmpty') : view === UNFILED && all.length ? t('unfiledEmpty') : t('noMaterials')
 
-  const tabs = courses.length ? <LibraryTabs page={page} onChange={setPage} materials={all.length} courses={courses.length} /> : null
-  if (page === 'courses' && tabs) return <div className="aha-page">
+  const shownPage = page === 'methods' || (page === 'courses' && courses.length) ? page : 'materials'
+  const tabs = <LibraryTabs page={shownPage} onChange={next => setPage(next)} materials={all.length} courses={courses.length} methods={methods.value?.methods?.length ?? 0} />
+  if (shownPage !== 'materials') return <div className="aha-page">
     <h2 className="aha-title">{t('materialsTitle')}</h2>
     {tabs}
-    <FilingLine filing={filing} />
-    <LibraryCourses courses={courses} filing={filing} />
+    {shownPage === 'methods' ? <LibraryMethods state={methods} own={filing.own} distill={distilling} /> : <>
+      <FilingLine filing={filing} />
+      <LibraryCourses courses={courses} filing={filing} />
+    </>}
   </div>
   return <div className="aha-page">
     <div className="aha-col" style={{ gap: 4 }}>
@@ -377,6 +393,7 @@ export function MaterialsScreen() {
         </div> : material.kind !== 'image' || material.chars > 0 ? <div className="aha-row" style={{ gap: 6 }}>
           {[['course', 'makeCourse'], ['sheet', 'makeSheet'], ['cards', 'makeCards'], ['notes', 'makeNotes'], ['quiz', 'makeQuiz']].map(([kind, label]) => <button key={kind} type="button" className="aha-btn" data-size="sm" data-kind={kind === 'course' ? 'primary' : undefined} disabled={Boolean(busy)} onClick={() => make(kind, material)}>{busy === `${kind}:${material.id}` ? <span className="aha-spinner" /> : null}{t(label)}</button>)}
           <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('item', { kind: 'digest', materialId: material.id })}>{t('digest')}</button>
+          <button type="button" className="aha-btn" data-size="sm" onClick={() => setPage('methods', [material.id])}>{t('methodDistill')}</button>
           <LookInside material={material} onError={setError} onChange={materials.reload} />
         </div> : <><p className="aha-hint">{t('imageNeedsVision')}</p><div className="aha-row" style={{ gap: 6 }}><LookInside material={material} onError={setError} onChange={materials.reload} /></div></>}
         {busy?.endsWith(`:${material.id}`) && !busy.startsWith('course:') ? <StudyJobLine kind={busy.split(':')[0]} job={job} /> : null}

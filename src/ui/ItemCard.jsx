@@ -40,7 +40,10 @@ const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'c
 // a missed question is asked again another day, which the learner is told.
 // draft: an object that keeps what the learner put in, for a round that may
 // come back to the question.
-export function ItemCard({ item: asked, language, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, onTakeBack, takenBack = false, comesBack = false, draft = null, check = null, allowPictures = false }) {
+// from: the course, lesson or unit, or the materials it is from ({ courseId,
+// lessonId, unitId, materialIds }): the teacher's comment goes by how the
+// learner wants to be taught there, and by their methods for its subject.
+export function ItemCard({ item: asked, language, from, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, onTakeBack, takenBack = false, comesBack = false, draft = null, check = null, allowPictures = false }) {
   const { api, t } = useApp()
   const item = check?.item ?? asked
   const [response, setResponse] = useState(() => draft?.response ?? blankResponse(asked))
@@ -133,6 +136,7 @@ export function ItemCard({ item: asked, language, onResult, onContinue, continue
       try {
         const payload = {
           item: { kind: item.kind, prompt: item.prompt, answer: item.answer, rubric: item.rubric }, response, language,
+          ...(from ? { scope: from } : {}),
           ...(photos ? { pictureIds: uploads.ready.map(picture => picture.id) } : {}),
         }
         let graded = await api.call('lesson/grade', payload)

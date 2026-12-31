@@ -4,6 +4,7 @@
 // that, or came in without such a call, is filed here when the learner asks,
 // many things in one call; and anything can be filed by hand.
 
+import { cleanMethods } from '../core/methods.js'
 import { cleanGenre, cleanSubject, fileAs, fileByLearner, isOwnSubject, ownSubjects, saidFiling, unfiled } from '../core/subjects.js'
 import { introOnly } from '../core/video.js'
 import { materialKind } from './context.js'
@@ -27,10 +28,12 @@ export function createFiling({ store, llm, jobs, uiLanguage = () => 'zh-CN' }) {
     return { materials, courses }
   }
 
-  // The learner's own subjects, for a model to choose from.
-  async function own() {
-    const { materials, courses } = await records()
-    return ownSubjects([...materials, ...courses])
+  // The learner's own subjects, for a model to choose from: those of what is
+  // in the library, of their courses and of their methods.
+  async function own(all) {
+    const { materials, courses } = all ?? await records()
+    const { methods } = cleanMethods(await store.readJson(store.paths.methods(), null))
+    return ownSubjects([...materials, ...courses, ...methods.map(({ subject }) => ({ filing: { subject } }))])
   }
 
   // What nobody has filed yet. A course without an outline so far is filed
@@ -49,7 +52,7 @@ export function createFiling({ store, llm, jobs, uiLanguage = () => 'zh-CN' }) {
       materials: pending.filter(({ what }) => what === 'material').length,
       courses: pending.filter(({ what }) => what === 'course').length,
       calls: Math.ceil(pending.length / FILING_BATCH),
-      own: ownSubjects([...all.materials, ...all.courses]),
+      own: await own(all),
       job: jobs.running(JOB_KEY),
     }
   }
@@ -98,7 +101,7 @@ export function createFiling({ store, llm, jobs, uiLanguage = () => 'zh-CN' }) {
   function fileAll() {
     return jobs.start('library/file', async api => {
       const all = await records()
-      const known = ownSubjects([...all.materials, ...all.courses])
+      const known = await own(all)
       const pending = pendingOf(all)
       const batches = []
       for (let start = 0; start < pending.length; start += FILING_BATCH) batches.push(pending.slice(start, start + FILING_BATCH))
@@ -171,5 +174,5 @@ export function createFiling({ store, llm, jobs, uiLanguage = () => 'zh-CN' }) {
     return { courseId, filing: course.filing }
   }
 
-  return Object.freeze({ own, state, fileAll, setMaterial, setCourse })
+  return Object.freeze({ own: () => own(), choice, state, fileAll, setMaterial, setCourse })
 }

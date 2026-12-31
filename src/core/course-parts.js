@@ -4,8 +4,11 @@
 // from its materials, in its language and at its level.
 //
 // A part: { courseId, title, emoji, goal, summary, level, language, scope?,
-// assumed?, brought?, materialIds, units: [unit ids] }; brought: it was
-// imported, with its boards.
+// assumed?, brought?, subject?, style?, materialIds, units: [unit ids] };
+// brought: it was imported, with its boards; style: how the learner asked for
+// it to be taught.
+
+import { subjectOf, titleSubject } from './subjects.js'
 
 export function partOf(course, unitId) {
   return course?.parts?.find(part => part.units.includes(unitId)) ?? null
@@ -33,7 +36,19 @@ export function courseFor(course, unit) {
     scope: part.scope,
     assumed: part.assumed,
     materialIds: [...new Set([...own, ...part.materialIds, ...since])],
+    // Beside the merged course's own (see courseSubjects, styleFor).
+    partSubject: part.subject ?? titleSubject(part.title),
+    partStyle: part.style ?? '',
   }
+}
+
+// The subjects a course is of, as one of its units is taught (courseFor): the
+// one it is filed under and that of the course the unit came from. One nobody
+// has filed is of the school subject its title names, if any.
+export function courseSubjects(course) {
+  const filed = [...new Set([course?.partSubject, subjectOf(course)].filter(Boolean))]
+  const titled = filed.length ? null : titleSubject(course?.title)
+  return titled ? [titled] : filed
 }
 
 // A course's materials, those some of its units are written from first: only
@@ -71,6 +86,8 @@ export function partsOf(course) {
     language: course.language,
     ...(course.scope === 'system' ? { scope: 'system', assumed: course.assumed ?? [] } : {}),
     ...(course.origin?.kind === 'pack' ? { brought: true } : {}),
+    ...(subjectOf(course) ? { subject: subjectOf(course) } : {}),
+    ...(course.settings?.style ? { style: course.settings.style } : {}),
     materialIds: course.materialIds ?? [],
   }
   const parts = (course.parts ?? []).map(part => ({ ...part, units: part.units.filter(id => units.includes(id)) })).filter(part => part.units.length)

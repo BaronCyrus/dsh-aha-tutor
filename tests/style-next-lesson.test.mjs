@@ -56,14 +56,15 @@ function teacher() {
   return model
 }
 
-async function setup(t, courses = [course('aaaaaa')]) {
+// seen: the store as the lessons read it, to have things happen in between.
+async function setup(t, courses = [course('aaaaaa')], seen = store => store) {
   const root = await mkdtemp(join(tmpdir(), 'aha-restyle-'))
   const store = createStore({ root: join(root, 'data') })
   const jobs = createJobs()
   const llm = teacher()
   const learner = createLearner({ store, llm })
   const made = createCourses({ store, llm, jobs, learner })
-  const lessons = createLessons({ store, llm, jobs, courses: made, learner })
+  const lessons = createLessons({ store: seen(store), llm, jobs, courses: made, learner })
   const routes = createRoutes({ courses: made, learner, lessons, jobs })
   for (const item of courses) await store.writeJson(store.paths.course(item.id), item)
   t.after(async () => {
@@ -244,6 +245,49 @@ test('a style changed and changed back leaves the lesson as it was, whatever was
   await jobs.cancelWhere(meta => meta.lessonId === NEXT.lessonId)
   assert.equal(opens(await saved(NEXT)), inStyle('平常'))
   assert.deepEqual(await open(NEXT), { ready: true, opens: inStyle('平常') })
+})
+
+test('what the learner is given is what is kept, even while the old board is being removed', async t => {
+  const { store, jobs, llm, routes, finish, saved, opens, open, style } = await setup(t)
+  await finish(FIRST, NEXT)
+  await style(DIRECT)
+  let begin
+  const [first, stream] = [new Promise(resolve => { begin = resolve }), llm.stream]
+  llm.stream = async request => { await first; return stream(request) }
+  llm.hold = new Promise(() => undefined)
+  const { job } = await routes['lesson/prepare']({ ...NEXT, force: false })
+  // Its first step is there, and the file cannot go just yet.
+  let letGo
+  const busy = store.updateJson(store.paths.board(NEXT.courseId, NEXT.lessonId), null, board => new Promise(resolve => { letGo = () => resolve(board) }))
+  begin()
+  while (!(await routes['job/get']({ id: job.id })).partial.length) await new Promise(resolve => setTimeout(resolve, 2))
+  llm.hold = null
+  await style('')
+  const opening = open(NEXT)
+  setTimeout(letGo, 20)
+  const given = await opening
+  await busy
+  await jobs.cancelWhere(meta => meta.lessonId === NEXT.lessonId)
+  assert.equal(given.opens, inStyle('平常'))
+  assert.equal(opens(await saved(NEXT)), given.opens)
+})
+
+test('a lesson is written in the style it was opened in, and marked with it', async t => {
+  // The style changes just as the writing begins, which reads the progress
+  // once more.
+  let [reads, change] = [0, null]
+  const { routes, ended, opens, open, style } = await setup(t, undefined, store => ({
+    ...store,
+    async readJson(path, fallback) {
+      if (change && path === store.paths.progress(NEXT.courseId) && (reads += 1) === 2) await change()
+      return store.readJson(path, fallback)
+    },
+  }))
+  await style(DIRECT)
+  change = () => style('凶一点。')
+  const { job } = await routes['lesson/prepare']({ ...NEXT, force: false })
+  assert.equal(opens((await ended(job)).board), inStyle(DIRECT))
+  assert.deepEqual(await open(NEXT), { ready: false, opens: inStyle('凶一点。') })
 })
 
 test('a learner who leaves while it is written again comes back to the new one', async t => {

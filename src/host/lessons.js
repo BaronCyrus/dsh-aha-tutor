@@ -142,13 +142,14 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   }
 
   // directive: how to teach it (see directiveFor); left out, it is worked
-  // out here, and null teaches it the usual way.
-  async function buildBoard({ course: whole, row, signal, onStep, onProgress, directive, style }) {
+  // out here, and null teaches it the usual way. wanted: the learner's
+  // teaching style, as boardNow read it; style: how to teach it this once.
+  async function buildBoard({ course: whole, row, signal, onStep, onProgress, directive, wanted, style }) {
     const course = courseFor(whole, row.unit)
     const progress = await readProgress(store, course.id)
     const materials = await readMaterials(store, course.materialIds ?? [])
     const query = lessonQuery([row.lesson])
-    const learner = await readTeaching(store, { course, materials: materials.map(({ meta }) => meta), query })
+    const learner = { ...await readTeaching(store, { course, materials: materials.map(({ meta }) => meta), query }), style: wanted }
     const rows = conceptIndex(course)
     const lessonsInOrder = [...new Set([...rows.values()].map(concept => concept.lessonId))]
     const previousId = lessonsInOrder[lessonsInOrder.indexOf(row.lesson.id) - 1]
@@ -196,7 +197,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       minSteps: 3,
       clean: step => scrubStep(step, allowed),
     })
-    return { ...board, pagesChecked: true, styleMark: styleMark(learner.style), ...(taught ? { directive: taught } : {}) }
+    return { ...board, pagesChecked: true, styleMark: styleMark(wanted), ...(taught ? { directive: taught } : {}) }
   }
 
   // What there is of a lesson's board for someone who opens it now: the job
@@ -206,23 +207,25 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // and a job is stopped, or it would end up in place of one that is good.
   async function boardNow(course, row) {
     const key = boardKey(course.id, row.lesson.id)
-    // Looked up first: a job that ends meanwhile still has all of its steps.
-    const writing = jobs.running(key)
-    const [saved, progress, asides, profile] = await Promise.all([
-      store.readJson(store.paths.board(course.id, row.lesson.id), null),
+    const [progress, asides, profile] = await Promise.all([
       readProgress(store, course.id),
       store.readJson(store.paths.asides(course.id, row.lesson.id), null),
       readProfile(store),
     ])
-    const mark = styleMark(styleFor(courseFor(course, row.unit), profile))
+    const wanted = styleFor(courseFor(course, row.unit), profile)
+    const mark = styleMark(wanted)
     const begun = ['learning', 'done'].includes(progress.lessons?.[row.lesson.id]?.status) || asides?.items?.length > 0
     const suits = other => begun || other === mark
+    const running = jobs.running(key)
+    if (running && !suits(running.meta.styleMark)) jobs.cancelKey(key)
+    // Looked up before the board: a job that ends meanwhile has all its steps.
+    const writing = jobs.running(key)
+    // The job just stopped may still be removing the board.
+    const saved = await store.readSettled(store.paths.board(course.id, row.lesson.id))
     // A board without a mark is from before boards kept one, and taken for one
     // in no style; that of an imported course is taught as it came.
     const good = saved && suits(saved.styleMark ?? (isBrought(course, row.unit) ? mark : ''))
-    const running = jobs.running(key)
-    if (running && !suits(running.meta.styleMark)) jobs.cancelKey(key)
-    return { writing: writing && suits(writing.meta.styleMark) ? writing : null, board: good ? saved : null, old: good ? null : saved, mark, progress, asides }
+    return { writing, board: good ? saved : null, old: good ? null : saved, wanted, progress, asides }
   }
 
   // Starts writing a lesson's board, or follows the job that is. now: from
@@ -241,7 +244,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       }
       let board
       try {
-        board = await buildBoard({ course, row, signal: api.signal, onStep, onProgress: info => api.preview(info), directive, style })
+        board = await buildBoard({ course, row, signal: api.signal, onStep, onProgress: info => api.preview(info), directive, wanted: now.wanted, style })
       } catch (error) {
         await gone
         const old = shownBoard(now.old)
@@ -254,7 +257,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       await store.writeJson(path, saved)
       api.progress(1, 1, 'done')
       return { board: saved }
-    }, { key: boardKey(course.id, row.lesson.id), meta: { courseId: course.id, lessonId: row.lesson.id, styleMark: now.mark, ...meta } })
+    }, { key: boardKey(course.id, row.lesson.id), meta: { courseId: course.id, lessonId: row.lesson.id, styleMark: styleMark(now.wanted), ...meta } })
   }
 
   // The board a lesson is opened with: the saved one, or the job that writes

@@ -134,6 +134,9 @@ export function createStore({ root }) {
     }
   }
 
+  // Read once what is under way with the file is done, a removal too.
+  const readSettled = (path, fallback = null) => exclusive(path, () => readJson(path, fallback))
+
   function writeJson(path, value) {
     return exclusive(path, async () => {
       await mkdir(join(path, '..'), { recursive: true })
@@ -253,7 +256,7 @@ export function createStore({ root }) {
   // Deleting one file waits for a reader to let go of it, as for a folder.
   const removeFile = path => exclusive(path, () => removeDir(path))
 
-  return Object.freeze({ paths, readJson, writeJson, updateJson, writeBlob, readBlob, readBlobPart, blobSize, removeFile, removeDir, copyFiles, listIds, exists })
+  return Object.freeze({ paths, readJson, readSettled, writeJson, updateJson, writeBlob, readBlob, readBlobPart, blobSize, removeFile, removeDir, copyFiles, listIds, exists })
 }
 
 // Standalone collections (not tied to one course).

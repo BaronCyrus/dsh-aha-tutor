@@ -202,11 +202,12 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // What there is of a lesson's board for someone who opens it now: the job
   // that is writing it, else the saved one. What is in another style than the
   // learner wants now is no good for a lesson they have not begun (gone past
-  // its first step, or asked something there): a job of that kind is not
-  // named, and a saved board is `old`. suits(mark) tells for any other.
+  // its first step, or asked something there): a saved board is then `old`,
+  // and a job is stopped, or it would end up in place of one that is good.
   async function boardNow(course, row) {
+    const key = boardKey(course.id, row.lesson.id)
     // Looked up first: a job that ends meanwhile still has all of its steps.
-    const writing = jobs.running(boardKey(course.id, row.lesson.id))
+    const writing = jobs.running(key)
     const [saved, progress, asides, profile] = await Promise.all([
       store.readJson(store.paths.board(course.id, row.lesson.id), null),
       readProgress(store, course.id),
@@ -219,24 +220,23 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     // A board without a mark is from before boards kept one, and taken for one
     // in no style; that of an imported course is taught as it came.
     const good = saved && suits(saved.styleMark ?? (isBrought(course, row.unit) ? mark : ''))
-    return { writing: writing && suits(writing.meta.styleMark) ? writing : null, board: good ? saved : null, old: good ? null : saved, mark, suits, progress, asides }
+    const running = jobs.running(key)
+    if (running && !suits(running.meta.styleMark)) jobs.cancelKey(key)
+    return { writing: writing && suits(writing.meta.styleMark) ? writing : null, board: good ? saved : null, old: good ? null : saved, mark, progress, asides }
   }
 
-  // Starts writing a lesson's board, or follows the job that is; one writing
-  // it in a style that no longer suits makes way. now: from boardNow. A saved
-  // board stays until the new one is whole, an old one until that has its
-  // first step; when it comes to none, the learner is given the old one and
-  // told why (failed).
+  // Starts writing a lesson's board, or follows the job that is. now: from
+  // boardNow. A saved board stays until the new one is whole, an old one until
+  // that has its first step; when it comes to none, the learner is given the
+  // old one and told why (failed). A job that was stopped touches neither,
+  // however long its model writes on.
   function writeBoard(kind, { course, row, now, directive, style, meta }) {
-    const key = boardKey(course.id, row.lesson.id)
     const path = store.paths.board(course.id, row.lesson.id)
-    const running = jobs.running(key)
-    if (running && !now.suits(running.meta.styleMark)) jobs.cancelKey(key)
     return jobs.start(kind, async api => {
       api.progress(0, 1, 'writing')
       let gone = null
       const onStep = step => {
-        if (now.old) gone ??= store.removeFile(path).catch(() => undefined)
+        if (now.old && !api.signal.aborted) gone ??= store.removeFile(path).catch(() => undefined)
         api.push(step)
       }
       let board
@@ -254,7 +254,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       await store.writeJson(path, saved)
       api.progress(1, 1, 'done')
       return { board: saved }
-    }, { key, meta: { courseId: course.id, lessonId: row.lesson.id, styleMark: now.mark, ...meta } })
+    }, { key: boardKey(course.id, row.lesson.id), meta: { courseId: course.id, lessonId: row.lesson.id, styleMark: now.mark, ...meta } })
   }
 
   // The board a lesson is opened with: the saved one, or the job that writes

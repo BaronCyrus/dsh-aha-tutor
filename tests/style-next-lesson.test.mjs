@@ -226,6 +226,26 @@ test('what makes way is not saved over the new one, even when its model writes o
   assert.equal(opens(await saved(NEXT)), inStyle(DIRECT))
 })
 
+test('a style changed and changed back leaves the lesson as it was, whatever was begun meanwhile', async t => {
+  const { jobs, llm, routes, finish, saved, opens, open, style } = await setup(t)
+  await finish(FIRST, NEXT)
+  let release
+  Object.assign(llm, { deaf: true, hold: new Promise(resolve => { release = resolve }) })
+  // They try another style, do not wait for the lesson, and take it back.
+  const stream = llm.stream
+  llm.stream = async request => { await llm.hold; return stream(request) }
+  await style(DIRECT)
+  await routes['lesson/prepare']({ ...NEXT, force: false })
+  await style('')
+  assert.deepEqual(await open(NEXT), { ready: true, opens: inStyle('平常') })
+  await routes['lesson/position']({ ...NEXT, stepIndex: 1 })
+  // What was being written, though its model writes on, touches nothing now.
+  release()
+  await jobs.cancelWhere(meta => meta.lessonId === NEXT.lessonId)
+  assert.equal(opens(await saved(NEXT)), inStyle('平常'))
+  assert.deepEqual(await open(NEXT), { ready: true, opens: inStyle('平常') })
+})
+
 test('a learner who leaves while it is written again comes back to the new one', async t => {
   const { llm, routes, ended, finish, saved, opens, style } = await setup(t)
   await finish(FIRST, NEXT)

@@ -76,9 +76,9 @@ export function quoteBareKeys(text) {
 
 // Backslashes a model forgot to double: "$\\Delta x$" written into a string as
 // \Delta is no JSON, and cost a board its first step (DeepSeek-V4.1-Flash,
-// 2026-12-31). What JSON knows as an escape stays.
+// 2026-12-31). What JSON knows as an escape stays, and \' is an apostrophe.
 export function mendEscapes(text) {
-  return text.replace(/\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})|\\/gu, match => (match === '\\' ? '\\\\' : match))
+  return text.replace(/\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})|\\'?/gu, match => ({ '\\': '\\\\', '\\\'': '\'' }[match] ?? match))
 }
 
 // The same slip where JSON does know the escape: \frac is read as a form feed
@@ -86,18 +86,37 @@ export function mendEscapes(text) {
 // backspace before a letter; a tab or a line break inside a formula is one of
 // these commands when the letters after it say so.
 const SWALLOWED = { '\t': 't', '\r': 'r', '\n': 'n' }
-const COMMANDS = new Set(['tan', 'tanh', 'tau', 'text', 'textbf', 'textit', 'tfrac', 'therefore', 'theta', 'tilde', 'times', 'to', 'top', 'triangle', 'triangleq', 'rangle', 'rceil', 'rfloor', 'rho', 'right', 'rightarrow', 'rm', 'nabla', 'ne', 'nearrow', 'neg', 'neq', 'nexists', 'ni', 'nmid', 'nolimits', 'not', 'notin', 'nu'])
-const mendFormula = formula => formula.replace(/([\t\r\n])([a-z]+)/gu, (whole, char, rest) => (COMMANDS.has(`${SWALLOWED[char]}${rest}`) ? `\\${SWALLOWED[char]}${rest}` : whole))
+const COMMANDS = new Set([
+  'tag', 'tan', 'tanh', 'tau', 'tbinom', 'text', 'textbf', 'textcolor', 'textit', 'textrm', 'textstyle', 'tfrac', 'therefore', 'theta', 'tilde', 'times', 'to', 'top', 'triangle', 'triangleq',
+  'rangle', 'rbrace', 'rbrack', 'rceil', 'rfloor', 'rho', 'right', 'rightarrow', 'rightharpoonup', 'rightleftharpoons', 'rm', 'rvert', 'rVert',
+  'nabla', 'ncong', 'ne', 'nearrow', 'neg', 'neq', 'nexists', 'ngeq', 'ngtr', 'ni', 'nleq', 'nless', 'nmid', 'nolimits', 'nonumber', 'not', 'notin', 'nparallel', 'nsim', 'nsubseteq', 'nu', 'nwarrow',
+])
+
+// A formula of its own may be written over several lines, and one of them may
+// begin with e or u. That its breaks are breaks shows in any of them that no
+// letter follows, or that stands behind \\ or \begin{…}. Nor does a \ne ever
+// stand before e^x or e = 2. A formula within a sentence has no lines.
+const IN_LINES = /[\r\n](?![A-Za-z])|(?:\\\\|\\begin\{[a-z]+\*?\}(?:\{[^{}]*\})?)[ \t]*\n/u
+function mendFormula(formula, own) {
+  const inLines = own && IN_LINES.test(formula)
+  return formula.replace(/([\t\r\n])([A-Za-z]+)/gu, (whole, char, rest, at) => {
+    const command = `${SWALLOWED[char]}${rest}`
+    const isBreak = char === '\n' && (inLines || (own && rest === 'e' && /^\s*[\^_=&']/u.test(formula.slice(at + 2))))
+    return COMMANDS.has(command) && !isBreak ? `\\${command}` : whole
+  })
+}
 
 function mendText(value, key) {
   if (!/[\b\f\t\r\n]/u.test(value)) return value
   const text = value.replace(/\f(?=[a-z])/gu, '\\f').replace(/[\b](?=[a-z])/gu, '\\b')
-  return key === 'tex' ? mendFormula(text) : text.replace(/\$[^$]+\$/gu, mendFormula)
+  return key === 'tex' ? mendFormula(text, true) : text.replace(/(\$\$?)([^$]+)\1/gu, (whole, mark, formula) => `${mark}${mendFormula(formula, mark === '$$')}${mark}`)
 }
 
-// Every string of an answer so mended; program code is left as it is.
+// Every string of an answer so mended. Program code, drawings and the files
+// of a project are left as they are.
+const VERBATIM = new Set(['code', 'html', 'svg', 'content'])
 function mended(value, key) {
-  if (typeof value === 'string') return key === 'code' || key === 'html' ? value : mendText(value, key)
+  if (typeof value === 'string') return VERBATIM.has(key) ? value : mendText(value, key)
   if (Array.isArray(value)) return value.map(entry => mended(entry, key))
   return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, mended(entry, name)])) : value
 }

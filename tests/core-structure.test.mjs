@@ -93,8 +93,14 @@ test('a backslash left single, and two steps on one line, cost no step', () => {
 
   // An escape JSON knows, which was meant as LaTeX, is read as it was meant.
   assert.deepEqual(extractJson(String.raw`{"text":"$\frac{1}{2}\theta \times \nu$，$\beta \neq \rho$","tex":"\nabla f \to 0"}`), { text: String.raw`$\frac{1}{2}\theta \times \nu$，$\beta \neq \rho$`, tex: String.raw`\nabla f \to 0` })
-  // Line breaks, tabs and code stay what they are, and valid JSON as it is.
-  for (const value of [{ text: '第一行\nne 第二行\t表' }, { code: 'x = $a\ne = $b\n\tto = 2' }, { tex: 'a = b\n+ c' }, { text: String.raw`$\alpha + \frac{1}{2}$ 和 \n`, n: [1, null, true] }]) {
+  assert.deepEqual(extractJson(String.raw`{"text":"$E = h\nu$，$a \ne b$，$$\nu = \frac{c}{\lambda}$$，$2SO_2 \rightleftharpoons 2SO_3$","say":"it\'s ν"}`), { text: String.raw`$E = h\nu$，$a \ne b$，$$\nu = \frac{c}{\lambda}$$，$2SO_2 \rightleftharpoons 2SO_3$`, say: 'it\'s ν' })
+  // Line breaks, tabs, code and files stay what they are, and valid JSON as
+  // it is, a formula over several lines too.
+  for (const value of [
+    { text: '第一行\nne 第二行\t表' }, { tex: 'a = b\n+ c' }, { text: String.raw`$\alpha + \frac{1}{2}$ 和 \n`, n: [1, null, true] },
+    { code: 'x = $a\ne = $b\n\tto = 2' }, { files: [{ path: 'Makefile', content: 'all: $(BIN)\n\ttop $@\nne: $(OUT)' }] },
+    { tex: '\\begin{aligned}\nu &= at \\\\\ne &= 2 \\\\ \r\nu^2 &= 4\n\\end{aligned}' }, { tex: 'f(x) =\ne^{-x}' }, { tex: '\ni = 1\n' }, { text: '所以\n$$\nu = v_0 + at\n$$\n而\n$$\ne^{-x} \\ne 0\n$$' },
+  ]) {
     assert.deepEqual(extractJson(JSON.stringify(value)), value)
     assert.deepEqual(parseJsonLines(JSON.stringify(value)).items, [value])
   }

@@ -228,6 +228,23 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return refs.map(({ kept, ...ref }) => ref)
   }
 
+  // The photos of a course's answers, copied for another course that takes
+  // the answers along (host/merge.js). Returns the copies' ids by the old
+  // ones. A photo of an exam stays the exam's, whatever course asks it again.
+  async function copyAnswers(ids, courseId) {
+    const copies = new Map()
+    for (const id of new Set(ids)) {
+      const meta = await get(id)
+      const data = meta?.owner?.courseId ? await store.readBlob(store.paths.pictureBlob(id)) : null
+      if (!data) continue
+      const copy = newId('pic')
+      await store.writeBlob(store.paths.pictureBlob(copy), data)
+      await store.writeJson(store.paths.picture(copy), { ...meta, id: copy, owner: { ...meta.owner, courseId } })
+      copies.set(id, copy)
+    }
+    return copies
+  }
+
   // An answer was taken back: the photos it claimed (mine tells which) are
   // as they were before it, free for another answer and swept in a day when
   // none takes them.
@@ -376,5 +393,5 @@ export function createPictures({ store, llm, jobs, now = () => new Date(), pendi
     return store.updateJson(store.paths.picture(id), null, meta => (meta ? { ...meta, ...fields } : meta))
   }
 
-  return Object.freeze({ upload, get, list, blob, discard, forQuestion, forAnswer, claimAnswer, release, claimPaper, forExam, claimExam, removeExam, existing, prepare, images, claim, removeThread, removeCourse, removeUnused, retainedExam, sweep, remember })
+  return Object.freeze({ upload, get, list, blob, discard, forQuestion, forAnswer, claimAnswer, copyAnswers, release, claimPaper, forExam, claimExam, removeExam, existing, prepare, images, claim, removeThread, removeCourse, removeUnused, retainedExam, sweep, remember })
 }

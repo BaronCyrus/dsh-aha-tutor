@@ -4,12 +4,14 @@
 // blueprint, and a large course is changed unit by unit.
 
 import { orderOptions } from '../core/choice-order.js'
+import { courseMaterial, courseMaterialId, taughtLessons } from '../core/course-material.js'
 import { exportCoursePack, importCoursePack } from '../core/coursepack.js'
 import {
   blueprintOutline,
   COURSE_SCHEMA_VERSION,
   courseProgress,
   courseSpan,
+  DESIGN,
   findLesson,
   flattenLessons,
   intakeSummary,
@@ -28,6 +30,7 @@ import {
   overflowProblem,
   text,
 } from '../core/course-model.js'
+import { materialRoom, materialsFor } from '../core/course-parts.js'
 import { unitSources } from '../core/coverage.js'
 import { assertId, newId } from '../core/ids.js'
 import { extractJson } from '../core/json-extract.js'
@@ -35,16 +38,18 @@ import { bindBlueprint, bindSkeleton, keepSources, lessonQuery, sourceIndex, sou
 import { daysBetween, toDay } from '../core/planner.js'
 import { lacksRequires, namedRequires } from '../core/prerequisites.js'
 import { deckStatus } from '../core/srs.js'
+import { fileAs, keepOwnFiling, saidFiling, sharedSubject } from '../core/subjects.js'
 import { courseSkeleton, isSystemCourse, keepTicks, normalizeSkeleton, pendingUnits, skeletonFields, skeletonOf, skeletonOverflow, unitLessonCap, withPrerequisites, writtenBefore } from '../core/syllabus.js'
 import { spreadPassages } from '../core/retrieval.js'
 import { introOnly } from '../core/video.js'
 import { mentionedPages, readPages, scrubBlueprint, scrubDeep, scrubItem } from '../core/citations.js'
 import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPassages, materialsSummary, passageText, readLearner, readMaterials, readProgress, sourcing } from './context.js'
+import { createFiling } from './filing.js'
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
 import { createMistakes } from './mistakes.js'
 import { createPictures } from './pictures.js'
-import { blueprintPrompt, bridgeLessonPrompt, detectLanguage, materialsRevisePrompt, practicePrompt, projectsPrompt, questionnairePrompt, requiresPrompt, revisePrompt, reviseRoutePrompt, reworkPrompt, skeletonPrompt, skeletonRevisePrompt, unitPrompt } from './prompts.js'
+import { blueprintPrompt, bridgeLessonPrompt, detectLanguage, materialsRevisePrompt, materialsRoutePrompt, practicePrompt, projectsPrompt, questionnairePrompt, requiresPrompt, revisePrompt, reviseRoutePrompt, reworkPrompt, skeletonPrompt, skeletonRevisePrompt, unitPrompt } from './prompts.js'
 import { createToc } from './toc.js'
 
 const TIMELINES = ['intensive', 'balanced', 'relaxed']
@@ -90,16 +95,17 @@ function outlineStream(api) {
 // design goes back to the model to fit; a change to a course the learner has
 // is theirs to rethink, so it is refused (outline-too-big).
 function checkedOutline(raw, { revising }) {
-  const overflow = outlineOverflow(raw?.units)
-  if (!overflow) return raw
+  const most = revising ? LIMITS : DESIGN
+  const overflow = outlineOverflow(raw?.units, most)
+  if (!overflow) return revising || !Array.isArray(raw?.projects) ? raw : { ...raw, projects: raw.projects.slice(0, DESIGN.projects) }
   if (revising && overflow.total) throw new TutorError('outline-too-big', 'The change would make the course bigger than a course can be')
-  throw new Error(overflowProblem(overflow))
+  throw new Error(overflowProblem(overflow, most))
 }
 
 // research: optional web research (research.js) run before the questions.
 // learner: the learner service, told when a course is deleted.
 // removeWaitMs: how long removing a course waits for its cancelled jobs.
-export function createCourses({ store, llm, jobs, research, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), learner = null, removeWaitMs = REMOVE_WAIT_MS }) {
+export function createCourses({ store, llm, jobs, research, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), filing = createFiling({ store, llm, jobs }), learner = null, removeWaitMs = REMOVE_WAIT_MS }) {
   const stamp = () => now().toISOString()
 
   async function readCourse(courseId) {
@@ -108,7 +114,15 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     return course
   }
 
-  const saveCourse = course => store.writeJson(store.paths.course(course.id), { ...course, updatedAt: stamp() })
+  // The subject the learner may have set since `course` was read is kept.
+  const saveCourse = course => store.updateJson(store.paths.course(course.id), null, saved => ({ ...keepOwnFiling(course, saved), updatedAt: stamp() }))
+
+  // A new course filed as its design says (see core/subjects.js), or, when
+  // that names no subject, under the one its materials share.
+  function filed(course, said, materials) {
+    const subject = said.subject ?? sharedSubject(materials.map(({ meta }) => meta)) ?? said.subject
+    return subject === undefined ? course : fileAs(course, { subject })
+  }
 
   async function summary(courseId) {
     const course = await store.readJson(store.paths.course(courseId), null)
@@ -125,18 +139,40 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       language: course.language,
       level: course.level ?? '',
       progress: stats,
+      units: course.units?.length ?? 0,
       next: next ? { lessonId: next.lesson.id, title: next.lesson.title, unit: next.unit.title } : null,
       updatedAt: course.updatedAt,
       createdAt: course.createdAt,
       archived: course.archived === true,
       origin: course.origin?.kind ?? 'crafted',
+      filing: course.filing ?? null,
+      // Joined with others: the course that stands for it now (list() adds its
+      // title). Made of others: how many (host/merge.js).
+      ...(course.archived && course.mergedInto ? { mergedInto: { id: course.mergedInto } } : {}),
+      ...(course.origin?.kind === 'merged' ? { mergedFrom: course.origin.courses.length } : {}),
     }
   }
 
   async function list() {
     const ids = await store.listIds(store.paths.courses(), 'crs')
-    const rows = (await Promise.all(ids.map(id => summary(id).catch(() => null)))).filter(Boolean)
+    const found = (await Promise.all(ids.map(id => summary(id).catch(() => null)))).filter(Boolean)
+    const titles = new Map(found.map(row => [row.id, row.title]))
+    const rows = found.map(row => (row.mergedInto ? { ...row, mergedInto: titles.has(row.mergedInto.id) ? { ...row.mergedInto, title: titles.get(row.mergedInto.id) } : null } : row))
     return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  }
+
+  // The courses that can be used as materials (core/course-material.js), as
+  // the library lists them: the ones ready to be taken, but for archived
+  // ones, with how much of each was taught.
+  async function asMaterials() {
+    const ids = await store.listIds(store.paths.courses(), 'crs')
+    const rows = await Promise.all(ids.map(async id => {
+      const course = await store.readJson(store.paths.course(id), null)
+      if (course?.status !== 'ready' || course.archived || !course.units?.length) return null
+      const [progress, written] = await Promise.all([readProgress(store, id), store.listIds(store.paths.boardsDir(id), 'les')])
+      return { ...courseMaterial(course, { taught: taughtLessons(course, progress, written).length }), updatedAt: course.updatedAt }
+    }).map(row => row.catch(() => null)))
+    return { courses: rows.filter(Boolean).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))) }
   }
 
   // The courses the library's materials are used by (drafts and archived
@@ -293,7 +329,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const summaryText = materialsSummary(materials, { refs: plan.refs })
       // The outline names only pages the materials' contents list.
       const listed = new Set(mentionedPages(summaryText))
-      const blueprint = await generateJson(llm, {
+      const own = await filing.own()
+      const { said, ...blueprint } = await generateJson(llm, {
         purpose: 'teach',
         prompt: blueprintPrompt({
           goal: course.goal,
@@ -307,17 +344,21 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
           hours: hoursUntil(settings, now()),
           sources: intake.research?.sources,
           sourcing: plan,
+          own,
         }),
         images: llm.supportsImages?.('teach') ? await materialImages(store, materials) : undefined,
         maxTokens: 16000,
         whole: true,
         signal: api.signal,
         onText: outlineStream(api),
-        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: false }), index), { language: course.language })), listed),
+        normalize: raw => ({
+          ...scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: false }), index), { language: course.language })), listed),
+          said: saidFiling(raw, { known: own }),
+        }),
       })
       // The sources the design leaned on stay with the course, for the course page.
       const sources = intake.research?.sources ?? []
-      const next = { ...course, ...blueprint, language: course.language, status: 'blueprint', settings, ...(sources.length ? { sources } : {}) }
+      const next = filed({ ...course, ...blueprint, language: course.language, status: 'blueprint', settings, ...(sources.length ? { sources } : {}) }, said, materials)
       await saveCourse(next)
       return { course: next }
     }, { key: `blueprint:${courseId}`, meta: { courseId } })
@@ -337,7 +378,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     api.progress(0, 0, 'skeleton')
     // Units name the contents entries of the materials they cover.
     const { plan, index } = designFrom(materials, course.language)
-    const skeleton = await generateJson(llm, {
+    const own = await filing.own()
+    const { said, ...skeleton } = await generateJson(llm, {
       purpose: 'teach',
       prompt: skeletonPrompt({
         goal: course.goal,
@@ -350,6 +392,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         weeklyMinutes: settings.weeklyMinutes,
         deadline: settings.deadline,
         sourcing: plan,
+        own,
       }),
       images: llm.supportsImages?.('teach') ? await materialImages(store, materials) : undefined,
       maxTokens: 12000,
@@ -359,11 +402,11 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       normalize: raw => {
         const value = normalizeSkeleton(bindSkeleton(raw, index), { language: course.language })
         const over = skeletonOverflow(value)
-        if (over) throw new Error(`The skeleton plans ${over.lessons} lessons in ${over.units} units, and a course holds at most ${LIMITS.lessons} lessons in ${LIMITS.units} units (a prerequisite unit included). Plan within that.`)
-        return value
+        if (over) throw new Error(`The skeleton plans ${over.lessons} lessons in ${over.units} units, and a course is planned with at most ${DESIGN.lessons} lessons in ${DESIGN.units} units (a prerequisite unit included). Plan within that.`)
+        return { ...value, said: saidFiling(raw, { known: own }) }
       },
     })
-    const next = {
+    const next = filed({
       ...course,
       ...skeletonFields(skeleton),
       language: course.language,
@@ -373,7 +416,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       settings,
       ...(sources.length ? { sources } : {}),
       ...(pages.length ? { pages: pages.map(page => ({ url: page.url, title: page.title })) } : {}),
-    }
+    }, said, materials)
     await saveCourse(next)
     return { course: next }
   }
@@ -396,7 +439,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     } catch {
       throw new TutorError('invalid', 'A skeleton needs at least one unit')
     }
-    if (skeletonOverflow(normalized)) throw new TutorError('outline-too-big', 'The skeleton plans more than a course can hold')
+    if (skeletonOverflow(normalized)) throw new TutorError('skeleton-too-big', 'The skeleton plans more than a course can hold')
     const next = { ...course, ...skeletonFields(normalized), language: course.language }
     await saveCourse(next)
     return { course: next }
@@ -421,7 +464,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         signal: api.signal,
         normalize: raw => {
           const value = keepTicks(current, normalizeSkeleton({ ...bindSkeleton(raw, index, current), projects: raw?.projects ?? current.projects }, { language: course.language }))
-          if (skeletonOverflow(value)) throw new TutorError('outline-too-big', 'The change would plan more than a course can hold')
+          if (skeletonOverflow(value)) throw new TutorError('skeleton-too-big', 'The change would plan more than a course can hold')
           return value
         },
       })
@@ -442,7 +485,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       let course = await readCourse(courseId)
       if (course.status !== 'skeleton' || !course.skeleton) throw new TutorError('no-skeleton', 'This course has no skeleton to write out')
       if (!course.units?.length) {
-        if (skeletonOverflow(courseSkeleton(course))) throw new TutorError('outline-too-big', 'The skeleton plans more than a course can hold')
+        if (skeletonOverflow(courseSkeleton(course))) throw new TutorError('skeleton-too-big', 'The skeleton plans more than a course can hold')
         course = { ...course, skeleton: { units: withPrerequisites(courseSkeleton(course)).units }, units: [] }
         await saveCourse(course)
       }
@@ -492,19 +535,19 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
   // again: `current` holds its lessons as they are and `change` what to
   // change, for a revision. design: the materials (see designFrom): the
   // chapters the unit covers are shown with their whole contents. cap: the
-  // most lessons it may have. Returns the normalized unit, with the skeleton
-  // unit's id.
-  async function writeUnit({ course, unit, design, signal, current, change, cap }) {
+  // most lessons it may have. passages: from materials that join the course
+  // with the change. Returns the normalized unit, with the skeleton unit's id.
+  async function writeUnit({ course, unit, design, signal, current, change, passages, cap }) {
     const skeleton = { units: course.skeleton?.units?.length ? course.skeleton.units : skeletonOf(course).units }
     const unitIndex = skeleton.units.findIndex(entry => entry.id === unit.id)
     const most = cap ?? unitLessonCap(course, unit.id)
     const known = (course.assumed ?? []).filter(item => item.known !== false).map(item => item.name)
     const own = (unit.sources ?? []).filter(source => design.materials.some(({ meta }) => meta.id === source.materialId && meta.outline?.entries?.length))
     const materials = own.length ? materialsSummary(design.materials, { refs: true, own }) : design.summary
-    const listed = own.length ? new Set([...design.listed, ...mentionedPages(materials)]) : design.listed
+    const listed = new Set([...design.listed, ...(own.length ? mentionedPages(materials) : []), ...mentionedPages(passages)])
     return generateJson(llm, {
       purpose: 'teach',
-      prompt: unitPrompt({ course, skeleton, unitIndex, known, written: writtenBefore(course, unit.id), cap: most, current, change, sourcing: design.plan, materials, own: own.length > 0, language: course.language }),
+      prompt: unitPrompt({ course, skeleton, unitIndex, known, written: writtenBefore(course, unit.id), cap: most, current, change, passages, sourcing: design.plan, materials, own: own.length > 0, language: course.language }),
       maxTokens: 12000,
       whole: true,
       signal,
@@ -521,26 +564,49 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     })
   }
 
-  // A change in words to a 系统课 or a large course: the teacher first says
-  // which units it touches, then only those are written again (or added),
-  // and the rest is kept as it is. The result is a proposal, as for any
-  // revision.
-  async function reviseByUnits(api, course, request) {
+  // Excerpts of materials that join a course, 9,000 characters in all: fewer
+  // of each (200 characters at least) when many share the room. The words
+  // about a video stand in the summary already.
+  function excerptsOf(added) {
+    const readable = added.filter(item => item.chunks.length && !introOnly(item.meta))
+    const share = Math.floor(9000 / Math.max(1, readable.length))
+    const samples = Math.max(2, Math.min(8, Math.floor(share / 200)))
+    return passageText(readable.map(({ meta, chunks }) => ({ meta, passages: spreadPassages(chunks, { maxChars: share, samples }) })))
+  }
+
+  // A change in words to a 系统课 or a large course, or materials that join it
+  // (added): the teacher first says which units it touches, then only those
+  // are written again (or added), and the rest is kept as it is. The result is
+  // a proposal, as for any revision.
+  async function reviseByUnits(api, course, request, added = []) {
     api.progress(0, 0, 'blueprint')
     const outline = course.units.map((unit, index) => `${index}: ${unit.title}${unit.prerequisite ? ' (prerequisites)' : ''} — ${unit.lectures.flatMap(lecture => lecture.lessons).map(lesson => lesson.title).join('; ')}`).join('\n')
-    const materials = await readMaterials(store, course.materialIds ?? [])
-    const design = designFrom(materials, course.language)
+    const known = await readMaterials(store, course.materialIds ?? [])
+    let design = designFrom([...known, ...added], course.language)
+    const { refs } = sourcing(added, course.language)
     const route = await generateJson(llm, {
       purpose: 'teach',
-      prompt: reviseRoutePrompt({ outline, instruction: request, language: course.language, materials: design.summary }),
+      prompt: added.length
+        ? materialsRoutePrompt({ outline, materials: materialsSummary(added, { refs, offset: known.length }), passages: excerptsOf(added), instruction: request, language: course.language, refs })
+        : reviseRoutePrompt({ outline, instruction: request, language: course.language, materials: design.summary }),
+      images: added.length && llm.supportsImages?.('teach') ? await materialImages(store, added) : undefined,
       maxTokens: 3000,
       signal: api.signal,
       normalize: raw => routeOf(raw, course.units.length, design.index),
     })
-    const metas = materials.map(({ meta }) => meta)
+    // Of more materials than are read at once (a merged course has those of
+    // several), the units to write come with their own.
+    if (course.materialIds?.length > COURSE_MATERIALS) {
+      const named = route.add.flatMap(({ unit }) => (unit.sources ?? []).map(source => source.materialId)).filter(id => course.materialIds.includes(id))
+      const wanted = [...new Set([...named, ...materialsFor(course, route.units.map(entry => course.units[entry.index]))])]
+      design = designFrom([...await readMaterials(store, wanted), ...added], course.language)
+    }
+    const metas = design.materials.map(({ meta }) => meta)
+    const taken = new Map(route.units.map(entry => [entry.index, entry.sources]))
     const derived = skeletonOf(course)
-    derived.units = derived.units.map((unit, index) => ({ ...unit, sources: unitSources(course, course.units[index], metas) }))
-    const removed = new Set(route.remove)
+    derived.units = derived.units.map((unit, index) => ({ ...unit, sources: [...unitSources(course, course.units[index], metas), ...(taken.get(index) ?? [])] }))
+    // Materials that join a course take nothing away from it.
+    const removed = new Set(added.length ? [] : route.remove)
     // The skeleton after the change: units kept, with the new ones in place.
     const planned = []
     derived.units.forEach((unit, index) => {
@@ -549,11 +615,11 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       planned.push(...route.add.filter(entry => entry.after === index).map(entry => entry.unit))
     })
     const rewrite = new Map(route.units.filter(entry => !removed.has(entry.index)).map(entry => [course.units[entry.index].id, entry.change]))
-    const added = new Set(route.add.map(entry => entry.unit.id))
+    const fresh = new Set(route.add.map(entry => entry.unit.id))
     const working = { ...course, skeleton: { units: planned }, units: course.units.filter((unit, index) => !removed.has(index)) }
     // Pages the units name already stay as they are.
     for (const page of mentionedPages(JSON.stringify(stripSources(course.units)))) design.listed.add(page)
-    const targets = planned.filter(unit => rewrite.has(unit.id) || added.has(unit.id))
+    const targets = planned.filter(unit => rewrite.has(unit.id) || fresh.has(unit.id))
     let done = 0
     api.progress(done, targets.length, 'blueprint')
     const rewritten = new Map()
@@ -564,10 +630,12 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         api.signal.throwIfAborted()
         const unit = queue.shift()
         const existing = working.units.find(entry => entry.id === unit.id)
-        const others = working.units.filter(entry => entry.id !== unit.id).reduce((sum, entry) => sum + entry.lectures.reduce((count, lecture) => count + lecture.lessons.length, 0), 0) + planned.filter(entry => added.has(entry.id) && entry.id !== unit.id).reduce((sum, entry) => sum + entry.lessons, 0)
+        const others = working.units.filter(entry => entry.id !== unit.id).reduce((sum, entry) => sum + entry.lectures.reduce((count, lecture) => count + lecture.lessons.length, 0), 0) + planned.filter(entry => fresh.has(entry.id) && entry.id !== unit.id).reduce((sum, entry) => sum + entry.lessons, 0)
         const cap = existing ? Math.max(1, Math.min(room, LIMITS.lessons - others)) : undefined
         const current = existing ? JSON.stringify(stripSources([existing])[0].lectures.map(lecture => ({ title: lecture.title, lessons: lecture.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, concepts: lesson.concepts.map(concept => concept.name), requires: lesson.requires ?? [], estMinutes: lesson.estMinutes, depth: lesson.depth })) }))) : undefined
-        rewritten.set(unit.id, await writeUnit({ course: working, unit, design, signal: api.signal, current, change: rewrite.get(unit.id), cap }))
+        const change = rewrite.get(unit.id)
+        const passages = added.length ? materialPassages(added, { query: [change, unit.title, unit.summary, ...unit.points].filter(Boolean).join('\n'), maxChars: 6000, sources: unit.sources }).text : ''
+        rewritten.set(unit.id, await writeUnit({ course: working, unit, design, signal: api.signal, current, change, passages, cap }))
         done += 1
         api.progress(done, targets.length, 'blueprint')
       }
@@ -579,7 +647,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     if (overflow?.total) throw new TutorError('outline-too-big', 'The change would make the course bigger than a course can be')
     const revised = keepConcepts(course, keepSources(course, normalizeBlueprint(blueprint, { language: course.language })))
     revised.projects = revised.projects.map(project => ({ ...project, unitId: revised.units.some(unit => unit.id === project.unitId) ? project.unitId : revised.units[revised.units.length - 1].id }))
-    const proposal = { instruction: request, at: stamp(), blueprint: revised }
+    const proposal = { instruction: request, ...(added.length ? { materials: added.map(({ meta }) => ({ id: meta.id, title: meta.title })) } : {}), at: stamp(), blueprint: revised }
     await store.writeJson(store.paths.proposal(course.id), proposal)
     return { course, proposal }
   }
@@ -680,33 +748,30 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
   // the outline should use them, as a revision the learner applies or
   // discards. Applying it attaches the materials, so lessons cite them.
   function addMaterials({ courseId, materialIds = [], instruction }) {
-    const wanted = [...new Set(materialIds)].filter(id => /^mat_[a-z0-9]+$/u.test(id)).slice(0, COURSE_MATERIALS)
+    // A course is no material of its own.
+    const wanted = [...new Set(materialIds)].filter(id => /^mat_[a-z0-9]+$/u.test(id) && id !== courseMaterialId(courseId)).slice(0, COURSE_MATERIALS)
     if (!wanted.length) throw new TutorError('no-materials', 'Choose at least one material')
     const request = text(instruction, 600)
     return jobs.start('craft/revise', async api => {
       const course = await readCourse(courseId)
-      if (!course.units) throw new TutorError('no-blueprint', 'There is no blueprint to revise yet')
+      if (!course.units?.length || course.status === 'skeleton') throw new TutorError('no-blueprint', 'There is no blueprint to revise yet')
       const known = course.materialIds ?? []
       const fresh = wanted.filter(id => !known.includes(id))
       if (!fresh.length) throw new TutorError('materials-known', 'These materials are already in the course')
-      if (known.length >= COURSE_MATERIALS) throw new TutorError('materials-full', 'This course uses as many materials as a course can')
+      const room = materialRoom(course, COURSE_MATERIALS)
+      if (!room) throw new TutorError('materials-full', 'This course uses as many materials as a course can')
       // More than the course has room for is refused, not cut short.
-      if (known.length + fresh.length > COURSE_MATERIALS) throw new TutorError('materials-too-many', 'More materials than this course has room for')
+      if (fresh.length > room) throw new TutorError('materials-too-many', 'More materials than this course has room for')
       const added = await readMaterials(store, fresh)
       if (!added.length) throw new TutorError('not-found', 'These materials cannot be added')
+      if (isSystemCourse(course) || flattenLessons(course).length > LARGE_COURSE) return reviseByUnits(api, course, request, added)
       const current = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units: stripSources(course.units), projects: course.projects }
       // The new materials are numbered after the course's own, as they will
       // be once the proposal is applied.
       const before = await readMaterials(store, known)
       const index = sourceIndex([...before, ...added])
       const plan = sourcing(added, course.language)
-      // Excerpts of each, 9,000 characters in all: fewer of them (200
-      // characters at least) when many materials share the room.
-      // The words about a video stand in the summary already.
-      const readable = added.filter(item => item.chunks.length && !introOnly(item.meta))
-      const share = Math.floor(9000 / Math.max(1, readable.length))
-      const samples = Math.max(2, Math.min(8, Math.floor(share / 200)))
-      const passages = passageText(readable.map(({ meta, chunks }) => ({ meta, passages: spreadPassages(chunks, { maxChars: share, samples }) })))
+      const passages = excerptsOf(added)
       api.progress(0, 0, 'blueprint')
       const summaryText = materialsSummary(added, { refs: plan.refs, offset: before.length })
       const listed = new Set([...mentionedPages(summaryText), ...mentionedPages(passages), ...mentionedPages(JSON.stringify(current))])
@@ -738,8 +803,9 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     }
     if (!proposal?.blueprint?.units) throw new TutorError('no-proposal', 'There is no proposed change')
     // Lessons the revision kept have the same ids, so their progress stays;
-    // materials it was made from join the course.
-    const materialIds = [...new Set([...(course.materialIds ?? []), ...(proposal.materials ?? []).map(item => item.id)])].slice(0, COURSE_MATERIALS)
+    // materials it was made from join those of the course, all of which stay.
+    const known = course.materialIds ?? []
+    const materialIds = [...known, ...(proposal.materials ?? []).map(item => item.id).filter(id => !known.includes(id)).slice(0, materialRoom(course, COURSE_MATERIALS))]
     const next = { ...course, ...proposal.blueprint, language: course.language, status: course.status === 'ready' ? 'ready' : 'blueprint', ...(materialIds.length ? { materialIds } : {}) }
     await saveCourse(next)
     await store.removeDir(store.paths.proposal(courseId))
@@ -966,7 +1032,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
 
   const toc = createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit, stamp })
 
-  return Object.freeze({ list, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, nameRequires, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, toc, writeLecturePractice, confirm, update, remove, exportPack, importPack })
+  return Object.freeze({ list, asMaterials, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, nameRequires, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, toc, writeLecturePractice, confirm, update, remove, exportPack, importPack })
 }
 
 function sanitizeAnswers(questionnaire, answers) {
@@ -997,7 +1063,7 @@ function routeOf(raw, count, index) {
     const change = text(entry?.change, 600)
     if (at === null || !change || seen.has(at)) continue
     seen.add(at)
-    units.push({ index: at, change })
+    units.push({ index: at, change, sources: bindSkeleton({ units: [{ src: entry.src }] }, index).units[0].sources })
   }
   const add = (Array.isArray(raw?.add) ? raw.add : []).slice(0, 6).map(entry => {
     let unit

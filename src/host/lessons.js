@@ -7,6 +7,7 @@
 
 import { applyFixes, boardForCheck, describeFixes, normalizeVerdict, sanitizeStep, stepJson } from '../core/board-fix.js'
 import { boardToPlainText } from '../core/board-script.js'
+import { courseFor, partOf } from '../core/course-parts.js'
 import { orderOptions } from '../core/choice-order.js'
 import { checkSheet, mentionedPages, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownAside, shownBoard, shownSheet } from '../core/citations.js'
 import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, intakeSummary, lessonAfter, lessonBefore, lessonContext, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, thinKeeping, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
@@ -22,7 +23,7 @@ import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
 import { quotedQuestion } from '../core/quote.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
-import { allChunks, emptyProgress, masteryFor, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
+import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readLearner, readMaterials, readProgress } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
 import { createPapers } from './papers.js'
@@ -63,11 +64,13 @@ const THREAD_TURNS = 20
 export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), papers = createPapers({ store }), uiLanguage = () => 'zh-CN' }) {
   const stamp = () => now().toISOString()
 
+  // course: as the lesson is written from it (see courseFor); saved: as it
+  // is kept, the one to save.
   async function context(courseId, lessonId) {
-    const course = await courses.readCourse(courseId)
-    const row = findLesson(course, assertId(lessonId, 'les'))
+    const saved = await courses.readCourse(courseId)
+    const row = findLesson(saved, assertId(lessonId, 'les'))
     if (!row) throw new TutorError('not-found', 'Lesson not found')
-    return { course, row }
+    return { course: courseFor(saved, row.unit), saved, row }
   }
 
   // The pages a lesson teaches from that are still in its course, with the
@@ -75,7 +78,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   async function shownSources(course, lesson) {
     const sources = (lesson.sources ?? []).filter(source => course.materialIds?.includes(source.materialId))
     const titles = new Map()
-    for (const id of new Set(sources.map(source => source.materialId))) titles.set(id, (await store.readJson(store.paths.material(id), null))?.title ?? '')
+    for (const id of new Set(sources.map(source => source.materialId))) titles.set(id, (await materialMeta(store, id))?.title ?? '')
     return sources.map(source => ({ ...source, materialTitle: titles.get(source.materialId) }))
   }
 
@@ -138,7 +141,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
 
   // directive: how to teach it (see directiveFor); left out, it is worked
   // out here, and null teaches it the usual way.
-  async function buildBoard({ course, row, signal, onStep, onProgress, directive, style }) {
+  async function buildBoard({ course: whole, row, signal, onStep, onProgress, directive, style }) {
+    const course = courseFor(whole, row.unit)
     const progress = await readProgress(store, course.id)
     const profile = await readLearner(store, course.id)
     const materials = await readMaterials(store, course.materialIds ?? [])
@@ -153,7 +157,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const allowed = readPages(read.passages)
     // What the learner said they know when the course was designed, so the
     // board neither repeats it nor assumes more.
-    const intake = await store.readJson(store.paths.intake(course.id), null)
+    const asked = await store.readJson(store.paths.intake(course.id), null)
+    const intake = asked?.parts?.[partOf(course, row.unit.id)?.courseId] ?? asked
     const system = isSystemCourse(course)
     const prompt = lessonPrompt({
       course,
@@ -644,14 +649,16 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     if (!sig || source.kind === 'deck') return keptPlace(source)
     const kept = await keptPlace(source).catch(error => { if (error?.code === 'not-found') return null; throw error })
     if (kept && itemSig(kept.item) === sig) return kept
-    const course = kept?.course ?? await courses.readCourse(source.courseId)
-    const book = await mistakes.place(course.id, itemKey(source), sig)
+    const whole = kept?.course ?? await courses.readCourse(source.courseId)
+    const book = await mistakes.place(whole.id, itemKey(source), sig)
     if (!book) {
       if (kept) return kept
       throw new TutorError('not-found', 'Not found')
     }
-    const concept = source.kind === 'drill' ? conceptIndex(course).get(source.conceptId) : null
-    const part = source.kind === 'quiz' ? course.units?.find(unit => unit.id === source.unitId)?.title : source.kind === 'drill' ? concept?.name : findLesson(course, source.lessonId)?.lesson.title
+    const concept = source.kind === 'drill' ? conceptIndex(whole).get(source.conceptId) : null
+    const unit = whole.units?.find(entry => entry.id === source.unitId) ?? findLesson(whole, source.lessonId ?? concept?.lessonId)?.unit
+    const course = courseFor(whole, unit)
+    const part = source.kind === 'quiz' ? unit?.title : source.kind === 'drill' ? concept?.name : findLesson(course, source.lessonId)?.lesson.title
     return { item: book.item, course, lessonId: source.lessonId ?? concept?.lessonId ?? null, language: course.language, scope: part ? `${course.title} — ${part}` : course.title, save: book.save, book: true }
   }
 
@@ -702,23 +709,26 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       if (!item) throw missing()
       return { item, course: null, lessonId: null, language: deck.language, scope: deck.title, save: rewrite(path, value => (value?.kind === 'quiz' ? value.items : null)) }
     }
-    const course = await courses.readCourse(source.courseId)
+    const whole = await courses.readCourse(source.courseId)
     if (source.kind === 'quiz') {
-      const unit = course.units?.find(entry => entry.id === source.unitId)
+      const unit = whole.units?.find(entry => entry.id === source.unitId)
+      const course = courseFor(whole, unit)
       const path = unit ? store.paths.unitQuiz(course.id, unit.id) : null
       const item = path ? (await store.readJson(path, null))?.items?.find(entry => entry.id === source.itemId) : null
       if (!item) throw missing()
       return { item, course, lessonId: null, language: course.language, scope: `${course.title} — ${unit.title}`, save: rewrite(path, value => value?.items) }
     }
     if (source.kind === 'drill') {
-      const concept = conceptIndex(course).get(source.conceptId)
+      const concept = conceptIndex(whole).get(source.conceptId)
+      const course = courseFor(whole, findLesson(whole, concept?.lessonId)?.unit)
       const path = concept ? store.paths.drill(course.id, concept.id) : null
       const item = path ? (await store.readJson(path, null))?.items?.find(entry => entry.id === source.itemId) : null
       if (!item) throw missing()
       return { item, course, lessonId: concept.lessonId, language: course.language, scope: `${course.title} — ${concept.name}`, save: rewrite(path, value => value?.items) }
     }
-    const row = findLesson(course, source.lessonId)
+    const row = findLesson(whole, source.lessonId)
     if (!row) throw missing()
+    const course = courseFor(whole, row.unit)
     const scope = `${course.title} — ${row.lesson.title}`
     if (source.kind === 'check') {
       const path = store.paths.board(course.id, row.lesson.id)
@@ -956,9 +966,11 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const id = isId(newThreadId, 'thd') ? newThreadId : newId('thd')
     const ids = [...new Set([...(page ? [page.materialId] : []), ...(scope.materialIds ?? [])])]
     return jobs.start('quote/explain', async api => {
-      const course = scope.courseId ? await courses.readCourse(scope.courseId) : null
-      const lesson = course && scope.lessonId ? findLesson(course, scope.lessonId)?.lesson ?? null : null
-      const unit = course && !lesson && scope.unitId ? course.units?.find(entry => entry.id === scope.unitId) ?? null : null
+      const whole = scope.courseId ? await courses.readCourse(scope.courseId) : null
+      const row = whole && scope.lessonId ? findLesson(whole, scope.lessonId) : null
+      const lesson = row?.lesson ?? null
+      const unit = whole && !lesson && scope.unitId ? whole.units?.find(entry => entry.id === scope.unitId) ?? null : null
+      const course = whole && courseFor(whole, row?.unit ?? unit)
       const materialIds = [...new Set([...ids, ...(course?.materialIds ?? [])])].slice(0, LIMITS.materials)
       const found = await askPassages({ course, lesson, ...(unit ? { lessons: unitLessons(unit) } : {}), materialIds, question: [request, quote.text].filter(Boolean).join('\n'), page })
       const picture = await openPicture(found.open, page?.image, 'teach')
@@ -1096,7 +1108,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // Finish a lesson; adapt the course if the evidence says so. backTo: the
   // lesson the learner came from, to learn this one first (see beforeLesson).
   async function complete({ courseId, lessonId, selfRating, backTo }) {
-    const { course, row } = await context(courseId, lessonId)
+    const { course: written, saved: course, row } = await context(courseId, lessonId)
     if (selfRating) await record({ courseId, lessonId, evidence: { kind: 'self', rating: selfRating } })
     const progress = await store.updateJson(store.paths.progress(courseId), null, value => {
       const next = value ?? { courseId, lessons: {}, concepts: {}, reviews: {}, events: [] }
@@ -1112,7 +1124,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     if (recommendation.action === 'remediate' && !alreadyRemedial) {
       const weak = row.lesson.concepts.filter(concept => recommendation.conceptIds.includes(concept.id))
       inserted = insertLesson(course, lessonId, {
-        title: remedialTitle(course.language, weak.map(concept => concept.name), row.lesson.title),
+        title: remedialTitle(written.language, weak.map(concept => concept.name), row.lesson.title),
         summary: row.lesson.summary,
         objectives: row.lesson.objectives,
         concepts: weak,
@@ -1192,9 +1204,10 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   }
 
   async function unitSheet({ courseId, unitId, force = false }) {
-    const course = await courses.readCourse(courseId)
-    const unit = course.units?.find(item => item.id === assertId(unitId, 'unt'))
+    const whole = await courses.readCourse(courseId)
+    const unit = whole.units?.find(item => item.id === assertId(unitId, 'unt'))
     if (!unit) throw new TutorError('not-found', 'Unit not found')
+    const course = courseFor(whole, unit)
     if (!force) {
       const existing = await store.readJson(store.paths.sheet(courseId, unitId), null)
       if (existing) return { sheet: shownSheet(existing) }
@@ -1228,10 +1241,11 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   }
 
   async function unitOf(courseId, unitId) {
-    const course = await courses.readCourse(courseId)
-    const index = course.units?.findIndex(item => item.id === assertId(unitId, 'unt')) ?? -1
+    const whole = await courses.readCourse(courseId)
+    const index = whole.units?.findIndex(item => item.id === assertId(unitId, 'unt')) ?? -1
     if (index < 0) throw new TutorError('not-found', 'Unit not found')
-    const unit = course.units[index]
+    const unit = whole.units[index]
+    const course = courseFor(whole, unit)
     const concepts = unitConcepts(unit)
     const outline = outlineForPrompt({ units: [unit] })
     // What the unit covers in the course's materials, found by its lessons
@@ -1297,10 +1311,11 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // get ids by round (r<round>i<n>): answers are logged by question id and
   // must never pass for answers to another set.
   async function conceptDrill({ courseId, conceptId, fresh = false }) {
-    const course = await courses.readCourse(courseId)
-    const concept = conceptIndex(course).get(assertId(conceptId, 'cpt'))
-    const row = concept ? findLesson(course, concept.lessonId) : null
+    const whole = await courses.readCourse(courseId)
+    const concept = conceptIndex(whole).get(assertId(conceptId, 'cpt'))
+    const row = concept ? findLesson(whole, concept.lessonId) : null
     if (!row) throw new TutorError('not-found', 'Concept not found')
+    const course = courseFor(whole, row.unit)
     const path = store.paths.drill(course.id, concept.id)
     const key = `drill:${course.id}:${concept.id}`
     const running = jobs.running(key)

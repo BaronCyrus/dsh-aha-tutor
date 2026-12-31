@@ -3,11 +3,15 @@ import { useMemo, useRef, useState } from 'react'
 import { AnkiDialog } from '../AnkiExport.jsx'
 import { downloadText } from '../api.js'
 import { Askable } from '../ask-about.jsx'
-import { Confirm, Empty, ErrorLine, errorText, LessonSources, MasteryMeter, MasteryNeeds, Modal, Progress, SourceList, Spinner } from '../components.jsx'
-import { useApp, useLoad } from '../hooks.js'
+import { Confirm, courseNames, Empty, ErrorLine, errorText, LessonSources, MasteryMeter, MasteryNeeds, Modal, Progress, SourceList, Spinner } from '../components.jsx'
+import { useApp, useLoad, usePersistentState } from '../hooks.js'
 import { ExplainLayer } from '../ExplainLayer.jsx'
+import { SubjectTag, useFiling } from '../Filing.jsx'
+import { usageOf } from '../folders.js'
 import { TocLine } from '../TocCheck.jsx'
+import { UnitPart } from '../UnitPart.jsx'
 import { Icon } from '../icons.jsx'
+import { courseMaterialId } from '../../core/course-material.js'
 import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } from '../../core/course-model.js'
 import { masteryNeeds, masteryPercent, masteryStage } from '../../core/mastery.js'
 import { RichText } from '../markdown.jsx'
@@ -26,11 +30,15 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
   const today = toDay(new Date())
   const ahead = useLoad(() => api.call('exam/for-course', { courseId, today }), [courseId])
   const exams = ahead.value?.exams
+  const filing = useFiling(() => detail.reload())
   const [tab, setTab] = useState(initialTab === 'cards' ? 'practice' : initialTab)
   const [menu, setMenu] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [anki, setAnki] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  // The course is about to be deleted: { users }, the courses that use it as
+  // a material.
+  const [deleting, setDeleting] = useState(null)
+  const [splitting, setSplitting] = useState(false)
   const course = detail.value?.course
   const progress = detail.value?.progress
   const cards = detail.value?.ready?.cards
@@ -60,12 +68,37 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
     }
   }
 
+  // Those are looked up first, so that the confirmation can name them.
+  async function askDelete() {
+    try {
+      const { courses } = await api.call('material/usage')
+      setDeleting({ users: usageOf([courseMaterialId(courseId)], courses).courses })
+    } catch (failure) {
+      toast(errorText(t, failure))
+    }
+  }
+
+  // Made of others, and standing for them now: not split again, nor joined
+  // with others itself.
+  const merged = course.origin?.kind === 'merged' && !course.archived
+  const tidy = () => navigate('craft', { courseId, edit: true, tidy: true, token: Date.now().toString(36) })
+  async function split() {
+    setSplitting(false)
+    try {
+      const { courses } = await api.call('course/split', { courseId })
+      toast(t('splitDoneCourses', { count: courses.length }))
+      navigate('courses', {}, { replace: true })
+    } catch (failure) {
+      toast(errorText(t, failure))
+    }
+  }
+
   return <div className="aha-page">
     <div className="aha-spread">
       <div className="aha-col" style={{ gap: 4, flex: 1, minWidth: 'min(260px, 100%)' }}>
         <div className="aha-row" style={{ flexWrap: 'nowrap' }}><span style={{ fontSize: 30 }}>{course.emoji}</span><h2 className="aha-title">{course.title}</h2></div>
         {course.subtitle ? <p className="aha-subtitle">{course.subtitle}</p> : null}
-        {stats ? <div className="aha-col" style={{ gap: 4, maxWidth: 480 }}><Progress value={stats.percent} /><span className="aha-hint">{t('lessonsCount', stats)} · {t('minutesLeft', { minutes: stats.minutesLeft })}</span></div> : null}
+        {stats ? <div className="aha-col" style={{ gap: 4, maxWidth: 480 }}><Progress value={stats.percent} /><div className="aha-row" style={{ gap: 8 }}><SubjectTag item={course} own={filing.own} onSet={value => filing.setCourse(courseId, value)} /><span className="aha-hint">{t('lessonsCount', stats)} · {t('minutesLeft', { minutes: stats.minutesLeft })}</span></div></div> : null}
       </div>
       <div className="aha-row" style={{ position: 'relative' }}>
         {next ? <button type="button" className="aha-btn" data-kind="primary" onClick={() => navigate('lesson', { courseId, lessonId: next.lesson.id })}><Icon name="play" size={14} />{t('continueLearning')}</button> : null}
@@ -74,13 +107,18 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true }) }}>{t('editOutline')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true, add: true }) }}>{t('addMaterials')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setExporting(true) }}>{t('exportPack')}</button>
+          {merged ? <>
+            <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); tidy() }}>{t('mergeTidy')}</button>
+            <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setSplitting(true) }}>{t('mergeSplit')}</button>
+          </> : null}
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setAnki(true) }}>{t('ankiExport')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={async () => { setMenu(false); await api.call('course/update', { courseId, archived: !course.archived }); detail.reload() }}>{course.archived ? t('unarchive') : t('archive')}</button>
-          <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start', color: 'var(--aha-bad)' }} onClick={() => { setMenu(false); setDeleting(true) }}>{t('deleteCourse')}</button>
+          <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start', color: 'var(--aha-bad)' }} onClick={() => { setMenu(false); askDelete() }}>{t('deleteCourse')}</button>
         </div> : null}
       </div>
     </div>
 
+    {merged ? <MergedNote course={course} onTidy={tidy} onSplit={() => setSplitting(true)} /> : null}
     <CourseExams exams={exams ?? []} today={today} />
     {step ? <NextStep step={step} courseId={courseId} /> : null}
 
@@ -89,6 +127,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
     {tab === 'outline' && course.materialIds?.length ? <TocLine course={course} /> : null}
     {tab === 'outline' ? <div className="aha-tree">
       {course.units.map((unit, unitIndex) => <div key={unit.id} className="aha-unit">
+        <UnitPart course={course} index={unitIndex} />
         <div className="aha-spread"><b>{t('unitN', { n: unitIndex + 1 })} · {unit.title}{unit.prerequisite ? <> <span className="aha-tag" data-tone="brand">{t('prerequisiteTag')}</span></> : null}</b><span className="aha-row" style={{ gap: 4 }}>
           <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => navigate('sheet', { courseId, unitId: unit.id })}>{t('unitSheet')}</button>
           <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => navigate('practice', { courseId, unitId: unit.id })}>{t('unitQuiz')}</button>
@@ -174,10 +213,28 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
       <button type="button" className="aha-btn" data-kind="primary" onClick={() => exportPack(true)}>{t('exportWithProgress')}</button>
     </>}><p className="aha-hint">{course.title}</p></Modal> : null}
     {anki ? <AnkiDialog course={course} cards={cards} mistakes={mistakes ?? []} onClose={() => setAnki(false)} /> : null}
-    {deleting ? <Confirm danger text={t('deleteConfirm', { title: course.title })} onCancel={() => setDeleting(false)} onConfirm={async () => {
+    {splitting ? <Confirm text={t('mergeSplitConfirm', { count: course.origin.courses.length })} detail={t('mergeSplitDetail')} onCancel={() => setSplitting(false)} onConfirm={split} /> : null}
+    {deleting ? <Confirm danger text={t('deleteConfirm', { title: course.title })} detail={[deleting.users.length ? t('courseInUse', { courses: deleting.users.length, names: courseNames(t, deleting.users) }) : '', merged ? t('mergeDeleteNote') : ''].filter(Boolean).join(t('sentenceJoin')) || null} onCancel={() => setDeleting(null)} onConfirm={async () => {
       await api.call('course/remove', { courseId })
       navigate('courses', {}, { replace: true })
     }} /> : null}
+  </div>
+}
+
+// What a merged course was made of, with what there is to do about it, until
+// the learner puts it away. Both stay in the ⋯ menu.
+function MergedNote({ course, onTidy, onSplit }) {
+  const { t } = useApp()
+  const [away, setAway] = usePersistentState(`merged:${course.id}`, false)
+  if (away) return null
+  return <div className="aha-card aha-mergedNote">
+    <span>{t('mergedNote', { names: courseNames(t, course.origin.courses), count: course.origin.courses.length })}</span>
+    <div className="aha-row" style={{ gap: 6 }}>
+      <button type="button" className="aha-btn" data-size="sm" onClick={onTidy}>{t('mergeTidy')}</button>
+      <span className="aha-hint">{t('mergeTidyHint')}</span>
+      <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={onSplit}>{t('mergeSplit')}</button>
+      <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setAway(true)}>{t('mergedNoteAway')}</button>
+    </div>
   </div>
 }
 

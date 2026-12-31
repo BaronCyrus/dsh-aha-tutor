@@ -226,9 +226,19 @@ export function isInside(node, outer) {
   return false
 }
 
+// Where a source stands now. One made from a course used as a material names
+// its entry by a key, as the passages in front of it grow with that course;
+// null once the course has no such lesson, or has not taught it.
+export function placedSource(source, outline) {
+  if (!source?.key) return source
+  const entry = outline?.entries?.find(item => item.key === source.key)
+  return entry?.first ? { ...source, first: entry.first, last: entry.last } : null
+}
+
 // The entry a source (see lesson-sources.js) was made from: by its title and
 // its place, the closest fit first. null when it names no entry.
 export function namedEntry(tree, source) {
+  if (source?.key) return tree.nodes.find(node => node.key === source.key && node.first) ?? null
   const size = node => node.last - node.first
   return (tree.byTitle.get(source?.title) ?? [])
     .filter(node => node.first && source.first >= node.first && source.last <= node.last)
@@ -262,8 +272,8 @@ export function covers(range, node) {
 
 // An entry's pages as a lesson's source.
 export function entrySource(node, materialId) {
-  const { first, last, title, page, end, label, endLabel } = node
-  return { materialId, first, last, title, ...(page ? { page, end: end ?? page } : {}), ...(page && label ? { label } : {}), ...(page && endLabel ? { endLabel } : {}) }
+  const { first, last, title, page, end, label, endLabel, key } = node
+  return { materialId, first, last, title, ...(key ? { key } : {}), ...(page ? { page, end: end ?? page } : {}), ...(page && label ? { label } : {}), ...(page && endLabel ? { endLabel } : {}) }
 }
 
 // ── what a prompt shows ─────────────────────────────────────────────────────
@@ -310,8 +320,7 @@ export function unitContents(materials, sources) {
   return new Map(named.map(material => {
     const tree = contentsTree(material.outline)
     const own = new Set()
-    for (const source of sources) {
-      if (source.materialId !== material.id) continue
+    for (const source of sources.filter(item => item.materialId === material.id).map(item => placedSource(item, material.outline)).filter(Boolean)) {
       const entry = namedEntry(tree, source)
       const whole = entry && takesAll(source, entry)
       for (const node of tree.nodes) if (whole ? node === entry || isInside(node, entry) : covers(source, node)) own.add(node)

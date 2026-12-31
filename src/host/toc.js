@@ -54,11 +54,13 @@ export function createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit,
   }
 
   // units: the outline as it is being edited, when it is not the saved one.
-  async function outlinedCourse(courseId, units) {
+  // first: the materials it is about, of more than are read at once.
+  async function outlinedCourse(courseId, units, first) {
     const saved = await readCourse(courseId)
     if (!saved.units?.length || saved.status === 'skeleton') throw new TutorError('no-blueprint', 'There is no outline to add to yet')
     const course = units ? { ...saved, units: normalizeBlueprint({ ...saved, units }, { language: saved.language }).units } : saved
-    const design = designFrom(await readMaterials(store, course.materialIds ?? []), course.language)
+    const ids = course.materialIds ?? []
+    const design = designFrom(await readMaterials(store, [...new Set([...first.filter(id => ids.includes(id)), ...ids])]), course.language)
     return { course, design }
   }
 
@@ -83,7 +85,7 @@ export function createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit,
   // the editor puts it in place (see insertInBook) as an unsaved edit.
   function lesson({ courseId, materialId, n, units }) {
     return jobs.start('craft/section', async api => {
-      const { course, design } = await outlinedCourse(courseId, units)
+      const { course, design } = await outlinedCourse(courseId, units, [materialId])
       const section = sectionAt(course, design, { materialId, n })
       const { node, spot } = section
       const context = lessonContext(course, section.lesson.id)
@@ -122,7 +124,7 @@ export function createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit,
   // says how much that is and why (`toc`).
   function fill({ courseId, sections }) {
     return jobs.start('craft/fill', async api => {
-      const { course, design } = await outlinedCourse(courseId)
+      const { course, design } = await outlinedCourse(courseId, undefined, (sections ?? (await contents({ courseId })).materials.map(({ id }) => ({ materialId: id }))).map(section => section.materialId))
       const metas = design.materials.map(({ meta }) => meta)
       const tasks = fillPlan(course, metas, sections)
       if (!tasks.length) throw new TutorError('toc-complete', 'Every section of the materials is taught already')

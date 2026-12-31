@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError, fileToBase64 } from './api.js'
 import { useApp, useLoad } from './hooks.js'
@@ -6,6 +6,8 @@ import { ALL, FOLDER_FILE_LIMIT, foldersFromInput, inView, knownView, planFolder
 import { Icon } from './icons.jsx'
 import { PageLink } from './page-links.jsx'
 import { needsText } from './practice.js'
+import { SubjectBar } from './SubjectBar.jsx'
+import { ANY, genreGroups, inGenre, inSubject, knownGroup, subjectGroups } from './subjects.js'
 import { LIMITS, shortCourseTitle } from '../core/course-model.js'
 import { pageStretches } from '../core/lesson-sources.js'
 import { linksIn, planLinks } from '../core/links.js'
@@ -61,7 +63,7 @@ export function Modal({ title, onClose, children, footer, width }) {
     <div className="aha-modal" role="dialog" aria-label={title} style={width ? { width: `min(${width}px,100%)` } : undefined}>
       {title ? <div className="aha-spread"><h3 className="aha-cardTitle">{title}</h3><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={onClose} aria-label="close">✕</button></div> : null}
       {children}
-      {footer ? <div className="aha-row" style={{ justifyContent: 'flex-end' }}>{footer}</div> : null}
+      {footer ? <div className="aha-row aha-modalFoot">{footer}</div> : null}
     </div>
   </div>
 }
@@ -107,6 +109,11 @@ export function MoreMenu({ items, style }) {
 export function courseName(course) {
   const name = String(course?.title || course?.goal || '').trim()
   return name.length > 40 ? `${name.slice(0, 40)}…` : name
+}
+
+// Several of them, three at most.
+export function courseNames(t, courses) {
+  return courses.slice(0, 3).map(course => t('courseQuoted', { name: courseName(course) })).join(t('listJoin')) + (courses.length > 3 ? t('coursesEtc') : '')
 }
 
 // A host error in the learner's language when its code is known; the raw
@@ -541,25 +548,69 @@ export function FolderBar({ folders, materials, view, onChange, onCreate }) {
   </div>
 }
 
+// The titles of materials by id: those of the library, and of the learner's
+// courses, which can be picked as materials too.
+const NO_MATERIALS = []
+export function useMaterialTitles(known = NO_MATERIALS) {
+  const { api } = useApp()
+  const library = useLoad(() => api.call('material/list'), [])
+  const courses = useLoad(() => api.call('library/courses'), [])
+  const titles = useMemo(() => new Map([...known, ...(library.value ?? []), ...(courses.value?.courses ?? [])].map(item => [item.id, item.title])), [known, library.value, courses.value])
+  return { titles, reload: library.reload }
+}
+
+// The learner's courses to pick as materials: what was taught in them so far
+// goes along. One without a lesson taught has nothing to give yet.
+function CoursePick({ courses, selected, full, onToggle }) {
+  const { t } = useApp()
+  const [chosen, setSubject] = useState(ANY)
+  const subject = knownGroup(chosen, subjectGroups(courses))
+  return <>
+    <p className="aha-hint">{t('libraryCoursesHint')}</p>
+    <SubjectBar items={courses} view={subject} onChange={setSubject} />
+    <div className="aha-col aha-pickList">
+      {inSubject(courses, subject).map(course => {
+        const picked = selected.includes(course.id)
+        const off = !picked && (full || !course.taught)
+        return <label key={course.id} className="aha-option aha-pickRow" data-off={off ? 'true' : undefined}>
+          <input type="checkbox" checked={picked} disabled={off} onChange={() => onToggle(course.id)} />
+          <span className="aha-col" style={{ gap: 0 }}><b>{course.emoji ? `${course.emoji} ` : ''}{course.title}</b><small>{course.taught ? t('courseTaught', course) : t('courseUntaught')}</small></span>
+        </label>
+      })}
+    </div>
+  </>
+}
+
 // exclude: materials not to offer (those a course already uses). max: how
 // many may be picked (LIMITS.materials, or what a course has room for).
 // Once that many are picked the others are greyed out, and files uploaded
 // here beyond it stay in the library, with a note saying so. With folders,
 // a row of folder chips picks the view, and a folder can be picked whole
 // (as much of it as there is room for); files uploaded here go into the
-// folder shown.
-export function MaterialPicker({ selected, onChange, onClose, exclude = [], max = LIMITS.materials }) {
+// folder shown. The learner's courses are on a page of their own beside the
+// materials, unless `courses` is false.
+export function MaterialPicker({ selected, onChange, onClose, exclude = [], max = LIMITS.materials, courses: withCourses = true }) {
   const { api, t } = useApp()
   const materials = useLoad(() => api.call('material/list'), [])
+  const taken = useLoad(() => (withCourses ? api.call('library/courses') : null), [withCourses])
+  const courses = (taken.value?.courses ?? []).filter(course => !exclude.includes(course.id))
+  const [page, setPage] = useState('materials')
+  const onCourses = page === 'courses' && courses.length > 0
   const folderList = useLoad(() => api.call('folder/list'), [])
   const folders = folderList.value?.folders ?? []
   const [chosenView, setView] = useState(ALL)
   const view = knownView(chosenView, folders)
   const folder = folders.find(entry => entry.id === view) ?? null
+  const [chosenSubject, setSubject] = useState(ANY)
+  const [chosenGenre, setGenre] = useState(ANY)
   const [leftOut, setLeftOut] = useState(0)
   const [folderLeftOut, setFolderLeftOut] = useState(0)
   const offered = (materials.value ?? []).filter(item => !exclude.includes(item.id))
-  const shown = inView(offered, view)
+  const inFolderView = inView(offered, view)
+  const subject = knownGroup(chosenSubject, subjectGroups(inFolderView))
+  const ofSubject = inSubject(inFolderView, subject)
+  const genre = knownGroup(chosenGenre, genreGroups(ofSubject))
+  const shown = inGenre(ofSubject, genre)
   const full = selected.length >= max
   const toggle = id => {
     if (selected.includes(id)) onChange(selected.filter(value => value !== id))
@@ -574,8 +625,10 @@ export function MaterialPicker({ selected, onChange, onClose, exclude = [], max 
     onChange([...selected, ...fresh.slice(0, room)])
     setLeftOut(Math.max(0, fresh.length - room))
   }
-  // The folder shown, picked whole in its order, or unpicked once it all is.
-  const inFolder = folder ? shown.map(item => item.id) : []
+  // What is shown of a folder, a subject or a genre, picked whole in its
+  // order, or unpicked once it all is.
+  const narrowed = subject !== ANY || genre !== ANY
+  const inFolder = folder || narrowed ? shown.map(item => item.id) : []
   const wholeFolder = inFolder.length > 0 && inFolder.every(id => selected.includes(id))
   const pickFolder = () => {
     if (wholeFolder) {
@@ -592,26 +645,38 @@ export function MaterialPicker({ selected, onChange, onClose, exclude = [], max 
     <span className="aha-hint aha-pickCount" aria-live="polite">{t('pickedCount', { count: selected.length, max })}</span>
     <button type="button" className="aha-btn" data-kind="primary" onClick={onClose}>{t('confirm')}</button>
   </>}>
+    {courses.length ? <LibraryTabs page={onCourses ? 'courses' : 'materials'} onChange={setPage} materials={offered.length} courses={courses.length} /> : null}
+    {full ? <p className="aha-hint" role="status">{t('pickFull', { max })}</p> : null}
+    {onCourses ? <CoursePick courses={courses} selected={selected} full={full} onToggle={toggle} /> : <>
     <UploadZone compact folderId={folder?.id ?? null} folderName={folder?.name ?? ''} onAdded={uploaded} />
     {leftOut ? <p className="aha-hint" role="status">{t('pickLeftOut', { count: leftOut, max })}</p> : null}
-    {full ? <p className="aha-hint" role="status">{t('pickFull', { max })}</p> : null}
     {folders.length ? <FolderBar folders={folders} materials={offered} view={view} onChange={next => { setView(next); setFolderLeftOut(0) }} /> : null}
-    {folder && inFolder.length ? <div className="aha-row" style={{ gap: 8 }}>
-      <button type="button" className="aha-btn" data-size="sm" disabled={!wholeFolder && full} onClick={pickFolder}>{wholeFolder ? t('unpickFolder') : t('pickFolder', { count: inFolder.length })}</button>
-      {folderLeftOut ? <span className="aha-hint" role="status">{t('pickFolderLeftOut', { count: folderLeftOut, max })}</span> : null}
+    <SubjectBar items={inFolderView} view={subject} onChange={next => { setSubject(next); setFolderLeftOut(0) }} genre={genre} genreItems={ofSubject} onGenre={next => { setGenre(next); setFolderLeftOut(0) }} />
+    {inFolder.length ? <div className="aha-row" style={{ gap: 8 }}>
+      <button type="button" className="aha-btn" data-size="sm" disabled={!wholeFolder && full} onClick={pickFolder}>{wholeFolder ? t(narrowed ? 'unpickShown' : 'unpickFolder') : t(narrowed ? 'pickShown' : 'pickFolder', { count: inFolder.length })}</button>
+      {folderLeftOut ? <span className="aha-hint" role="status">{t(narrowed ? 'pickShownLeftOut' : 'pickFolderLeftOut', { count: folderLeftOut, max })}</span> : null}
     </div> : null}
     {materials.loading && !materials.value ? <Spinner label={t('loading')} /> : null}
-    <div className="aha-col" style={{ gap: 6, maxHeight: 320, overflow: 'auto' }}>
+    <div className="aha-col aha-pickList">
       {shown.map(item => {
         const off = full && !selected.includes(item.id)
-        return <label key={item.id} className="aha-option" data-off={off ? 'true' : undefined} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        return <label key={item.id} className="aha-option aha-pickRow" data-off={off ? 'true' : undefined}>
           <input type="checkbox" checked={selected.includes(item.id)} disabled={off} onChange={() => toggle(item.id)} />
           <span className="aha-col" style={{ gap: 0 }}><b>{item.title}</b><small>{describeMaterial(item, t)}</small></span>
         </label>
       })}
       {folder && !shown.length ? <p className="aha-hint">{t('pickFolderEmpty')}</p> : null}
     </div>
+    </>}
   </Modal>
+}
+
+// The library's two pages: materials, and the learner's courses as materials.
+export function LibraryTabs({ page, onChange, materials, courses }) {
+  const { t } = useApp()
+  return <div className="aha-tabs" role="tablist">
+    {[['materials', 'libraryMaterials', materials], ['courses', 'libraryCourses', courses]].map(([key, label, count]) => <button key={key} type="button" role="tab" className="aha-tab" data-active={page === key} aria-selected={page === key} onClick={() => onChange(key)}>{t(label)} <small>{count}</small></button>)}
+  </div>
 }
 
 export function describeMaterial(item, t) {
@@ -687,7 +752,7 @@ export function LessonSources({ sources, unit = false }) {
   const shown = (sources ?? []).filter(source => source.page || source.title)
   if (!shown.length) return null
   // Each stretch of pages opens at its first page.
-  const parts = (unit ? shown : pageStretches(shown)).map(source => ({ text: (unit && source.title) || (wordsOf(source)?.text ?? source.title), target: { materialId: source.materialId, ...(source.page ? { place: source.page } : { chunk: source.first }) } }))
+  const parts = (unit ? shown : pageStretches(shown)).map(source => ({ text: (unit && source.title) || (wordsOf(source)?.text ?? source.title), target: { materialId: source.materialId, ...(source.page ? { place: source.page } : { chunk: source.first }), ...(source.key ? { key: source.key } : {}) } }))
   const detail = shown.map(source => [source.materialTitle, source.title, wordsOf(source)?.text, wordsOf(source)?.pdf].filter(Boolean).join(' · ')).join('\n')
   return <span className="aha-lessonSource" title={`${t(unit ? 'unitSourcesTitle' : 'lessonSourcesTitle')}\n${detail}`}>📖 {parts.map((part, index) => <Fragment key={index}>{index ? t('listJoin') : null}<PageLink target={part.target}>{part.text}</PageLink></Fragment>)}</span>
 }

@@ -7,6 +7,7 @@ import { normalizeBoard } from './board-script.js'
 import { COURSE_SCHEMA_VERSION, normalizeBlueprint, normalizeCards, normalizeCheatsheet, normalizePractice, text } from './course-model.js'
 import { newId } from './ids.js'
 import { proofOf } from './mastery.js'
+import { cleanSubject, subjectOf } from './subjects.js'
 
 export const COURSEPACK_FORMAT = 'aha-tutor.coursepack'
 export const COURSEPACK_VERSION = 1
@@ -28,6 +29,7 @@ export function exportCoursePack({ course, progress, boards = {}, practice = {},
       level: course.level,
       language: course.language,
       goal: course.goal,
+      ...(subjectOf(course) ? { subject: subjectOf(course) } : {}),
       units: course.units,
       projects: course.projects,
       // A 系统课 stays one, with what it takes for granted (see syllabus.js).
@@ -86,6 +88,7 @@ export function importCoursePack(input, { now = new Date() } = {}) {
     schemaVersion: COURSE_SCHEMA_VERSION,
     ...blueprint,
     goal: text(pack.course?.goal, 1000),
+    ...(cleanSubject(pack.course?.subject) ? { filing: { subject: cleanSubject(pack.course.subject) } } : {}),
     status: 'ready',
     origin: { kind: 'pack', importedAt: now.toISOString(), app: text(pack.app?.name, 60) },
     createdAt: now.toISOString(),

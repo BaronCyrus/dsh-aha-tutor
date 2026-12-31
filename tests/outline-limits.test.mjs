@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { LIMITS, outlineOverflow, overflowProblem } from '../src/core/course-model.js'
+import { DESIGN, LIMITS, outlineOverflow, overflowProblem } from '../src/core/course-model.js'
 import { createCourses } from '../src/host/courses.js'
 import { generateJson, streamCounter } from '../src/host/generate.js'
 import { createJobs } from '../src/host/jobs.js'
@@ -28,16 +28,19 @@ function outline({ units = 1, lectures = 1, perLecture = 3 } = {}) {
 }
 
 test('an outline past what a course holds is measured, not cut', () => {
-  assert.equal(outlineOverflow(outline({ units: LIMITS.units, lectures: 2, perLecture: 5 })), null, '240 lessons in 24 units fit')
-  const big = outlineOverflow(outline({ units: 21, lectures: 2, perLecture: 6 }))
+  assert.equal(outlineOverflow(outline({ units: DESIGN.units, lectures: 2, perLecture: 5 }), DESIGN), null, '240 lessons in 24 units can be planned')
+  assert.equal(outlineOverflow(outline({ units: LIMITS.units - 10, lectures: 2, perLecture: 4 })), null, 'a course holds 400 lessons')
+  assert.equal(outlineOverflow(outline({ units: 26, lectures: 2, perLecture: 8 })).total, true)
+  const big = outlineOverflow(outline({ units: 21, lectures: 2, perLecture: 6 }), DESIGN)
   assert.deepEqual(big, { units: 21, lessons: 252, total: true, crowded: [] })
-  assert.match(overflowProblem(big), /it has 252 lessons and a course holds at most 240/u)
+  assert.match(overflowProblem(big, DESIGN), /it has 252 lessons and a course holds at most 240/u)
   const crowded = outlineOverflow(outline({ units: 1, lectures: 1, perLecture: 9 }))
   assert.deepEqual(crowded, { units: 1, lessons: 9, total: false, crowded: [{ kind: 'lessons', title: '章 1.1', count: 9 }] })
   assert.match(overflowProblem(crowded), /lecture "章 1\.1" has 9 lessons and a lecture holds at most 8\. Split a crowded unit or lecture in two/u)
   const wide = outlineOverflow(outline({ units: 1, lectures: 9, perLecture: 1 }))
   assert.equal(wide.crowded[0].kind, 'lectures')
-  assert.equal(outlineOverflow(outline({ units: 25, perLecture: 1 })).total, true)
+  assert.equal(outlineOverflow(outline({ units: 25, perLecture: 1 }), DESIGN).total, true)
+  assert.equal(outlineOverflow(outline({ units: 61, perLecture: 1 })).total, true)
   // What the normalizers drop anyway does not count.
   const untitled = [...outline({ units: 24, lectures: 2, perLecture: 5 }), { title: '', lectures: [{ title: 'x', lessons: [{ title: 'y' }] }] }, { title: '空单元', lectures: [{ title: '空章', lessons: [{ title: '' }] }] }]
   assert.equal(outlineOverflow(untitled), null)
@@ -151,14 +154,14 @@ async function withCourses(outlines, run) {
 
 test('a new outline past the limit goes back to the model to fit; a change past it is refused', async () => {
   const fits = outline({ units: 2, lectures: 2, perLecture: 3 })
-  await withCourses([outline({ units: 21, lectures: 2, perLecture: 6 }), fits, outline({ units: 24, lectures: 2, perLecture: 6 }), outline({ units: 2, lectures: 1, perLecture: 9 }), outline({ units: 2, lectures: 2, perLecture: 3 })], async ({ courses, jobs, llm, courseId }) => {
+  await withCourses([outline({ units: 21, lectures: 2, perLecture: 6 }), fits, outline({ units: 24, lectures: 3, perLecture: 6 }), outline({ units: 2, lectures: 1, perLecture: 9 }), outline({ units: 2, lectures: 2, perLecture: 3 })], async ({ courses, jobs, llm, courseId }) => {
     const designed = await settle(jobs, courses.submitIntake({ courseId, answers: {} }))
     assert.equal(designed.status, 'done')
     assert.equal(designed.result.course.units.length, 2, 'the rewritten outline is the one kept')
     assert.match(llm.asked[1], /Problem: The outline does not fit: it has 252 lessons and a course holds at most 240/u)
 
     // A change that would make the course too big is the learner's to rethink.
-    const refused = await settle(jobs, courses.revise({ courseId, instruction: '扩展到 288 讲' }))
+    const refused = await settle(jobs, courses.revise({ courseId, instruction: '扩展到 432 讲' }))
     assert.equal(refused.status, 'failed')
     assert.equal(refused.error.code, 'outline-too-big')
     assert.equal(llm.asked.length, 3, 'not sent back to the model')
@@ -187,4 +190,5 @@ test('the limits the learner reads are the ones the course model keeps', () => {
   for (const copy of [zh['err_outline-too-big'], en['err_outline-too-big'], zh.outlineFull, en.outlineFull, zh.outlineOver, en.outlineOver]) {
     assert.deepEqual(copy.match(/\d+/gu), numbers, copy)
   }
+  for (const copy of [zh['err_merge-too-big'], en['err_merge-too-big']]) assert.deepEqual(copy.match(/\d+/gu), [String(LIMITS.units), String(LIMITS.lessons)], copy)
 })

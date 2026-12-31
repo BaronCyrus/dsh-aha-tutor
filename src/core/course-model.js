@@ -2,6 +2,7 @@
 // into the stored shape, and helpers answer questions about a course and its
 // progress. Every limit here protects the UI and the token budget.
 
+import { partOf } from './course-parts.js'
 import { newId } from './ids.js'
 import { normalizeSources, normalizeTerms } from './lesson-sources.js'
 import { normalizePlot } from './plot.js'
@@ -10,17 +11,19 @@ export const COURSE_SCHEMA_VERSION = 1
 export const LIMITS = Object.freeze({
   questions: 6,
   options: 5,
-  units: 24,
+  // What a course holds. A model plans one within DESIGN; joining courses
+  // (merge.js) and adding to one may take it further.
+  units: 60,
   lecturesPerUnit: 8,
   lessonsPerLecture: 8,
-  lessons: 240,
+  lessons: 400,
   // Ideas a lesson builds on (see prerequisiteGaps in syllabus.js).
   requires: 6,
   // What a 系统课 takes for granted that the learner knows (see syllabus.js).
   assumed: 16,
   objectives: 5,
   concepts: 6,
-  projects: 3,
+  projects: 40,
   milestones: 6,
   rubric: 8,
   starterFiles: 12,
@@ -36,6 +39,9 @@ export const LIMITS = Object.freeze({
   // are picked: the prompts share their room out among them.
   materials: 30,
 })
+
+// The most a new course is planned with.
+export const DESIGN = Object.freeze({ units: 24, lessons: 240, projects: 3 })
 
 export function text(value, max = 400) {
   if (value === null || value === undefined) return ''
@@ -192,13 +198,13 @@ export function normalizeUnits(rawUnits) {
   })
 }
 
-// What an outline holds beyond what a course can (LIMITS), or null when it
+// What an outline holds beyond what a course can (`most`), or null when it
 // fits. normalizeUnits drops whatever is over without a word, so outlines a
 // model writes or a learner edits are checked first. Counts what the
 // normalizers keep: entries with a title, lectures with lessons, units with
 // lectures. `total` says the course as a whole is too big; `crowded` lists
 // units with too many lectures and lectures with too many lessons.
-export function outlineOverflow(rawUnits) {
+export function outlineOverflow(rawUnits, most = LIMITS) {
   const titled = value => (Array.isArray(value) ? value : []).filter(entry => text(entry?.title, 120))
   let units = 0
   let lessons = 0
@@ -213,16 +219,16 @@ export function outlineOverflow(rawUnits) {
       if (lecture.count > LIMITS.lessonsPerLecture) crowded.push({ kind: 'lessons', title: lecture.title, count: lecture.count })
     }
   }
-  const total = units > LIMITS.units || lessons > LIMITS.lessons
+  const total = units > most.units || lessons > most.lessons
   return total || crowded.length ? { units, lessons, total, crowded } : null
 }
 
 // The problem with an outline that does not fit, said to the model that
 // wrote it, so that it can rewrite it to fit instead of losing the end.
-export function overflowProblem(overflow) {
+export function overflowProblem(overflow, most = LIMITS) {
   const parts = []
-  if (overflow.units > LIMITS.units) parts.push(`it has ${overflow.units} units and a course holds at most ${LIMITS.units}`)
-  if (overflow.lessons > LIMITS.lessons) parts.push(`it has ${overflow.lessons} lessons and a course holds at most ${LIMITS.lessons}`)
+  if (overflow.units > most.units) parts.push(`it has ${overflow.units} units and a course holds at most ${most.units}`)
+  if (overflow.lessons > most.lessons) parts.push(`it has ${overflow.lessons} lessons and a course holds at most ${most.lessons}`)
   for (const entry of overflow.crowded ?? []) {
     parts.push(entry.kind === 'lectures'
       ? `unit "${entry.title}" has ${entry.count} lectures and a unit holds at most ${LIMITS.lecturesPerUnit}`
@@ -585,7 +591,7 @@ export function keepConcepts(before, after) {
 export function blueprintDiff(before, after) {
   const lessonsOf = course => {
     const map = new Map()
-    for (const unit of course?.units ?? []) for (const lecture of unit.lectures ?? []) for (const lesson of lecture.lessons ?? []) map.set(lesson.id, { lesson, unit: unit.title })
+    for (const unit of course?.units ?? []) for (const lecture of unit.lectures ?? []) for (const lesson of lecture.lessons ?? []) map.set(lesson.id, { lesson, unit: unit.title, unitId: unit.id })
     return map
   }
   const shape = lesson => JSON.stringify([lesson.summary ?? '', lesson.objectives ?? [], lesson.estMinutes ?? 0, (lesson.concepts ?? []).map(concept => concept.name), lesson.depth ?? ''])
@@ -598,15 +604,21 @@ export function blueprintDiff(before, after) {
     const was = old.get(id)
     if (!was) added.push({ title: entry.lesson.title, unit: entry.unit })
     else if (was.lesson.title !== entry.lesson.title) renamed.push({ from: was.lesson.title, to: entry.lesson.title, unit: entry.unit })
-    else if (shape(was.lesson) !== shape(entry.lesson) || was.unit !== entry.unit) changed.push({ title: entry.lesson.title, unit: entry.unit })
+    else if (shape(was.lesson) !== shape(entry.lesson) || was.unitId !== entry.unitId) changed.push({ title: entry.lesson.title, unit: entry.unit })
   }
   const removed = [...old].filter(([id]) => !next.has(id)).map(([, entry]) => ({ title: entry.lesson.title, unit: entry.unit }))
-  const beforeUnits = new Set((before?.units ?? []).map(unit => unit.id))
+  const beforeUnits = new Map((before?.units ?? []).map(unit => [unit.id, unit]))
   const afterUnits = new Set((after?.units ?? []).map(unit => unit.id))
+  // The units there were before, in the order they stand in now.
+  const kept = (after?.units ?? []).filter(unit => beforeUnits.has(unit.id))
+  const were = (before?.units ?? []).filter(unit => afterUnits.has(unit.id))
   return {
     title: (before?.title ?? '') !== (after?.title ?? '') ? { from: before?.title ?? '', to: after?.title ?? '' } : null,
     unitsAdded: (after?.units ?? []).filter(unit => !beforeUnits.has(unit.id)).map(unit => unit.title),
     unitsRemoved: (before?.units ?? []).filter(unit => !afterUnits.has(unit.id)).map(unit => unit.title),
+    unitsRenamed: kept.filter(unit => beforeUnits.get(unit.id).title !== unit.title).map(unit => ({ from: beforeUnits.get(unit.id).title, to: unit.title })),
+    // Every unit in its new order, once one has moved past another.
+    unitOrder: kept.some((unit, index) => unit.id !== were[index].id) ? (after?.units ?? []).map(unit => unit.title) : null,
     added,
     removed,
     renamed,
@@ -615,7 +627,7 @@ export function blueprintDiff(before, after) {
 }
 
 export function diffIsEmpty(diff) {
-  return !diff.title && !diff.unitsAdded.length && !diff.unitsRemoved.length && !diff.added.length && !diff.removed.length && !diff.renamed.length && !diff.changed.length
+  return !diff.title && !diff.unitsAdded.length && !diff.unitsRemoved.length && !diff.unitsRenamed.length && !diff.unitOrder && !diff.added.length && !diff.removed.length && !diff.renamed.length && !diff.changed.length
 }
 
 export function findLesson(course, lessonId) {
@@ -624,9 +636,11 @@ export function findLesson(course, lessonId) {
 
 // Where some lessons sit in the course, as fractions of it ([0.25, 0.3] is a
 // stretch a quarter of the way in). A course made from a book mostly follows
-// the book, so the same stretch of the book is where its pages likely are.
+// the book, so the same stretch of the book is where its pages likely are. In
+// a merged course that goes for the part of it the first of them is in.
 export function courseSpan(course, lessonIds) {
-  const rows = flattenLessons(course)
+  const part = course.parts ? partOf(course, findLesson(course, lessonIds[0])?.unit.id) : null
+  const rows = flattenLessons(course).filter(({ unit }) => !part || part.units.includes(unit.id))
   const wanted = new Set(lessonIds)
   const positions = rows.flatMap((row, index) => (wanted.has(row.lesson.id) ? [index] : []))
   if (!positions.length) return undefined
@@ -816,12 +830,13 @@ export function outlineForPrompt(course, { withIds = false, maxChars = 6000 } = 
 // A course's outline with its parts numbered ("3" a unit, "3.2" a chapter,
 // "3.2.1" a lesson) and what each lesson teaches, for a prompt whose answer
 // points at parts of it (see partConcepts). Longer than maxChars, it leaves
-// out the concepts, then the lessons.
-export function numberedOutline(course, { maxChars = 14_000 } = {}) {
+// out the concepts, then the lessons. unitNote, lessonNote: what to say behind
+// a unit or a lesson.
+export function numberedOutline(course, { maxChars = 14_000, unitNote = () => '', lessonNote = () => '' } = {}) {
   const teaches = lesson => (lesson.concepts ?? []).map(concept => concept.name).filter(name => name !== lesson.title)
-  const outline = detail => (course?.units ?? []).flatMap((unit, u) => [`${u + 1} ${unit.title}`, ...unit.lectures.flatMap((lecture, l) => [
+  const outline = detail => (course?.units ?? []).flatMap((unit, u) => [`${u + 1} ${unit.title}${unitNote(unit)}`, ...unit.lectures.flatMap((lecture, l) => [
     `${u + 1}.${l + 1} ${lecture.title}`,
-    ...(detail ? lecture.lessons.map((lesson, s) => `${u + 1}.${l + 1}.${s + 1} ${lesson.title}${detail > 1 && teaches(lesson).length ? ` (${teaches(lesson).join('; ')})` : ''}`) : []),
+    ...(detail ? lecture.lessons.map((lesson, s) => `${u + 1}.${l + 1}.${s + 1} ${lesson.title}${detail > 1 && teaches(lesson).length ? ` (${teaches(lesson).join('; ')})` : ''}${lessonNote(lesson)}`) : []),
   ])]).join('\n')
   return [2, 1].map(outline).find(lines => lines.length <= maxChars) ?? outline(0).slice(0, maxChars)
 }

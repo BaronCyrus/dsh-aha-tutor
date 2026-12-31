@@ -7,8 +7,10 @@
 
 import { chunksAt, locatePage, materialPlaces, pagesToCompare, sameBook } from '../core/pages.js'
 import { findLesson, LIMITS } from '../core/course-model.js'
+import { courseFor } from '../core/course-parts.js'
 import { assertId, isId } from '../core/ids.js'
 import { introOnly } from '../core/video.js'
+import { materialMeta, readMaterial } from './context.js'
 import { TutorError } from './generate.js'
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, pdfjsVersion, readPdfPages } from './materials.js'
 
@@ -37,9 +39,9 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
   }
 
   async function read(id) {
-    const meta = await store.readJson(store.paths.material(assertId(id, 'mat')), null)
-    if (!meta) throw new TutorError('not-found', 'Material not found')
-    return { meta, chunks: (await store.readJson(store.paths.materialChunks(id), [])) ?? [] }
+    const found = await readMaterial(store, assertId(id, 'mat'))
+    if (!found) throw new TutorError('not-found', 'Material not found')
+    return found
   }
 
   // What there is to turn to in a material, and whether its own pages can
@@ -56,6 +58,8 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
       kind: meta.kind,
       ...all,
       ...(about ? { about } : {}),
+      // Of a course, where each of its lessons is by now (core/course-material.js).
+      ...(meta.kind === 'course' ? { keys: Object.fromEntries((meta.outline.entries ?? []).filter(entry => entry.first).map(entry => [entry.key, entry.first])) } : {}),
       original: size ? { bytes: size } : null,
       ...(meta.pages ? { pdfjs: pdfjsVersion() } : {}),
     }
@@ -126,9 +130,9 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
     }
     const course = await store.readJson(store.paths.course(assertId(scope.courseId, 'crs')), null)
     if (!course) throw new TutorError('not-found', 'Course not found')
-    const ids = course.materialIds ?? []
-    const sources = (scope.lessonId ? findLesson(course, scope.lessonId)?.lesson.sources ?? [] : []).filter(source => ids.includes(source.materialId))
-    return { ids, sources }
+    const row = scope.lessonId ? findLesson(course, scope.lessonId) : null
+    const ids = courseFor(course, row?.unit).materialIds ?? []
+    return { ids, sources: (row?.lesson.sources ?? []).filter(source => ids.includes(source.materialId)) }
   }
 
   // The books to look things up in beside a board, the lesson's own first,
@@ -137,11 +141,11 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
     const { ids, sources } = await scopeOf(scope)
     const own = [...new Set(sources.map(source => source.materialId))]
     const order = [...own, ...ids.filter(id => !own.includes(id))].slice(0, LIMITS.materials)
-    const metas = await Promise.all(order.map(id => store.readJson(store.paths.material(id), null)))
+    const metas = await Promise.all(order.map(id => materialMeta(store, id)))
     const start = sources.find(source => metas.some(meta => meta?.id === source.materialId))
     return {
       books: metas.filter(Boolean).map(meta => ({ id: meta.id, title: meta.title, paged: Boolean(meta.pages) })),
-      start: start ? { materialId: start.materialId, ...(start.page ? { place: start.page } : { chunk: start.first }) } : null,
+      start: start ? { materialId: start.materialId, ...(start.page ? { place: start.page } : { chunk: start.first }), ...(start.key ? { key: start.key } : {}) } : null,
     }
   }
 

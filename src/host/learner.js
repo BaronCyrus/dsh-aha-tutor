@@ -11,7 +11,7 @@
 // remembered, so it does not come back.
 
 import { CALENDAR_WEEKS, calendarMarks, calendarState, isClock } from '../core/calendar-file.js'
-import { conceptIndex, findLesson, flattenLessons, text } from '../core/course-model.js'
+import { conceptIndex, findLesson, flattenLessons, takeEvenly, text } from '../core/course-model.js'
 import { itemKey } from '../core/evidence-log.js'
 import { mockRef, mockSlots } from '../core/exam.js'
 import { countsSince, examScope, roundState } from '../core/exam-round.js'
@@ -70,13 +70,15 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
   }
 
   // The profile for its page: each course's entries with that course's
-  // title and emoji as they are now; a course that is gone is left out.
+  // title and emoji as they are now; a course that is gone is left out, and
+  // one that another stands for (joined with others, or split again).
   async function getProfile() {
     const profile = await readProfile(store)
     const courses = {}
     for (const [id, entry] of Object.entries(profile.courses)) {
       const course = await store.readJson(store.paths.course(id), null)
-      if (course) courses[id] = { ...entry, title: text(course.title, 160) || entry.title, emoji: text(course.emoji, 8) }
+      const stoodFor = course?.archived && (course.mergedInto || course.origin?.splitAt)
+      if (course && !stoodFor) courses[id] = { ...entry, title: text(course.title, 160) || entry.title, emoji: text(course.emoji, 8) }
     }
     return { ...profile, courses }
   }
@@ -144,6 +146,16 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
   async function forgetCourse(courseId) {
     if (!(await readProfile(store)).courses[courseId]) return
     await updateProfile(current => ({ ...current, courses: Object.fromEntries(Object.entries(current.courses).filter(([id]) => id !== courseId)) }))
+  }
+
+  // Courses were joined into one: what the tutor noted in each is known in
+  // it, as much of each as there is room for.
+  async function joinNotes(from, courseId, title) {
+    const profile = await readProfile(store)
+    const noted = from.map(id => profile.courses[id]).filter(Boolean)
+    if (!noted.length) return
+    const lists = Object.fromEntries(PROFILE_LISTS.map(field => [field, takeEvenly(noted.map(entry => entry[field]), LIST_ITEMS)]))
+    await updateProfile(current => ({ ...current, courses: { ...current.courses, [courseId]: { title, ...lists, notes: takeEvenly(noted.map(entry => entry.notes), COURSE_NOTES), at: now().toISOString() } } }))
   }
 
   // After a lesson, let the model refresh what the tutor noted in its
@@ -225,6 +237,12 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       agenda: plan.agenda && typeof plan.agenda === 'object' ? plan.agenda : {},
       calendarFile: plan.calendarFile && typeof plan.calendarFile === 'object' ? plan.calendarFile : null,
     }
+  }
+
+  // change(plan): the plan file as it is to be from now on (see core/merge.js
+  // movePlan). Without a plan there is nothing to change.
+  async function changePlan(change) {
+    if (await store.exists(store.paths.plan())) await store.updateJson(store.paths.plan(), {}, change)
   }
 
   const validDay = value => (/^\d{4}-\d{2}-\d{2}$/u.test(String(value ?? '')) ? value : null)
@@ -720,7 +738,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     }
   }
 
-  return Object.freeze({ getProfile, saveProfile, clearProfile, forget, keep, forgetCourse, noteLesson, plan, calendarExport, check, uncheck, savePlanSettings, addExam, removeExam, warmUp, reviewSession })
+  return Object.freeze({ getProfile, saveProfile, clearProfile, forget, keep, forgetCourse, joinNotes, noteLesson, plan, changePlan, calendarExport, check, uncheck, savePlanSettings, addExam, removeExam, warmUp, reviewSession })
 }
 
 // Whether the model has to grade the answers to a question.

@@ -91,11 +91,13 @@ export function chunksAt(meta, chunks, place) {
 }
 
 // The place a target names in a material: its place itself, one of its
-// chunks (an outline entry or a lesson's source without pages), or a
-// section's title. The first place when it names nothing that is there.
-export function placeOf(places, { place, chunk, section } = {}) {
+// chunks (an outline entry or a lesson's source without pages; `key`: what it
+// is in a course used as a material, whose chunks move), or a section's
+// title. The first place when it names nothing that is there.
+export function placeOf(places, { place, chunk: given, key, section } = {}) {
   const inside = value => Number.isInteger(value) && value >= 1 && value <= places.count
   if (inside(place)) return place
+  const chunk = places.keys?.[key] ?? given
   if (Number.isInteger(chunk) && places.starts) {
     const after = places.starts.findIndex(start => start > chunk)
     return Math.max(1, after < 0 ? places.starts.length : after)

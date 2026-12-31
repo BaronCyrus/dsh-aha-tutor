@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { contentsTree, entrySource } from '../../core/contents.js'
+import { courseMaterialId } from '../../core/course-material.js'
+import { materialRoom } from '../../core/course-parts.js'
 import { blueprintDiff, diffIsEmpty, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
 import { insertInBook } from '../../core/coverage.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
-import { Confirm, DraftMenu, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner } from '../components.jsx'
-import { useApp, useJob, useLoad } from '../hooks.js'
+import { Confirm, DraftMenu, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner, useMaterialTitles } from '../components.jsx'
+import { useApp, useJob, useLoad, useOnce } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
 import { isSystemCourse, prerequisiteGaps } from '../../core/syllabus.js'
 import { TocCheck } from '../TocCheck.jsx'
+import { UnitPart } from '../UnitPart.jsx'
 import { EstimateLine, Skeleton } from './Skeleton.jsx'
 
 const PACES = [['intensive', 'paceIntensive', 'paceIntensiveHint'], ['balanced', 'paceBalanced', 'paceBalancedHint'], ['relaxed', 'paceRelaxed', 'paceRelaxedHint']]
@@ -18,8 +21,9 @@ const WEEKLY = [60, 120, 180, 300, 420, 600]
 // Course crafting: intake questions → blueprint (edit / revise) → confirm.
 // `edit` reopens the editor for a course that is already running; `add`
 // opens it with the panel for adding materials, `toc` with the list of what
-// its materials have and it leaves out.
-export function CraftScreen({ jobId, courseId, edit = false, add = false, toc = false }) {
+// its materials have and it leaves out. tidy: a merged course is looked over
+// by the teacher at once (once for each token).
+export function CraftScreen({ jobId, courseId, edit = false, add = false, toc = false, tidy = false, token }) {
   const { api, t, navigate, toast } = useApp()
   const [error, setError] = useState(null)
   const [stage, setStage] = useState('questions')
@@ -49,10 +53,10 @@ export function CraftScreen({ jobId, courseId, edit = false, add = false, toc = 
       </div>}
     </div>
   }
-  return <CraftCourse courseId={courseId} edit={edit} add={add} toc={toc} />
+  return <CraftCourse courseId={courseId} edit={edit} add={add} toc={toc} tidyToken={tidy ? token : null} />
 }
 
-function CraftCourse({ courseId, edit, add, toc }) {
+function CraftCourse({ courseId, edit, add, toc, tidyToken }) {
   const { api, t, navigate, toast } = useApp()
   const detail = useLoad(() => api.call('course/get', { courseId }), [courseId])
   const job = useJob()
@@ -91,7 +95,7 @@ function CraftCourse({ courseId, edit, add, toc }) {
     return <Intake course={course} intake={detail.value.intake} job={job} starting={Boolean(detail.value.jobs?.questions)} onDone={() => detail.reload()} />
   }
   if (course.status === 'skeleton') return <Skeleton course={course} proposal={detail.value.proposal} job={job} onChange={() => detail.reload()} />
-  return <Blueprint course={course} proposal={detail.value.proposal} progress={detail.value.progress} boards={detail.value.ready?.boards ?? []} job={job} onChange={() => detail.reload()} adding={add} checking={toc} />
+  return <Blueprint course={course} proposal={detail.value.proposal} progress={detail.value.progress} boards={detail.value.ready?.boards ?? []} job={job} onChange={() => detail.reload()} adding={add} checking={toc} tidyToken={tidyToken} />
 }
 
 // starting: the questions are still being written (the draft's start job);
@@ -242,14 +246,13 @@ function moveIn(list, index, delta) {
 // proposes how the outline should use them.
 function AddMaterials({ course, job, onDone, onClose }) {
   const { api, t } = useApp()
-  const library = useLoad(() => api.call('material/list'), [])
+  const library = useMaterialTitles()
+  const { titles } = library
   const [chosen, setChosen] = useState([])
   const [picking, setPicking] = useState(false)
   const [note, setNote] = useState('')
-  const titles = new Map((library.value ?? []).map(item => [item.id, item.title]))
-  // A course uses at most LIMITS.materials: what is left for these.
   const used = course.materialIds?.length ?? 0
-  const room = Math.max(0, LIMITS.materials - used)
+  const room = materialRoom(course, LIMITS.materials)
   async function send() {
     try {
       await job.run('course/add-materials', { courseId: course.id, materialIds: chosen, instruction: note.trim() })
@@ -268,11 +271,11 @@ function AddMaterials({ course, job, onDone, onClose }) {
     </div>
     <input className="aha-input" value={note} placeholder={t('addMaterialsPlaceholder')} aria-label={t('addMaterialsPlaceholder')} onChange={event => setNote(event.currentTarget.value)} />
     <div className="aha-row"><button type="button" className="aha-btn" data-kind="primary" disabled={!chosen.length} onClick={send}>{t('addMaterialsSend')}</button></div>
-    {picking ? <MaterialPicker selected={chosen} max={room} exclude={course.materialIds ?? []} onChange={value => { setChosen(value); library.reload() }} onClose={() => setPicking(false)} /> : null}
+    {picking ? <MaterialPicker selected={chosen} max={room} exclude={[...(course.materialIds ?? []), courseMaterialId(course.id)]} onChange={value => { setChosen(value); library.reload() }} onClose={() => setPicking(false)} /> : null}
   </section>
 }
 
-function Blueprint({ course, proposal, progress, boards, job, onChange, adding: startAdding = false, checking = false }) {
+function Blueprint({ course, proposal, progress, boards, job, onChange, adding: startAdding = false, checking = false, tidyToken = null }) {
   const { api, t, toast, navigate } = useApp()
   const ready = course.status === 'ready'
   const [units, setUnits] = useState(() => cloneUnits(course.units))
@@ -390,6 +393,20 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     }
   }
 
+  // 让老师整理: an order for a merged course's units, and its repeats.
+  async function tidy() {
+    if (dirty && !(await save())) return
+    try {
+      await job.run('course/tidy', { courseId: course.id })
+      onChange()
+    } catch {
+      // shown below
+    }
+  }
+  // A change still waiting for the learner comes first.
+  const tidyAtOnce = useOnce(tidyToken)
+  useEffect(() => { if (tidyAtOnce && !proposal && !job.running) tidy() }, [])
+
   async function settle(endpoint, message) {
     setError(null)
     try {
@@ -505,6 +522,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   if (job.running) {
     const label = job.progress?.label === 'practice' || job.progress?.label === 'projects'
       ? t('confirming', { done: job.progress.done, total: job.progress.total })
+      : job.progress?.label === 'tidy' ? t('mergeTidying')
       : job.progress?.label === 'toc' ? t('tocFilling', { done: job.progress.done, total: job.progress.total })
       : job.progress?.done ? t('revisingSoFar', { count: job.progress.done })
         : t('revising')
@@ -515,6 +533,8 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   }
 
   const askRemove = (text, run) => setRemoving({ text, run })
+  // The lesson that teaches the same as one the teacher would leave out.
+  const sameAs = entry => proposal?.tidy?.dropped.find(({ title: dropped, unit }) => dropped === entry.title && unit === entry.unit)?.same
 
   return <div className="aha-page">
     <div className="aha-spread">
@@ -547,13 +567,16 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
         {proposal.toc?.left ? <span className="aha-tocWarn">{t('tocProposalLeft', { count: proposal.toc.left })}</span> : null}
         {proposal.toc?.error ? <ErrorLine error={{ code: proposal.toc.error }} /> : null}
         {proposal.instruction ? <span className="aha-hint">“{proposal.instruction}”</span> : null}
+        {proposal.tidy?.why ? <span className="aha-hint">{proposal.tidy.why}</span> : null}
       </div>
       {diffIsEmpty(diff) ? <p className="aha-hint">{t('proposalNoChange')}</p> : <ul className="aha-diff">
         {diff.title ? <li data-kind="renamed"><span className="aha-diffTag">{t('diffRenamed')}</span>{diff.title.from} → {diff.title.to}</li> : null}
+        {diff.unitOrder ? <li data-kind="changed"><span className="aha-diffTag">{t('diffMoved')}</span>{t('diffOrder', { units: diff.unitOrder.map((unitTitle, index) => `${index + 1}. ${unitTitle}`).join(t('listJoin')) })}</li> : null}
+        {diff.unitsRenamed.map((entry, index) => <li key={`un${index}`} data-kind="renamed"><span className="aha-diffTag">{t('diffRenamed')}</span>{t('diffUnit', { title: entry.from })} → {entry.to}</li>)}
         {diff.unitsAdded.map((unitTitle, index) => <li key={`ua${index}`} data-kind="added"><span className="aha-diffTag">{t('diffAdded')}</span>{t('diffUnit', { title: unitTitle })}</li>)}
         {diff.unitsRemoved.map((unitTitle, index) => <li key={`ur${index}`} data-kind="removed"><span className="aha-diffTag">{t('diffRemoved')}</span>{t('diffUnit', { title: unitTitle })}</li>)}
         {diff.added.map((entry, index) => <li key={`a${index}`} data-kind="added"><span className="aha-diffTag">{t('diffAdded')}</span>{entry.title}<span className="aha-hint"> · {entry.unit}</span></li>)}
-        {diff.removed.map((entry, index) => <li key={`r${index}`} data-kind="removed"><span className="aha-diffTag">{t('diffRemoved')}</span>{entry.title}<span className="aha-hint"> · {entry.unit}</span></li>)}
+        {diff.removed.map((entry, index) => <li key={`r${index}`} data-kind="removed"><span className="aha-diffTag">{t('diffRemoved')}</span>{entry.title}<span className="aha-hint"> · {entry.unit}{sameAs(entry) ? ` · ${t('tidyDropped', { title: sameAs(entry) })}` : ''}</span></li>)}
         {diff.renamed.map((entry, index) => <li key={`n${index}`} data-kind="renamed"><span className="aha-diffTag">{t('diffRenamed')}</span>{entry.from} → {entry.to}</li>)}
         {diff.changed.map((entry, index) => <li key={`c${index}`} data-kind="changed"><span className="aha-diffTag">{t('diffChanged')}</span>{entry.title}<span className="aha-hint"> · {entry.unit}</span></li>)}
       </ul>}
@@ -564,10 +587,11 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     </section> : <>
       <p className="aha-hint">{t('blueprintHint')}</p>
       <form className="aha-row" onSubmit={revise}>
-        <input className="aha-input" style={{ flex: 1 }} value={instruction} placeholder={t('revisePlaceholder')} onChange={event => setInstruction(event.currentTarget.value)} aria-label={t('reviseLabel')} />
+        <input className="aha-input" style={{ flex: '1 1 260px', width: 'auto' }} value={instruction} placeholder={t('revisePlaceholder')} onChange={event => setInstruction(event.currentTarget.value)} aria-label={t('reviseLabel')} />
         <button type="submit" className="aha-btn" disabled={!instruction.trim() || locked}>{t('revise')}</button>
         {ready ? <button type="button" className="aha-btn" disabled={locked} onClick={() => revise(null, t('extendInstruction'))}>{t('extendCourse')}</button> : null}
         <button type="button" className="aha-btn" disabled={locked} aria-expanded={adding} onClick={() => setAdding(value => !value)}>{t('addMaterials')}</button>
+        {course.origin?.kind === 'merged' ? <button type="button" className="aha-btn" disabled={locked} title={t('mergeTidyHint')} onClick={tidy}>{t('mergeTidy')}</button> : null}
       </form>
       {adding ? <AddMaterials course={course} job={job} onClose={() => setAdding(false)} onDone={() => { setAdding(false); onChange() }} /> : null}
     </>}
@@ -580,6 +604,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     </div>
     {view === 'map' ? <BlueprintMap tree={mapTree} renderMeta={mapMeta} onPick={key => { setFlash(key); setView('list') }} /> : <fieldset ref={tree} className="aha-tree" disabled={locked}>
       {units.map((unit, unitIndex) => <div key={unit.id ?? unitIndex} className="aha-unit">
+        <UnitPart course={course} units={units} index={unitIndex} />
         <div className="aha-lesson" style={{ fontWeight: 650 }}>
           <span className="aha-tag">{t('unitN', { n: unitIndex + 1 })}</span>
           {unit.prerequisite ? <span className="aha-tag" data-tone="brand">{t('prerequisiteTag')}</span> : null}

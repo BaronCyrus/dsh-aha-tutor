@@ -11,7 +11,7 @@ import { isPictureFile, QUESTION_PICTURES } from '../../core/pictures.js'
 import { parseDay, toDay } from '../../core/planner.js'
 import { AnkiButton } from '../AnkiExport.jsx'
 import { Askable } from '../ask-about.jsx'
-import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Modal, Progress, SourceList, Spinner, UploadZone } from '../components.jsx'
+import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Modal, Progress, SourceList, Spinner, UploadZone, useMaterialTitles } from '../components.jsx'
 import { addSection, daysLeft, editSection, moveSection, removeSection, roundPhase, roundShort, settled, structureDiff, structureRows } from '../exam.js'
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { Icon } from '../icons.jsx'
@@ -91,7 +91,9 @@ export function ExamScreen({ examId }) {
 
 function Requirements({ examId, view, busy, onSaved, onStructure }) {
   const { api, t } = useApp()
-  const library = useLoad(() => api.call('material/list'), [])
+  const known = useMemo(() => [...view.requirements.materials, ...view.requirements.samples], [view])
+  const library = useMaterialTitles(known)
+  const { titles } = library
   const [text, setText] = useState(view.requirements.text)
   const uploads = usePictureUploads(view.requirements.pictures, { answer: false })
   const [materialIds, setMaterialIds] = useState(view.requirements.materials.map(item => item.id))
@@ -104,7 +106,6 @@ function Requirements({ examId, view, busy, onSaved, onStructure }) {
   const picker = useRef(null)
   const camera = useRef(null)
   const drop = useFileDrop(({ files }) => uploads.add(files.filter(file => isPictureFile(file))))
-  const titles = useMemo(() => new Map([...view.requirements.materials, ...view.requirements.samples, ...(library.value ?? [])].map(item => [item.id, item.title])), [view, library.value])
   const pictureIds = uploads.ready.map(picture => picture.id)
   const saved = view.requirements
   const dirty = text !== saved.text || pictureIds.join() !== saved.pictures.map(item => item.id).join() || materialIds.join() !== saved.materials.map(item => item.id).join() || sampleIds.join() !== saved.samples.map(item => item.id).join()
@@ -178,7 +179,7 @@ function Requirements({ examId, view, busy, onSaved, onStructure }) {
       {empty && !view.structure ? <span className="aha-hint">{t('examNothingGiven')}</span> : null}
     </div>
     {asking ? <Confirm text={t('examRestructureConfirm')} onConfirm={structure} onCancel={() => setAsking(false)} /> : null}
-    {picking ? <MaterialPicker selected={picking === 'samples' ? sampleIds : materialIds} max={picking === 'samples' ? 3 : LIMITS.materials}
+    {picking ? <MaterialPicker selected={picking === 'samples' ? sampleIds : materialIds} max={picking === 'samples' ? 3 : LIMITS.materials} courses={picking !== 'samples'}
       exclude={picking === 'samples' ? materialIds : sampleIds}
       onChange={ids => (picking === 'samples' ? setSampleIds(ids) : setMaterialIds(ids))} onClose={() => { setPicking(null); library.reload() }} /> : null}
     {sampleFolder ? <Modal title={t('examUploadSamples')} onClose={() => { setSampleFolder(null); library.reload() }} width={560}

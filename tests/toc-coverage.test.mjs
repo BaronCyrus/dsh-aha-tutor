@@ -302,6 +302,20 @@ test('the check goes no deeper than the teacher saw, unless a lesson is made fro
   assert.deepEqual(missingOf(unitWise).filter(title => title.startsWith('2.')), ['2.2.1 单链表', '2.2.2 双向链表', '2.2.3 循环链表'])
 })
 
+test('in a course made of several, a book is checked as far as its own course\'s teacher saw it', () => {
+  // Alone in its course the book's 60 sections were shown; beside 29 others only its chapters would have been.
+  const lines = Array.from({ length: 6 }, (_, chapter) => [`1 第${chapter + 1}章 主题${chapter + 1} ${chapter * 10 + 1}-${chapter * 10 + 10}`, ...Array.from({ length: 10 }, (_, at) => `2 ${chapter + 1}.${at + 1} 小节${chapter + 1}-${at + 1} ${chapter * 10 + at + 1}-${chapter * 10 + at + 1}`)].join('\n')).join('\n')
+  const book = { id: BOOK, title: '课本', outline: outline(lines) }
+  const unit = { id: 'unt_only00001', title: '一', lectures: [{ id: 'lec_only00001', title: '一', lessons: [{ id: 'les_only00001', title: '小节1-1', concepts: [], sources: [{ materialId: BOOK, first: 1, last: 1, title: '1.1 小节1-1', page: 1, end: 1 }] }] }] }
+  const others = Array.from({ length: 29 }, (_, index) => `mat_other${String(index).padStart(5, '0')}`)
+  const [alone] = tocCoverage({ units: [unit], materialIds: [BOOK] }, [book])
+  const merged = { units: [unit], materialIds: [BOOK, ...others], parts: [{ courseId: 'crs_a00000001', materialIds: [BOOK], units: [unit.id] }, { courseId: 'crs_b00000001', materialIds: others, units: [] }] }
+  assert.equal(alone.total, 60)
+  assert.deepEqual(tocCoverage(merged, [book])[0], alone)
+  const { parts: _none, ...one } = merged
+  assert.ok(tocCoverage(one, [book])[0].total < 60, 'as one course of 30 materials it would not be')
+})
+
 test('a book too long to show more is checked by its chapters', () => {
   const long = { id: BOOK, title: '厚书', outline: { entries: Array.from({ length: 20 }, (_, chapter) => [
     { title: `第${chapter + 1}章 主题${chapter + 1}`, level: 1, first: chapter * 20 + 1, last: chapter * 20 + 20 },

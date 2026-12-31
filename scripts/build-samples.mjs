@@ -89,6 +89,7 @@ const SHM_BLUEPRINT = {
   title: '简谐运动：从弹簧到单摆',
   subtitle: '用一个旋转的圆，看懂世界上所有的来回振动',
   emoji: '🌀',
+  subject: 'physics',
   summary: '适合高中到大一的学习者。从“为什么会来回振动”出发，建立回复力、周期、相位的直觉，再推出单摆公式，最后用自己测的数据验证它。',
   level: 'beginner',
   language: 'zh-CN',
@@ -204,6 +205,7 @@ const BAYES_BLUEPRINT = {
   title: '贝叶斯思维：一次阳性，你真的病了吗？',
   subtitle: '学会在不确定的世界里，用证据一点点更新判断',
   emoji: '🎲',
+  subject: 'math',
   summary: '不需要高深数学，从掷骰子和人数表格出发，理解条件概率、基础比率和贝叶斯公式，最后亲手写一个会“学习”的垃圾短信过滤器。',
   level: 'beginner',
   language: 'zh-CN',
@@ -339,7 +341,7 @@ function synced(title, steps, sync) {
 function build({ file, blueprint, boards, sync, practice }) {
   const normalized = normalizeBlueprint(blueprint, { language: blueprint.language })
   normalized.projects = normalized.projects.map(project => ({ ...project, unitId: normalized.units[1].id }))
-  const course = { id: 'crs_sample000', ...normalized, goal: blueprint.summary }
+  const course = { id: 'crs_sample000', ...normalized, goal: blueprint.summary, filing: { subject: blueprint.subject } }
   const rows = flattenLessons(course)
   const byTitle = title => {
     const row = rows.find(entry => entry.lesson.title === title)

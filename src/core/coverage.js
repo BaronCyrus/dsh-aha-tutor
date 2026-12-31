@@ -7,6 +7,7 @@
 
 import { contentsShare, contentsTree, covers, entrySource, isInside, namedEntry, overlapOf, sectionsOf, shownContents, takesAll, unitContents } from './contents.js'
 import { flattenLessons, LIMITS } from './course-model.js'
+import { plannedWith } from './course-parts.js'
 import { SOURCE_LIMITS } from './lesson-sources.js'
 import { isSystemCourse, UNIT_LESSONS } from './syllabus.js'
 
@@ -27,6 +28,9 @@ const PAGES = Object.freeze({ system: 4, other: 8 })
 // Sections left out of one unit that are written in one go.
 const TOGETHER = 10
 
+// The materials with contents to teach. A course of the learner's used as a
+// material (course-material.js) was taught already.
+const booksOf = materials => (materials ?? []).filter(material => material.outline?.entries?.length && material.kind !== 'course')
 const inMaterial = (sources, materialId) => (sources ?? []).filter(source => source.materialId === materialId)
 const chapterOf = node => node.chapter ?? node
 // The entry a source is from, or else the one its first passage is in.
@@ -95,7 +99,7 @@ function reach(sources, tree, sections) {
 // unit was written from, and, where a lesson is bound to a deeper entry,
 // the entries beside it. What nobody saw is never called missing.
 function seenEntries(course, material, materials, tree, bound) {
-  const seen = new Set(shownContents(material.outline, { maxChars: contentsShare(course.materialIds.length), ref: true }).map(entry => entry.n))
+  const seen = new Set(shownContents(material.outline, { maxChars: contentsShare(plannedWith(course, material.id)), ref: true }).map(entry => entry.n))
   for (const unit of course.skeleton?.units ?? []) {
     if (!inMaterial(unit.sources, material.id).length) continue
     for (const entry of unitContents(materials, unit.sources).get(material.id) ?? []) if (entry.own) seen.add(entry.n)
@@ -125,7 +129,7 @@ const isSkipped = (course, materialId, section) => (course.tocSkips ?? []).some(
 export function tocCoverage(course, materials) {
   const lessons = flattenLessons(course).map(row => row.lesson)
   const ids = new Set(course?.materialIds ?? [])
-  return (materials ?? []).filter(material => ids.has(material.id) && material.outline?.entries?.length).map(material => {
+  return booksOf(materials).filter(material => ids.has(material.id)).map(material => {
     const tree = contentsTree(material.outline)
     const rows = lessons.map(lesson => ({ lesson, sources: inMaterial(lesson.sources, material.id) })).filter(row => row.sources.length)
     if (!rows.length) return { id: material.id, title: material.title, checked: false, chapters: false, total: 0, taught: 0, missing: 0, unread: 0, sections: [] }
@@ -343,7 +347,7 @@ export function unitSources(course, unit, materials) {
 // materials some unit is made from are looked at. count: how many materials
 // the course has in all.
 export function skeletonGaps(units, materials, count) {
-  return (materials ?? []).filter(material => material.outline?.entries?.length).flatMap(material => {
+  return booksOf(materials).flatMap(material => {
     const sources = (units ?? []).flatMap(unit => inMaterial(unit.sources, material.id))
     if (!sources.length) return []
     const tree = contentsTree(material.outline)

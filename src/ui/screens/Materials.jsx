@@ -3,11 +3,15 @@ import { Fragment, useEffect, useState } from 'react'
 import { LIMITS } from '../../core/course-model.js'
 import { MATERIAL_REMOVE_BATCH } from '../../core/library.js'
 import { introOnly } from '../../core/video.js'
-import { Confirm, courseName, describeMaterial, Empty, ErrorLine, FolderBar, Modal, MoreMenu, OutlineList, PageRef, readingNotes, Spinner, StudyJobLine, UploadZone, videoNote } from '../components.jsx'
+import { Confirm, courseNames, describeMaterial, Empty, ErrorLine, FolderBar, LibraryTabs, Modal, MoreMenu, OutlineList, PageRef, readingNotes, Spinner, StudyJobLine, UploadZone, videoNote } from '../components.jsx'
+import { FilingLine, GenreTag, SubjectTag, useFiling } from '../Filing.jsx'
 import { ALL, inView, knownView, UNFILED, usageOf } from '../folders.js'
 import { useApp, useJob, useLoad, usePersistentState } from '../hooks.js'
 import { AttachOriginal, fileSize } from '../originals.jsx'
+import { LibraryCourses } from '../LibraryCourses.jsx'
 import { PageLink } from '../page-links.jsx'
+import { SubjectBar } from '../SubjectBar.jsx'
+import { ANY, genreGroups, inGenre, inSubject, knownGroup, NONE, subjectGroups, subjectName } from '../subjects.js'
 import { TranscriptDialog } from '../Transcript.jsx'
 
 const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
@@ -24,7 +28,7 @@ function Marked({ text, query }) {
 // name (three at most).
 function inUseText({ scope, usage }, t) {
   if (!usage.used) return null
-  const names = usage.courses.slice(0, 3).map(course => t('courseQuoted', { name: courseName(course) })).join(t('listJoin')) + (usage.courses.length > 3 ? t('coursesEtc') : '')
+  const names = courseNames(t, usage.courses)
   return scope === 'one' ? t('materialInUse', { courses: usage.courses.length, names }) : t('materialsInUse', { count: usage.used, courses: usage.courses.length, names })
 }
 
@@ -76,10 +80,18 @@ export function MaterialsScreen() {
   const materials = useLoad(() => api.call('material/list'), [])
   const folderList = useLoad(() => api.call('folder/list'), [])
   const folders = folderList.value?.folders ?? []
+  // The learner's courses, on a page of their own.
+  const taken = useLoad(() => api.call('library/courses'), [])
+  const courses = taken.value?.courses ?? []
+  const [page, setPage] = usePersistentState('library-page', 'materials')
   // The view last shown (every material, the unfiled ones, or a folder).
   const [savedView, setView] = usePersistentState('library-view', ALL)
   const view = folderList.value ? knownView(savedView, folders) : ALL
   const folder = folders.find(entry => entry.id === view) ?? null
+  // Within that view: one subject, one genre.
+  const [savedSubject, setSubject] = usePersistentState('library-subject', ANY)
+  const [savedGenre, setGenre] = usePersistentState('library-genre', ANY)
+  const filing = useFiling(() => { materials.reload(); taken.reload() })
   const [busy, setBusy] = useState(null)
   const [error, setError] = useState(null)
   const job = useJob()
@@ -102,6 +114,12 @@ export function MaterialsScreen() {
   const [found, setFound] = useState(null)
   const [searching, setSearching] = useState(false)
   const [flash, setFlash] = useState(null)
+  const all = materials.value ?? []
+  const inFolder = inView(all, view)
+  const subject = knownGroup(savedSubject, subjectGroups(inFolder))
+  const ofSubject = inSubject(inFolder, subject)
+  const genre = knownGroup(savedGenre, genreGroups(ofSubject))
+  const listed = inGenre(ofSubject, genre)
 
   const reload = () => {
     materials.reload()
@@ -120,7 +138,8 @@ export function MaterialsScreen() {
     setSearching(true)
     setError(null)
     try {
-      const { results } = await api.call('material/search', { query: wanted, ...(view === ALL ? {} : { folder: view }) })
+      const filed = value => (value === NONE ? null : value)
+      const { results } = await api.call('material/search', { query: wanted, ...(view === ALL ? {} : { folder: view }), ...(subject === ANY ? {} : { subject: filed(subject) }), ...(genre === ANY ? {} : { genre: filed(genre) }) })
       setFound({ query: wanted, results })
     } catch (failure) {
       setError(failure)
@@ -137,13 +156,11 @@ export function MaterialsScreen() {
     return () => clearTimeout(timer)
   }, [flash])
 
-  const all = materials.value ?? []
-  const inFolder = inView(all, view)
   const wanted = query.trim().toLowerCase()
   // What the library says a material is about. Of a video nobody has heard,
   // older versions had the model guess: that is not shown.
   const briefOf = material => (introOnly(material) ? null : material.brief)
-  const shown = inFolder.filter(material => found || !wanted
+  const shown = listed.filter(material => found || !wanted
     || material.title.toLowerCase().includes(wanted)
     || (briefOf(material)?.topics ?? []).some(topic => topic.toLowerCase().includes(wanted))
     || (briefOf(material)?.summary ?? '').toLowerCase().includes(wanted))
@@ -171,15 +188,16 @@ export function MaterialsScreen() {
     }
   }
 
-  // A course from the whole folder, in its order: at most LIMITS.materials
-  // of it, which the learner is told first when it holds more.
+  // A course from the whole folder, or from what the subject and the genre
+  // leave of it, in its order: at most LIMITS.materials, which the learner is
+  // told first when there are more.
   async function folderCourse(confirmed = false) {
-    if (inFolder.length > LIMITS.materials && !confirmed) return setTooMany(folder)
+    if (listed.length > LIMITS.materials && !confirmed) return setTooMany(folder)
     setTooMany(null)
     setBusy('folder-course')
     setError(null)
     try {
-      const { job } = await api.call('course/start', { goal: t('folderCourseGoal', { name: folder.name }), materialIds: inFolder.slice(0, LIMITS.materials).map(material => material.id) })
+      const { job } = await api.call('course/start', { goal: t('folderCourseGoal', { name: subject === ANY || subject === NONE ? folder.name : `${folder.name} · ${subjectName(t, subject)}` }), materialIds: listed.slice(0, LIMITS.materials).map(material => material.id) })
       navigate('craft', { jobId: job.id })
     } catch (failure) {
       setError(failure)
@@ -272,21 +290,33 @@ export function MaterialsScreen() {
     }
   }
 
-  // The title filter is on (the text search's results list every material).
-  const filtering = Boolean(wanted) && !found
+  // Some of the view is left out: by subject or genre, or by the title filter
+  // (the text search's results list every material).
+  const picked = listed.length < inFolder.length
+  const filtering = picked || (Boolean(wanted) && !found)
   const emptyText = inFolder.length ? t('libraryNoTitleMatch') : folder ? t('folderEmpty') : view === UNFILED && all.length ? t('unfiledEmpty') : t('noMaterials')
 
+  const tabs = courses.length ? <LibraryTabs page={page} onChange={setPage} materials={all.length} courses={courses.length} /> : null
+  if (page === 'courses' && tabs) return <div className="aha-page">
+    <h2 className="aha-title">{t('materialsTitle')}</h2>
+    {tabs}
+    <FilingLine filing={filing} />
+    <LibraryCourses courses={courses} filing={filing} />
+  </div>
   return <div className="aha-page">
     <div className="aha-col" style={{ gap: 4 }}>
       <h2 className="aha-title">{t('materialsTitle')}</h2>
       <p className="aha-hint">{t('materialsHint')}</p>
     </div>
+    {tabs}
     <UploadZone folderId={folder?.id ?? null} folderName={folder?.name ?? ''} onAdded={(added, { folders: into = [] } = {}) => { reload(); if (into[0]) show(into[0].id) }} />
     {all.length || folders.length ? <FolderBar folders={folders} materials={all} view={view} onChange={show} onCreate={() => setNaming({})} /> : null}
+    <SubjectBar items={inFolder} view={subject} onChange={next => { setSubject(next); setFound(null) }} genre={genre} genreItems={ofSubject} onGenre={next => { setGenre(next); setFound(null) }} />
+    <FilingLine filing={filing} />
     {folder ? <div className="aha-spread aha-folderHead">
       <div className="aha-row" style={{ gap: 6, minWidth: 0 }}><b className="aha-folderName">{folder.name}</b><span className="aha-hint">{t('folderCount', { count: inFolder.length })}</span></div>
       <div className="aha-row" style={{ gap: 6 }}>
-        <button type="button" className="aha-btn" data-size="sm" data-kind="primary" disabled={!inFolder.length || Boolean(busy)} onClick={() => folderCourse()}>{busy === 'folder-course' ? <span className="aha-spinner" /> : null}{t('folderCourse')}</button>
+        <button type="button" className="aha-btn" data-size="sm" data-kind="primary" disabled={!inFolder.length || Boolean(busy)} onClick={() => folderCourse()}>{busy === 'folder-course' ? <span className="aha-spinner" /> : null}{picked ? t('folderCourseShown', { count: listed.length }) : t('folderCourse')}</button>
         <MoreMenu items={[{ label: t('folderRename'), onSelect: () => setNaming({ folder }) }, { label: t('folderDelete'), danger: true, onSelect: () => setDropping(folder) }]} />
       </div>
     </div> : null}
@@ -319,6 +349,10 @@ export function MaterialsScreen() {
           <div className="aha-col" style={{ gap: 2, flex: 1, minWidth: 'min(220px, 100%)' }}>
             <b>{material.title}</b>
             <span className="aha-hint">{describeMaterial(material, t)}{material.original ? ` · ${t('originalSize', { size: fileSize(material.original.bytes) })}` : ''}</span>
+            <div className="aha-row" style={{ gap: 6 }}>
+              <SubjectTag item={material} own={filing.own} onSet={value => filing.setMaterial(material.id, value)} />
+              <GenreTag item={material} onSet={value => filing.setMaterial(material.id, value)} />
+            </div>
           </div>
           <div className="aha-row" style={{ gap: 6 }}>
             {folders.length ? <select className="aha-select aha-moveFolder" value={material.folderId ?? ''} aria-label={t('moveToFolder')} title={t('moveToFolder')} onChange={event => move(material, event.currentTarget.value || null)}>
@@ -355,6 +389,6 @@ export function MaterialsScreen() {
     {telling ? <TranscriptDialog material={telling} onClose={() => setTelling(null)} onDone={() => { setTelling(null); materials.reload() }} /> : null}
     {naming ? <FolderName folder={naming.folder} onCancel={() => setNaming(null)} onDone={made => { setNaming(null); folderList.reload(); if (!naming.folder) show(made.id) }} /> : null}
     {dropping ? <Confirm danger text={t('folderDeleteConfirm', { name: dropping.name, count: inView(all, dropping.id).length })} onCancel={() => setDropping(null)} onConfirm={dropFolder} /> : null}
-    {tooMany ? <Confirm text={t('folderCourseTooMany', { count: inFolder.length, max: LIMITS.materials })} onCancel={() => setTooMany(null)} onConfirm={() => folderCourse(true)} /> : null}
+    {tooMany ? <Confirm text={t(picked ? 'folderCourseTooManyShown' : 'folderCourseTooMany', { count: listed.length, max: LIMITS.materials })} onCancel={() => setTooMany(null)} onConfirm={() => folderCourse(true)} /> : null}
   </div>
 }

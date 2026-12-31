@@ -122,9 +122,10 @@ a.aha-btn{text-decoration:none}
 .aha-textarea{resize:vertical;min-height:72px;line-height:${px(22.5)}}
 .aha-label{display:flex;flex-direction:column;gap:6px;font-size:${px(14)};color:var(--aha-muted)}
 .aha-progress{height:6px;border-radius:999px;background:var(--aha-soft);overflow:hidden}.aha-progress>div{height:100%;background:var(--aha-brand);border-radius:inherit;transition:width .3s}
-.aha-tabs{display:flex;gap:4px;border-bottom:1px solid var(--aha-border);overflow-x:auto}
+.aha-tabs{display:flex;flex:none;gap:4px;border-bottom:1px solid var(--aha-border);overflow-x:auto}
 .aha-tab{padding:8px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--aha-muted);cursor:pointer;white-space:nowrap}
 .aha-tab[data-active=true]{color:var(--aha-text);border-bottom-color:var(--aha-brand);font-weight:600}
+.aha-tab small{color:var(--aha-muted);font-size:${px(12)};font-weight:400}
 .aha-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;border:1px solid var(--aha-border);background:var(--aha-surface);color:var(--aha-text);cursor:pointer}
 .aha-chip[data-active=true]{border-color:var(--aha-brand);color:var(--aha-brand);background:color-mix(in srgb,var(--aha-brand) 8%,transparent)}
 .aha-hero{display:flex;flex-direction:column;gap:14px;padding:26px 24px;border-radius:18px;border:1px solid var(--aha-border);background:linear-gradient(135deg,color-mix(in srgb,var(--aha-brand) 9%,var(--aha-surface)),var(--aha-surface))}
@@ -193,6 +194,8 @@ a.aha-btn{text-decoration:none}
 @keyframes aha-spin{to{transform:rotate(360deg)}}
 .aha-modalBack{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:1000;padding:20px}
 .aha-modal{width:min(560px,100%);max-height:86vh;overflow:auto;border-radius:16px;background:var(--aha-surface);border:1px solid var(--aha-border);padding:18px 20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 18px 50px rgba(0,0,0,.25)}
+/* The buttons stay in sight however long the dialog is. */
+.aha-modalFoot{justify-content:flex-end;position:sticky;bottom:-18px;z-index:1;margin:-6px -20px -18px;padding:6px 20px 18px;background:var(--aha-surface)}
 .aha-toast{position:fixed;right:20px;bottom:20px;z-index:1001;padding:10px 14px;border-radius:10px;background:var(--aha-primary-bg);color:var(--aha-primary-fg);font-size:${px(14)};max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 /* DSH's Markdown (markdown.jsx) brings its own size and colour, its compact
    variant a caption-grey 13px; here it takes the text around it. Headings
@@ -388,6 +391,23 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-folderHead{padding:8px 12px;border-radius:10px;background:var(--aha-soft)}
 .aha-folderName{font-size:${px(16)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aha-moveFolder{width:auto;max-width:180px;padding:4px 8px;font-size:${px(13)}}
+/* Courses to join, in the order they will stand in (MergeCourses.jsx). */
+.aha-mergeOrder{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;max-height:152px;overflow:auto}
+.aha-mergeOrder li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px 3px 12px;border-radius:8px;background:var(--aha-soft)}
+.aha-mergeName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aha-mergedNote{gap:8px;background:color-mix(in srgb,var(--aha-brand) 6%,var(--aha-surface))}
+/* The course the units under it came from. */
+.aha-unitPart{margin:6px 0 2px;color:var(--aha-muted);font-size:${px(13.5)};font-weight:600}
+/* What there is to pick from, in the material picker. */
+.aha-pickList{gap:6px;flex:0 1 auto;min-height:min(150px,30vh);max-height:320px;overflow:auto}
+.aha-pickRow{flex-direction:row;align-items:center;gap:10px}
+/* What something is filed under: a select that reads like a tag. */
+.aha-tagSelect{appearance:none;field-sizing:content;max-width:14em;padding:0 19px 0 8px;border:1px solid transparent;border-radius:999px;background:linear-gradient(45deg,transparent 50%,currentColor 50%) calc(100% - 12px) 55%/4px 4px no-repeat,linear-gradient(135deg,currentColor 50%,transparent 50%) calc(100% - 8px) 55%/4px 4px no-repeat,var(--aha-soft);color:var(--aha-text);font:inherit;font-size:${px(13)};line-height:${px(21.5)};text-overflow:ellipsis;cursor:pointer;outline:none}
+.aha-tagHolder{display:inline-flex}
+.aha-tagSelect:hover,.aha-tagSelect:focus-visible{border-color:var(--aha-brand)}
+.aha-tagSelect[data-empty]{border:1px dashed var(--aha-border);background-color:transparent;color:var(--aha-muted)}
+.aha-tagSelect option{background:var(--aha-surface);color:var(--aha-text)}
+.aha-filingLine{gap:8px;padding:8px 12px;border-radius:10px;background:var(--aha-soft)}
 /* One web address or several: as tall as a text field until there are more,
    and on a line of its own where the button would leave it no room. */
 .aha-linksField{display:block;flex:1 1 220px;width:auto;min-width:0;resize:none;line-height:${px(22.5)};min-height:0;overflow:auto}

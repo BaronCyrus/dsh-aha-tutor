@@ -4,7 +4,7 @@
 // (temp file + rename) and serialized per file; Windows renames that fail
 // while an indexer or antivirus holds the target are retried.
 
-import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -79,6 +79,10 @@ export function createStore({ root }) {
     sheetsDir: id => join(paths.courseDir(id), 'sheets'),
     board: (id, lessonId) => join(paths.courseDir(id), 'boards', `${assertId(lessonId, 'les')}.json`),
     practice: (id, lessonId) => join(paths.courseDir(id), 'practice', `${assertId(lessonId, 'les')}.json`),
+    asidesDir: id => join(paths.courseDir(id), 'asides'),
+    handoutsDir: id => join(paths.courseDir(id), 'handouts'),
+    quizzesDir: id => join(paths.courseDir(id), 'quizzes'),
+    drillsDir: id => join(paths.courseDir(id), 'drills'),
     asides: (id, lessonId) => join(paths.courseDir(id), 'asides', `${assertId(lessonId, 'les')}.json`),
     sheet: (id, unitId) => join(paths.courseDir(id), 'sheets', `${assertId(unitId, 'unt')}.json`),
     handout: (id, lessonId) => join(paths.courseDir(id), 'handouts', `${assertId(lessonId, 'les')}.json`),
@@ -221,6 +225,20 @@ export function createStore({ root }) {
     }
   }
 
+  // The JSON files of a folder copied into another one, which nobody reads
+  // yet. Without the folder there is nothing to copy.
+  async function copyFiles(from, to) {
+    let names
+    try {
+      names = (await readdir(from)).filter(name => name.endsWith('.json'))
+    } catch (error) {
+      if (error?.code === 'ENOENT') return
+      throw error
+    }
+    if (names.length) await mkdir(to, { recursive: true })
+    for (const name of names) await copyFile(join(from, name), join(to, name))
+  }
+
   async function exists(path) {
     try {
       await stat(path)
@@ -233,7 +251,7 @@ export function createStore({ root }) {
   // Deleting one file waits for a reader to let go of it, as for a folder.
   const removeFile = path => exclusive(path, () => removeDir(path))
 
-  return Object.freeze({ paths, readJson, writeJson, updateJson, writeBlob, readBlob, readBlobPart, blobSize, removeFile, removeDir, listIds, exists })
+  return Object.freeze({ paths, readJson, writeJson, updateJson, writeBlob, readBlob, readBlobPart, blobSize, removeFile, removeDir, copyFiles, listIds, exists })
 }
 
 // Standalone collections (not tied to one course).

@@ -4,13 +4,28 @@ All notable changes to this plugin are recorded here. Versions follow [SemVer](h
 
 ## Unreleased
 
+### Added
+
+- **Subjects**: materials and courses are filed by subject, and a row of subjects above the library, My courses and the material picker shows one at a time, together with folders. What is new is recognised in the call that writes its summary or its outline, without a call of its own; **自动分学科** (Assign subjects) files what was there before, about 40 things a call. A subject can be changed by hand, or given a name of the learner's own, and is then left alone.
+- **Kinds of material**: textbook, handout, methods, exam paper, exercises, notes or reference, recognised in the same call, to narrow the list down with. A text search keeps to what is shown, and what is shown can be picked, or made into a course, all at once.
+- **Courses as materials**: the library and the picker have a page **我的课程** (My courses). A course picked for a new course, a question or a study tool brings what its teacher taught and its outline, and more as more of it is taught; never the learner's mistakes, questions or answers. The teacher builds on it by the names used there instead of teaching it again. Deleting a course says which others use it.
+- **Joining courses**: **合并课程** (Join courses) in My courses makes one course of several, in the order chosen, without a model. Progress, mastery, mistakes, flashcards, plan ticks, exams and what the tutor noted go along; each unit says which course it came from and goes on being written from that course's materials. The old courses are archived as they were, and **拆回原来的课** (Split it again) brings them back.
+- **让老师整理** (Have the teacher tidy it) looks over the outline of a joined course and proposes an order, lessons to leave out as repeats and titles that tell units apart. Lessons already begun are never left out, and nothing changes until it is applied.
+
 ### Changed
 
+- A course holds up to 60 units and 400 lessons, from 24 and 240. What is planned in one go keeps to the old size.
+- Materials added to a systematic course, or to one of more than 60 lessons, are taken up unit by unit: the teacher says which units gain from them, and only those are written again.
+- The mistake notebook of a course keeps 400 questions, from 200.
+- Course packs carry the subject.
 - The outline of a large course drawn as a map opens at its beginning, at a size that can be read; **全貌** (All) still shows all of it.
+- The buttons of a long dialog stay in sight.
 
 ### Fixed
 
+- Adding materials to a course of more than about 110 lessons failed after two long answers, as the whole outline had to be written back at once.
 - The hands-on projects of a course shared one folder, so that the second one opened with the first one's brief. Each has its own now. Projects already begun in a shared folder stay there.
+- The first lesson of a course no longer speaks of a lesson before it.
 - The first press on a zoom button of the outline map did nothing.
 
 ## 2.1.0 - 2026-12-30

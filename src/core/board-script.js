@@ -438,6 +438,25 @@ export function stepTiming(step, { rate = 1, speechMs, sentenceMs } = {}) {
   return { speechMs: speak, writeMs: scaled, durationMs: Math.max(speak, sum(scaled)) + 350 }
 }
 
+// What an op writes on the board, as lines of plain text; none for a mark or
+// a turn of the page.
+function opLines(op) {
+  if (op.t === 'math') return [`$${op.tex}$`]
+  if (op.t === 'list') return op.items.map(item => `• ${item}`)
+  if (op.t === 'table') return [`| ${op.head.join(' | ')} |`, ...op.rows.map(row => `| ${row.join(' | ')} |`)]
+  if (op.t === 'code') return [`\`\`\`${op.lang}\n${op.code}\n  \`\`\``]
+  if (op.t === 'plot') return [`(plot: ${plotToSource(op)})`]
+  if (op.t === 'missing') return [`(a ${op.of} that could not be drawn${op.caption || op.formula ? `: ${[op.caption, op.formula].filter(Boolean).join(' — ')}` : ''})`]
+  if (op.text) return [op.text]
+  return op.caption ? [`(${op.t}: ${op.caption})`] : []
+}
+
+// What a lesson taught, to read somewhere else (core/course-material.js): of
+// each step what is on the board, then what was said to it.
+export function taughtText(board) {
+  return (board?.steps ?? []).map(step => [...(step.ops ?? []).flatMap(opLines), step.say].filter(Boolean).join('\n')).filter(Boolean).join('\n\n')
+}
+
 // Plain text of a script for prompts (Q&A context) and notes export. One
 // longer than maxChars loses its end; with fromEnd, its start: where a
 // lesson is now matters more than how it began.
@@ -446,16 +465,7 @@ export function boardToPlainText(board, { maxChars = 8000, uptoStep, fromEnd = f
   for (const [index, step] of board.steps.entries()) {
     if (uptoStep !== undefined && index > uptoStep) break
     if (step.say) lines.push(`[${step.id}] ${step.say}`)
-    for (const op of step.ops) {
-      if (op.t === 'math') lines.push(`  $${op.tex}$`)
-      else if (op.t === 'list') lines.push(...op.items.map(item => `  • ${item}`))
-      else if (op.t === 'table') lines.push(`  | ${op.head.join(' | ')} |`, ...op.rows.map(row => `  | ${row.join(' | ')} |`))
-      else if (op.t === 'code') lines.push(`  \`\`\`${op.lang}\n${op.code}\n  \`\`\``)
-      else if (op.t === 'plot') lines.push(`  (plot: ${plotToSource(op)})`)
-      else if (op.t === 'missing') lines.push(`  (a ${op.of} that could not be drawn${op.caption || op.formula ? `: ${[op.caption, op.formula].filter(Boolean).join(' — ')}` : ''})`)
-      else if (op.text) lines.push(`  ${op.text}`)
-      else if (op.caption) lines.push(`  (${op.t}: ${op.caption})`)
-    }
+    for (const op of step.ops) lines.push(...opLines(op).map(line => `  ${line}`))
   }
   const output = lines.join('\n')
   if (output.length <= maxChars) return output

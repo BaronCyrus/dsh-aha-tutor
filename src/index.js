@@ -11,6 +11,7 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { createCourses } from './host/courses.js'
 import { createExams } from './host/exams.js'
 import { createExports } from './host/exports.js'
+import { createFiling } from './host/filing.js'
 import { createFolders } from './host/folders.js'
 import { TutorError } from './host/generate.js'
 import { fontRoute, materialRoute, pdfjsRoute, pictureRoute, speechRoute, ttsRoute, uploadRoute } from './host/http.js'
@@ -18,6 +19,7 @@ import { createJobs } from './host/jobs.js'
 import { createLearner } from './host/learner.js'
 import { createLessons } from './host/lessons.js'
 import { createLlmPort } from './host/llm.js'
+import { createMerger } from './host/merge.js'
 import { createMistakes } from './host/mistakes.js'
 import { createOriginals } from './host/originals.js'
 import { createPapers } from './host/papers.js'
@@ -62,14 +64,16 @@ export function apply(ctx) {
   const learner = createLearner({ store, llm, logger, mistakes, examInfo: () => exams?.planInfo() ?? [], examRemoved: change => exams?.removed(change) })
   const research = createResearch({ getWeb: () => ctx.get?.('web'), llm, logger })
   const pictures = createPictures({ store, llm, jobs })
-  const courses = createCourses({ store, llm, jobs, research, mistakes, pictures, learner })
+  const filing = createFiling({ store, llm, jobs, uiLanguage: () => uiLanguage })
+  const courses = createCourses({ store, llm, jobs, research, mistakes, pictures, filing, learner })
+  const merger = createMerger({ store, llm, jobs, courses, learner, pictures })
   const papers = createPapers({ store })
   const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers, uiLanguage: () => uiLanguage })
   exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })
   const exporter = createExports({ store, courses, mistakes, papers })
   const folders = createFolders({ store })
   const originals = createOriginals({ store, jobs })
-  const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, pictures, originals })
+  const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, filing, pictures, originals })
   const projects = createProjects({ store, llm, jobs, courses })
   const samples = createSamples({ dirUrl: new URL('../samples/', import.meta.url), courses })
   const tts = createTts({ cacheDir: store.paths.ttsCache(), getSecret: provider => keys.read(provider) })
@@ -92,7 +96,7 @@ export function apply(ctx) {
   }
 
   const routes = {
-    ...createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter }),
+    ...createRoutes({ courses, merger, lessons, learner, studio, folders, filing, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter }),
     'app/info': payload => info(payload),
     'samples/list': () => samples.list(),
     'samples/import': payload => samples.importSample({ id: payload.id }),

@@ -7,6 +7,7 @@ import { Icon } from '../icons.jsx'
 import { PictureChips, useFileDrop, usePictureUploads } from '../pictures.jsx'
 import { PlanItem, togglePlanItem } from '../PlanItem.jsx'
 import { useTypedLinks } from '../TypedLinks.jsx'
+import { courseOfMaterial } from '../../core/course-material.js'
 import { LIMITS } from '../../core/course-model.js'
 import { isPictureFile } from '../../core/pictures.js'
 import { toDay } from '../../core/planner.js'
@@ -131,11 +132,12 @@ export function HomeScreen() {
       return
     }
     if (mode === 'digest') {
-      let ids = materials
+      // A course picked for another mode is no document to digest.
+      let ids = materials.filter(id => !courseOfMaterial(id))
       if (pictures.ready.length) {
         setBusy(true)
         try {
-          ids = [...new Set([...materials, ...await keepPictures()])]
+          ids = [...new Set([...ids, ...await keepPictures()])]
         } catch (failure) {
           setError(failure)
           return
@@ -249,7 +251,7 @@ export function HomeScreen() {
       </div>
     </section> : null}
 
-    {picking ? <MaterialPicker selected={materialIds} onChange={setMaterialIds} onClose={() => setPicking(false)} /> : null}
+    {picking ? <MaterialPicker selected={materialIds} courses={mode !== 'digest'} onChange={setMaterialIds} onClose={() => setPicking(false)} /> : null}
     {digestChoice ? <Modal title={t('digestWhich')} onClose={() => setDigestChoice(null)} width={560}>
       <p className="aha-hint">{t('digestWhichHint')}</p>
       <div className="aha-col" style={{ gap: 6, maxHeight: 360, overflow: 'auto' }}>

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { exportCoursePack, importCoursePack } from '../src/core/coursepack.js'
 import { en, zh } from '../src/ui/i18n.js'
-import { LIMITS, normalizeBlueprint, normalizeLesson } from '../src/core/course-model.js'
+import { DESIGN, LIMITS, normalizeBlueprint, normalizeLesson } from '../src/core/course-model.js'
 import {
   courseEstimate,
   courseMinutes,
@@ -71,7 +71,7 @@ test('what the learner unticks is taught first, in a 先修 unit', () => {
 })
 
 test('a skeleton past what a course holds is caught before it is written out', () => {
-  const skeleton = normalizeSkeleton({ units: Array.from({ length: LIMITS.units }, (_, index) => ({ title: `单元 ${index + 1}`, lessons: 10 })) })
+  const skeleton = normalizeSkeleton({ units: Array.from({ length: DESIGN.units }, (_, index) => ({ title: `单元 ${index + 1}`, lessons: 10 })) })
   assert.equal(skeletonOverflow(skeleton), null, '24 units of 10 fit')
   skeleton.units[0].lessons = 11
   assert.deepEqual(skeletonOverflow(skeleton), { units: 24, lessons: 241 })
@@ -115,9 +115,9 @@ test('units are written out in order, each within what the course still holds', 
   assert.equal(courseMinutes(course), 30 + (9 + 24) * 25)
   // A course whose others plan nearly all of what it holds leaves this one little.
   const crowd = count => Array.from({ length: count }, (_, index) => ({ id: `unt_crowd${index}abcde`, title: `x${index}`, lessons: 24, points: [] }))
-  const crowded = { status: 'skeleton', skeleton: { ...skeleton, units: [...skeleton.units, ...crowd(8), { id: 'unt_lastone12345', title: 'y', lessons: 10, points: [] }] }, units: [] }
-  assert.equal(unitLessonCap(crowded, skeleton.units[0].id), LIMITS.lessons - (9 + 24 + 8 * 24 + 10), 'what is left: five')
-  const full = { status: 'skeleton', skeleton: { ...skeleton, units: [...skeleton.units, ...crowd(9)] }, units: [] }
+  const crowded = { status: 'skeleton', skeleton: { ...skeleton, units: [...skeleton.units, ...crowd(15), { id: 'unt_lastone12345', title: 'y', lessons: 2, points: [] }] }, units: [] }
+  assert.equal(unitLessonCap(crowded, skeleton.units[0].id), LIMITS.lessons - (9 + 24 + 15 * 24 + 2), 'what is left: five')
+  const full = { status: 'skeleton', skeleton: { ...skeleton, units: [...skeleton.units, ...crowd(16)] }, units: [] }
   assert.equal(unitLessonCap(full, skeleton.units[0].id), 1, 'never below one lesson')
 })
 
@@ -190,6 +190,6 @@ test('a 系统课 keeps its scope, what it assumes and what its lessons build on
   assert.equal(course.units[0].prerequisite, true)
 })
 
-test('the skeleton\'s limits as the learner reads them are the ones the course holds', () => {
-  for (const copy of [zh.skeletonOver, en.skeletonOver]) assert.deepEqual(copy.match(/\d+/gu), [String(LIMITS.units), String(LIMITS.lessons)], copy)
+test('the skeleton\'s limits as the learner reads them are the ones it is planned with', () => {
+  for (const copy of [zh.skeletonOver, en.skeletonOver, zh['err_skeleton-too-big'], en['err_skeleton-too-big']]) assert.deepEqual(copy.match(/\d+/gu), [String(DESIGN.units), String(DESIGN.lessons)], copy)
 })

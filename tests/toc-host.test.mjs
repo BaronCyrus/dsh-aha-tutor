@@ -283,7 +283,7 @@ test('what one failed answer costs is left for another try; with no quota left, 
 })
 
 test('a course without room for what is missing says so before asking the model', async () => {
-  const full = Array.from({ length: 4 }, (_, index) => ({ title: `单元${index}`, lectures: Array.from({ length: 8 }, (_, at) => ({ title: `第${at}章`, lessons: Array.from({ length: index === 3 && at > 5 ? 7 : 8 }, () => lesson('基本概念', on('1.1 基本概念'))) })) }))
+  const full = Array.from({ length: 7 }, (_, index) => ({ title: `单元${index}`, lectures: Array.from({ length: index === 6 ? 2 : 8 }, (_, at) => ({ title: `第${at}章`, lessons: Array.from({ length: index === 6 && at > 0 ? 7 : 8 }, () => lesson('基本概念', on('1.1 基本概念'))) })) }))
   const course = stacksCourse(full)
   assert.ok(LIMITS.lessons - flattenLessons(course).length < 12, `${flattenLessons(course).length} lessons`)
   await withCourse({ course }, async ({ llm, jobs, courses }) => {

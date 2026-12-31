@@ -238,7 +238,28 @@ function folderOf(payload, key = 'folderId') {
   return payload?.[key] === null || payload?.[key] === undefined ? null : need(payload, key, 'fld')
 }
 
-export function createRoutes({ courses, lessons, learner, studio, folders, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter }) {
+// Courses to join: the whole list is refused when anything in it is not a
+// course id, so that none is left out unsaid.
+function courseList(value) {
+  if (!Array.isArray(value) || !value.length || value.length > LIMITS.units || !value.every(item => typeof item === 'string' && IDS.crs.test(item))) throw new TutorError('invalid', 'Invalid courses')
+  return value
+}
+
+// What something is filed under, as the browser sends it: null for none, left
+// out where it says nothing. The filing service checks the names.
+function filingOf(payload, fields = ['subject', 'genre']) {
+  const set = {}
+  for (const field of fields) {
+    const value = payload?.[field]
+    if (value === undefined) continue
+    if (value !== null && (typeof value !== 'string' || value.length > 200)) throw new TutorError('invalid', `Invalid ${field}`)
+    set[field] = value
+  }
+  if (!Object.keys(set).length) throw new TutorError('invalid', 'Nothing to file under')
+  return set
+}
+
+export function createRoutes({ courses, merger, lessons, learner, studio, folders, filing, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter }) {
   return {
     'app/info': () => info(),
 
@@ -265,6 +286,12 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'course/save-blueprint': payload => courses.saveBlueprint({ courseId: need(payload, 'courseId', 'crs'), blueprint: payload.blueprint }),
     'course/confirm': payload => ({ job: courses.confirm({ courseId: need(payload, 'courseId', 'crs') }) }),
     'course/update': payload => courses.update({ courseId: need(payload, 'courseId', 'crs'), title: payload.title, archived: payload.archived, settings: payload.settings }),
+    // Several courses joined into one, put back, and tidied up by the teacher
+    // (host/merge.js).
+    'course/merge': payload => ({ job: merger.merge({ courseIds: courseList(payload.courseIds), title: typeof payload.title === 'string' ? payload.title : '', ...(payload.subject === undefined ? {} : filingOf(payload, ['subject'])) }) }),
+    'course/split': payload => merger.split({ courseId: need(payload, 'courseId', 'crs') }),
+    'course/tidy': payload => ({ job: merger.tidy({ courseId: need(payload, 'courseId', 'crs') }) }),
+    'course/file': payload => filing.setCourse({ courseId: need(payload, 'courseId', 'crs'), ...filingOf(payload, ['subject']) }),
     'course/remove': payload => courses.remove({ courseId: need(payload, 'courseId', 'crs') }),
     'course/export': async payload => courses.exportPack({ courseId: need(payload, 'courseId', 'crs'), includeProgress: payload.includeProgress === true, appVersion: (await info()).version }),
     'course/import': payload => {
@@ -385,12 +412,14 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'material/url': payload => ({ job: studio.addUrl({ url: payload.url, folderId: folderOf(payload), skipKnown: payload.skipKnown === true }) }),
     'material/transcript': payload => ({ job: studio.addTranscript({ id: need(payload, 'id', 'mat'), name: payload.name, base64: payload.base64, text: payload.text }) }),
     'material/list': () => studio.listMaterials(),
-    'material/search': payload => studio.searchMaterials({ query: typeof payload.query === 'string' ? payload.query : '', folder: payload.folder === 'none' ? 'none' : payload.folder === undefined || payload.folder === null ? undefined : need(payload, 'folder', 'fld') }),
+    'material/search': payload => studio.searchMaterials({ query: typeof payload.query === 'string' ? payload.query : '', folder: payload.folder === 'none' ? 'none' : payload.folder === undefined || payload.folder === null ? undefined : need(payload, 'folder', 'fld'), ...(payload.subject === undefined && payload.genre === undefined ? {} : filingOf(payload)) }),
     'material/get': payload => studio.getMaterial({ id: need(payload, 'id', 'mat') }),
     'material/rename': payload => studio.renameMaterial({ id: need(payload, 'id', 'mat'), title: payload.title }),
     'material/remove': payload => studio.removeMaterial({ id: need(payload, 'id', 'mat') }),
     'material/remove-many': payload => studio.removeMaterials({ ids: removeList(payload.ids) }),
     'material/usage': () => courses.materialUsage(),
+    // The learner's courses, to be used as materials (core/course-material.js).
+    'library/courses': () => courses.asMaterials(),
     // Looking at the pages of a material (see host/originals.js): the books
     // to look in, the page a lesson names, what there is to turn to, the
     // text of a place, and the file itself, given back or deleted. base64
@@ -402,6 +431,11 @@ export function createRoutes({ courses, lessons, learner, studio, folders, pictu
     'material/attach-original': payload => ({ job: originals.attach({ id: need(payload, 'id', 'mat'), base64: payload.base64 }) }),
     'material/drop-original': payload => originals.drop({ id: need(payload, 'id', 'mat') }),
     'material/move': payload => folders.move({ id: need(payload, 'id', 'mat'), folderId: folderOf(payload) }),
+    // What the library and the courses are filed under (see host/filing.js):
+    // by hand, or everything nobody has filed yet with the model.
+    'material/file': payload => filing.setMaterial({ id: need(payload, 'id', 'mat'), ...filingOf(payload) }),
+    'library/filing': () => filing.state(),
+    'library/file-all': () => ({ job: filing.fileAll() }),
     'folder/list': () => folders.list(),
     'folder/create': payload => folders.create({ name: typeof payload.name === 'string' ? payload.name : '', reuse: payload.reuse === true }),
     'folder/rename': payload => folders.rename({ id: need(payload, 'id', 'fld'), name: typeof payload.name === 'string' ? payload.name : '' }),

@@ -6,7 +6,7 @@
 // whole course. What the learner unticks is taught in a 先修 unit first.
 // Pure logic, shared by host and browser.
 
-import { courseEmoji, flattenLessons, keepId, LIMITS, normalizeAssumed, normalizeProject, stringList, text } from './course-model.js'
+import { courseEmoji, DESIGN, flattenLessons, keepId, LIMITS, normalizeAssumed, normalizeProject, stringList, text } from './course-model.js'
 import { normalizeSources, SOURCE_LIMITS } from './lesson-sources.js'
 import { daysBetween } from './planner.js'
 
@@ -53,7 +53,7 @@ function normalizeSkeletonUnit(raw) {
 export function normalizeSkeleton(raw, { language } = {}) {
   const units = (Array.isArray(raw?.units) ? raw.units : []).slice(0, LIMITS.units).map(normalizeSkeletonUnit).filter(Boolean)
   if (!units.length) throw new Error('skeleton has no usable units')
-  const rawProjects = Array.isArray(raw?.projects) ? raw.projects.slice(0, LIMITS.projects) : []
+  const rawProjects = Array.isArray(raw?.projects) ? raw.projects.slice(0, DESIGN.projects) : []
   const projects = rawProjects.map(project => {
     const normalized = normalizeProject(project)
     if (!normalized) return null
@@ -119,12 +119,12 @@ export function plannedLessons(skeleton) {
   return withPrerequisites(skeleton).units.reduce((sum, unit) => sum + unit.lessons, 0)
 }
 
-// Whether the skeleton fits what a course holds, the 先修 unit included:
+// Whether the skeleton fits what a course is planned with, the 先修 unit included:
 // null when it does, else { units, lessons } as planned.
 export function skeletonOverflow(skeleton) {
   const full = withPrerequisites(skeleton)
   const lessons = full.units.reduce((sum, unit) => sum + unit.lessons, 0)
-  return full.units.length > LIMITS.units || lessons > LIMITS.lessons ? { units: full.units.length, lessons } : null
+  return full.units.length > DESIGN.units || lessons > DESIGN.lessons ? { units: full.units.length, lessons } : null
 }
 
 // What a unit covers, as one string to compare it by.

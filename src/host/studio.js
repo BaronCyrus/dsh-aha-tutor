@@ -3,16 +3,19 @@
 // instant-help sessions on the board, and two-minute explainer shorts.
 
 import { orderOptions } from '../core/choice-order.js'
+import { courseOfMaterial } from '../core/course-material.js'
 import { LIMITS, materialQuizRange, materialsTitle, normalizeCards, normalizeCheatsheet, normalizePractice, partCardRange, shareRange, takeEvenly, text, thinEvenly, uniqueCards } from '../core/course-model.js'
 import { assertId, isId, newId } from '../core/ids.js'
 import { linkKey } from '../core/links.js'
 import { pictureAsk, QUESTION_PICTURES } from '../core/pictures.js'
 import { rateCard, unrateCard } from '../core/srs.js'
+import { fileAs, genreOf, saidFiling, subjectOf, titleSubject } from '../core/subjects.js'
 import { checkRange, checkSheet, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownBoard, shownSheet } from '../core/citations.js'
 import { buildIndex, documentParts, formatPassages, materialParts, passageRange, search, snippetOf, spreadPassages } from '../core/retrieval.js'
 import { introOnly, isVideoUrl } from '../core/video.js'
 import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readLearner, readMaterials } from './context.js'
 import { fieldCounter, generateJson, generateSteps, generateText, TutorError } from './generate.js'
+import { createFiling } from './filing.js'
 import { createFolders } from './folders.js'
 import { waitAtMost } from './jobs.js'
 import { createPictures, shownPicture } from './pictures.js'
@@ -47,33 +50,38 @@ const SCOPE_OUTLINE_CHARS = 12_000
 const clipList = (value, max) => (value.length <= max ? value : `${value.slice(0, value.lastIndexOf('; ', max) > 0 ? value.lastIndexOf('; ', max) : max)}…`)
 
 // readUrl: how web pages are read (materials.js ingestUrl).
-export function createStudio({ store, llm, jobs, now = () => new Date(), uiLanguage = () => 'zh-CN', folders = createFolders({ store, now }), pictures = createPictures({ store, llm, jobs, now }), originals = createOriginals({ store, jobs, now }), removeWaitMs = REMOVE_WAIT_MS, readUrl = ingestUrl }) {
+export function createStudio({ store, llm, jobs, now = () => new Date(), uiLanguage = () => 'zh-CN', folders = createFolders({ store, now }), filing = createFiling({ store, llm, jobs, uiLanguage }), pictures = createPictures({ store, llm, jobs, now }), originals = createOriginals({ store, jobs, now }), removeWaitMs = REMOVE_WAIT_MS, readUrl = ingestUrl }) {
   const stamp = () => now().toISOString()
 
   // ── materials ──────────────────────────────────────────────────────────────
 
   // What a material is about, in a few sentences, from excerpts spread over
-  // all of it. A material can do without: null when it cannot be written.
+  // all of it, and what it is filed under (`said`, see core/subjects.js). A
+  // material can do without: no brief when it cannot be written.
   async function writeBrief({ title, outline }, chunks, signal) {
-    if (!chunks?.length) return null
+    if (!chunks?.length) return { brief: null, said: {} }
     try {
       const excerpts = spreadPassages(chunks, { maxChars: 12000 })
       const read = readPages(excerpts)
+      const own = await filing.own()
       return await generateJson(llm, {
         purpose: 'quick',
-        prompt: materialBriefPrompt({ title, contents: outline ? outlineText(outline, { maxChars: 3000 }) : '', passages: formatPassages(excerpts, ''), language: detectLanguage(chunks[0].text, uiLanguage()) }),
+        prompt: materialBriefPrompt({ title, contents: outline ? outlineText(outline, { maxChars: 3000 }) : '', passages: formatPassages(excerpts, ''), language: detectLanguage(chunks[0].text, uiLanguage()), own }),
         maxTokens: 1500,
         signal,
-        normalize: raw => scrubDeep({
-          summary: text(raw?.summary, 800),
-          topics: (Array.isArray(raw?.topics) ? raw.topics : []).map(topic => text(topic, 80)).filter(Boolean).slice(0, 30),
-          level: text(raw?.level, 20),
-          suggestedGoal: text(raw?.suggestedGoal, 300),
-        }, read),
+        normalize: raw => ({
+          brief: scrubDeep({
+            summary: text(raw?.summary, 800),
+            topics: (Array.isArray(raw?.topics) ? raw.topics : []).map(topic => text(topic, 80)).filter(Boolean).slice(0, 30),
+            level: text(raw?.level, 20),
+            suggestedGoal: text(raw?.suggestedGoal, 300),
+          }, read),
+          said: saidFiling(raw, { genre: true, known: own }),
+        }),
       })
     } catch (error) {
       if (signal?.aborted) throw error
-      return null
+      return { brief: null, said: {} }
     }
   }
 
@@ -107,9 +115,13 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     if (original && result.pages) meta.original = original
     if (result.chunks?.length) await store.writeJson(store.paths.materialChunks(id), result.chunks)
     // A few words about a video would only have the model guess the rest.
-    if (!result.video) meta.brief = await writeBrief(meta, result.chunks, signal)
-    await store.writeJson(store.paths.material(id), meta)
-    return meta
+    const { brief, said } = result.video ? { brief: null, said: {} } : await writeBrief(meta, result.chunks, signal)
+    meta.brief = brief
+    // Without a model's word on it, its title may name a school subject.
+    const named = said.subject === undefined ? titleSubject(meta.title) : null
+    const saved = fileAs(meta, named ? { subject: named, genre: null } : said)
+    await store.writeJson(store.paths.material(id), saved)
+    return saved
   }
 
   // Text in pictures is read by the learner's model, with the pages read so
@@ -176,7 +188,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       const said = words === null ? await extractTranscript({ name: fileName, bytes: Buffer.from(base64, 'base64') }) : readTranscript(words)
       if (!said.chunks.length) throw new TutorError('transcript-empty', 'No words found in this transcript')
       api.progress(1, 2, 'summarizing')
-      const brief = await writeBrief(meta, said.chunks, api.signal)
+      const { brief, said: filed } = await writeBrief(meta, said.chunks, api.signal)
       api.signal.throwIfAborted()
       const before = (await store.readJson(store.paths.materialChunks(id), [])) ?? []
       // Under the material's lock: one deleted meanwhile is not written back.
@@ -186,7 +198,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
         const chunks = [...about, ...said.chunks].map((chunk, index) => ({ ...chunk, id: `c${index + 1}` }))
         await store.writeJson(store.paths.materialChunks(id), chunks)
         const chars = said.chunks.reduce((sum, chunk) => sum + chunk.text.length, 0)
-        const { digest: _old, ...kept } = value
+        const { digest: _old, ...kept } = fileAs(value, filed)
         return {
           ...kept,
           chars: chunks.reduce((sum, chunk) => sum + chunk.text.length, 0),
@@ -212,8 +224,9 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
 
   // Search the text of every material in the library at once, best passages
   // first, each with its material, its page or slide, and an excerpt.
-  // folder: only the materials in this folder, or in none ('none').
-  async function searchMaterials({ query, folder }) {
+  // folder: only the materials in this folder, or in none ('none'); subject,
+  // genre: only those filed under them (null: under none).
+  async function searchMaterials({ query, folder, subject, genre }) {
     const wanted = text(query, 200)
     if (!wanted) return { results: [] }
     // A photo counts once the text in it was read.
@@ -228,7 +241,8 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       }
       libraryIndex = { key, index: buildIndex(chunks) }
     }
-    const within = folder === undefined ? null : new Set(metas.filter(meta => (meta.folderId ?? 'none') === folder).map(meta => meta.id))
+    const wants = meta => (folder === undefined || (meta.folderId ?? 'none') === folder) && (subject === undefined || subjectOf(meta) === subject) && (genre === undefined || genreOf(meta) === genre)
+    const within = [folder, subject, genre].every(filter => filter === undefined) ? null : new Set(metas.filter(wants).map(meta => meta.id))
     const hits = within ? search(libraryIndex.index, wanted, { limit: 400 }).filter(({ chunk }) => within.has(chunk.materialId)).slice(0, 12) : search(libraryIndex.index, wanted, { limit: 12 })
     return {
       results: hits.map(({ chunk }) => ({
@@ -294,6 +308,8 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
   // The whole document is read: short ones in one call, long ones part by
   // part (two parts at a time) and then combined from the notes.
   function digest({ id }) {
+    // A digest is kept with its material; a course has cheat sheets instead.
+    if (courseOfMaterial(id)) throw new TutorError('invalid', 'A course has no digest')
     return jobs.start('material/digest', async api => {
       const [material] = await readMaterials(store, [assertId(id, 'mat')])
       if (!material?.chunks.length) throw new TutorError('material-no-text', 'This material has no text to digest')

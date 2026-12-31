@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { LIMITS } from '../../core/course-model.js'
+import { DESIGN } from '../../core/course-model.js'
 import { fillSkeletonGap } from '../../core/coverage.js'
 import { toDay } from '../../core/planner.js'
 import { courseEstimate, courseMinutes, courseSkeleton, skeletonDiff, skeletonDiffIsEmpty, skeletonOverflow, UNIT_LESSONS, withPrerequisites } from '../../core/syllabus.js'
@@ -160,7 +160,7 @@ export function Skeleton({ course, proposal, job, onChange }) {
       <button type="submit" className="aha-btn" disabled={!instruction.trim()}>{t('revise')}</button>
     </form> : null}
     <ErrorLine error={error ?? job.error} />
-    {!locked && course.materialIds?.length ? <SkeletonGaps course={course} units={draft.units} full={units.length >= LIMITS.units} onFill={(gap, outline) => edit(next => { next.units = fillSkeletonGap(next.units, gap, outline) })} /> : null}
+    {!locked && course.materialIds?.length ? <SkeletonGaps course={course} units={draft.units} full={units.length >= DESIGN.units} onFill={(gap, outline) => edit(next => { next.units = fillSkeletonGap(next.units, gap, outline) })} /> : null}
 
     {assumed.length ? <section className="aha-card">
       <div className="aha-cardTitle">{t('assumedTitle')}</div>
@@ -200,7 +200,7 @@ export function Skeleton({ course, proposal, job, onChange }) {
           {unit.points?.length ? <p className="aha-hint">{t('unitPoints', { points: unit.points.join(' · ') })}</p> : null}
         </div>
       })}
-      {!locked ? <div><button type="button" className="aha-btn" data-kind="ghost" disabled={units.length >= LIMITS.units} onClick={() => edit(next => { next.units.push({ title: t('untitled'), summary: '', objectives: [], points: [], lessons: 6 }) })}>+ {t('addUnit')}</button></div> : null}
+      {!locked ? <div><button type="button" className="aha-btn" data-kind="ghost" disabled={units.length >= DESIGN.units} onClick={() => edit(next => { next.units.push({ title: t('untitled'), summary: '', objectives: [], points: [], lessons: 6 }) })}>+ {t('addUnit')}</button></div> : null}
     </div>
 
     {course.projects?.length ? <section className="aha-col">

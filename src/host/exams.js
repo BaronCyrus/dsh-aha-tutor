@@ -39,7 +39,7 @@ import { correctedItem, itemForCheck } from '../core/item-fix.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { toDay } from '../core/planner.js'
 import { introOnly } from '../core/video.js'
-import { materialKind, materialPassages, outlineText, readMaterials } from './context.js'
+import { materialKind, materialMeta, materialPassages, outlineText, readMaterials } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { askedItem, createPapers, rescored } from './papers.js'
 import { checkSectionPrompt, detectLanguage, examStructurePrompt, gradePaperPrompt, paperSectionPrompt, reviseStructurePrompt } from './prompts.js'
@@ -137,7 +137,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   async function materialsShown(ids) {
     const out = []
     for (const id of ids) {
-      const meta = await store.readJson(store.paths.material(id), null).catch(() => null)
+      const meta = await materialMeta(store, id).catch(() => null)
       if (meta) out.push({ id, title: meta.title, kind: meta.kind })
     }
     return out
@@ -211,7 +211,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
     const materials = await readMaterials(store, materialIds)
     return [
       course ? `Course: ${course.title}\n${numberedOutline(course)}` : '',
-      ...materials.map(({ meta, chunks }) => `Material: ${meta.title}${introOnly(meta) ? ` (${materialKind(meta)})` : ''}\n${meta.outline ? outlineText(meta.outline, { maxChars: 2500 }) : chunks.slice(0, 2).map(chunk => chunk.text).join('\n').slice(0, 1200)}`),
+      ...materials.map(({ meta, chunks }) => `Material: ${meta.title}${introOnly(meta) || meta.kind === 'course' ? ` (${materialKind(meta)})` : ''}\n${meta.outline ? outlineText(meta.outline, { maxChars: 2500 }) : chunks.slice(0, 2).map(chunk => chunk.text).join('\n').slice(0, 1200)}`),
     ].filter(Boolean).join('\n\n')
   }
 

@@ -10,7 +10,7 @@ import { cleanResponse, earlierGrade, responseText } from './item-fix.js'
 import { addDays, parseDay, toDay } from './planner.js'
 
 // Mistakes kept per course: every open one first, then the latest resolved.
-export const MISTAKES_KEPT = 200
+export const MISTAKES_KEPT = 400
 // Answers kept per mistake (its last two wrong answers always stay, the one
 // before the last for when the last is taken back).
 export const ATTEMPTS_KEPT = 12

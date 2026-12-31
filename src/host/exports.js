@@ -18,6 +18,21 @@ function deckOf(id, value, more = {}) {
   return { id, createdAt: moment(value.createdAt), cards, ...more }
 }
 
+// The whole-course deck of versions before 1.10. In a merged course it holds
+// the decks of several courses (core/merge.js mergeDecks): each comes as it
+// did from its own course, so that Anki knows the cards again.
+function oldDecks(courseId, old) {
+  const from = new Map()
+  for (const card of old.cards) {
+    const key = card.was?.deck ?? courseId
+    if (!from.has(key)) from.set(key, { createdAt: card.was ? card.was.createdAt : old.createdAt, cards: [], srs: {} })
+    const id = card.was?.id ?? card.id
+    from.get(key).cards.push({ ...card, id })
+    if (old.srs?.[card.id]) from.get(key).srs[id] = old.srs[card.id]
+  }
+  return [...from].map(([id, deck]) => deckOf(id, deck))
+}
+
 // A mistake as a card. Its key stays the same when a check fixes the
 // question, and so does the moment it first went wrong, which tells it from
 // another question that was in the same place.
@@ -82,7 +97,7 @@ export function createExports({ store, courses, mistakes, papers }) {
       }
       // The whole-course deck of versions before 1.10.
       const old = unitId ? null : await store.readJson(store.paths.cards(courseId), null)
-      if (old?.cards?.length) decks.push(deckOf(courseId, old))
+      if (old?.cards?.length) decks.push(...oldDecks(courseId, old))
     }
     return { title: course.title, units: units.length, decks, mistakes: unitId ? [] : wanted(await mistakes.entries(course), missed, placesIn(course, await examList())) }
   }

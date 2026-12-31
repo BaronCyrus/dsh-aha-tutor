@@ -3,6 +3,7 @@
 
 import { mentionedPages } from '../core/citations.js'
 import { contentsShare, shownContents, unitContents } from '../core/contents.js'
+import { courseOfMaterial } from '../core/course-material.js'
 import { conceptIndex, findLesson, LIMITS } from '../core/course-model.js'
 import { boundChunks, sourceIndex } from '../core/lesson-sources.js'
 import { summarizeForPrompt } from '../core/mastery.js'
@@ -11,6 +12,7 @@ import { cleanProfile, profileForCourse } from '../core/profile.js'
 import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages, spreadPassages } from '../core/retrieval.js'
 import { clock, introOnly } from '../core/video.js'
 import { writesVietnamese } from '../core/vietnamese.js'
+import { readCourseMaterial, readCourseMeta } from './course-material.js'
 
 // The whole profile, in its current shape (see core/profile.js).
 export async function readProfile(store) {
@@ -47,15 +49,25 @@ export function masteryFor(course, progress, lessonId) {
 // A course uses at most this many materials.
 export const COURSE_MATERIALS = LIMITS.materials
 
+// A material and its passages: { meta, chunks }, or null when there is none.
+// Its id may name one of the learner's courses (core/course-material.js).
+export async function readMaterial(store, id) {
+  if (courseOfMaterial(id)) return readCourseMaterial(store, id)
+  const meta = await store.readJson(store.paths.material(id), null)
+  if (!meta) return null
+  // A photo has text only when it was read (see recognize.js).
+  return { meta, chunks: meta.kind === 'image' && !meta.chars ? [] : (await store.readJson(store.paths.materialChunks(id), [])) ?? [] }
+}
+
+// What a material is, without its passages; null when there is none.
+export const materialMeta = (store, id) => (courseOfMaterial(id) ? readCourseMeta(store, id) : store.readJson(store.paths.material(id), null))
+
 export async function readMaterials(store, materialIds = []) {
   const items = []
   for (const id of materialIds.slice(0, COURSE_MATERIALS)) {
     try {
-      const meta = await store.readJson(store.paths.material(id), null)
-      if (!meta) continue
-      // A photo has text only when it was read (see recognize.js).
-      const chunks = meta.kind === 'image' && !meta.chars ? [] : (await store.readJson(store.paths.materialChunks(id), [])) ?? []
-      items.push({ meta, chunks })
+      const item = await readMaterial(store, id)
+      if (item) items.push(item)
     } catch {
       // a removed material is skipped
     }
@@ -72,7 +84,9 @@ export function entryPages(entry) {
 }
 
 // One contents entry for a prompt: its reference ("[M1.3]"), title, pages.
-export const entryLine = (entry, ref) => `- ${ref ? `[${ref}.${entry.n}] ` : ''}${entry.title}${entryPages(entry) ? ` (${entryPages(entry)})` : ''}`
+// A unit of a course used as a material says how far it is, and has nothing
+// to refer to before it is taught.
+export const entryLine = (entry, ref) => `- ${ref && !(entry.key && !entry.first) ? `[${ref}.${entry.n}] ` : ''}${entry.title}${entryPages(entry) || entry.note ? ` (${entryPages(entry) || entry.note})` : ''}`
 
 // A material's outline for a prompt, one entry a line, indented by level,
 // with its pages. A long outline loses its deepest levels first (see
@@ -84,8 +98,10 @@ export function outlineText(outline, { maxChars = 2500, ref } = {}) {
 }
 
 // What a material is, behind its title: how long, or that it is what is said
-// in a video, or the page of a video nobody here has heard.
+// in a video, or the page of a video nobody here has heard, or a course of
+// the learner's.
 export function materialKind(meta) {
+  if (meta.kind === 'course') return `another course the learner takes with you in this app; ${meta.taught} of its ${meta.total} lessons taught so far`
   const length = meta.video?.seconds ? `, ${clock(meta.video.seconds)} long` : ''
   if (introOnly(meta)) return `the web page of a video${length}: only its title and the few words about it were read, not what is said in the video`
   if (meta.transcript) return `transcript of a video${length}`
@@ -93,10 +109,17 @@ export function materialKind(meta) {
   return meta.pages ? `${meta.pages} pages` : meta.slides ? `${meta.slides} slides` : meta.kind
 }
 
+const quoted = titles => titles.map(title => JSON.stringify(title)).join(', ')
+
 // Said once of the videos among the materials that were never heard, before
 // the words about them: without it a model tells what they surely explain, or
 // takes what another video says for theirs.
-const introNote = titles => `(Among the materials are web pages of videos: ${titles.map(title => JSON.stringify(title)).join(', ')}. Only their titles and the few words about them were read. You do not know what is said in these videos: never say or imply that they explain, show or recommend something, never quote them, and never take what another material says for what they say. If the learner asks what one of them says, tell them that you could not read it, and that they can add its transcript in the library.)`
+const introNote = titles => `(Among the materials are web pages of videos: ${quoted(titles)}. Only their titles and the few words about them were read. You do not know what is said in these videos: never say or imply that they explain, show or recommend something, never quote them, and never take what another material says for what they say. If the learner asks what one of them says, tell them that you could not read it, and that they can add its transcript in the library.)`
+// Said once before what the learner was taught in other courses of theirs:
+// without it a model teaches it all again, or cites it like a book.
+const taughtNote = titles => `(The passages below are what you taught the learner in ${quoted(titles)}, ${titles.length > 1 ? 'other courses' : 'another course'} of theirs in this app. They have been taught this: build on it, recall it in a sentence where you need it, and do not teach it again from the start. Keep to its methods, steps and terms, so that they meet what they know; where you first use one, say by the course's title that they know it from there. It was taught in that course and not in this one: never call it the last lesson. It is no authority: where another material says otherwise, that one is right.)`
+// The same for planning a course, behind the list of its materials.
+const plannedNote = titles => `(${quoted(titles)} above ${titles.length > 1 ? 'are other courses' : 'is another course'} the learner takes with you in this app: what they know, not a syllabus for this course. Build on what was taught there: use its ideas, methods and terms by the names they have there. Do not plan lessons that teach it again, and do not try to cover its contents, unless the learning goal asks for that. What is marked "not taught yet" they do not know.)`
 // Said once before passages of a transcript. Told only that it may, a model
 // never says where (DeepSeek-V4.1-Flash, 2026-12-30).
 const TIMES_NOTE = '(A label such as 12:30–15:02 is a time in a video or recording, never a page. When you teach something from such a passage, tell the learner once where it is said, by the start of its label and in words, as "about twelve and a half minutes into the video", so that they can go back to it. Never name a time you were not given.)'
@@ -109,12 +132,14 @@ const timed = passages => passages.some(chunk => chunk.at !== undefined)
 export function passageText(blocks, among = blocks.map(({ meta }) => meta)) {
   const kept = blocks.filter(({ passages }) => passages.length)
   const words = ({ meta, passages }) => formatPassages(passages, meta.title)
-  const heard = kept.filter(({ meta }) => !introOnly(meta))
+  const taught = kept.filter(({ meta }) => meta.kind === 'course')
+  const heard = kept.filter(({ meta }) => !introOnly(meta) && meta.kind !== 'course')
   const unheard = kept.filter(({ meta }) => introOnly(meta))
   const titles = among.filter(introOnly).map(meta => meta.title)
   return [
     ...(heard.some(({ passages }) => timed(passages)) ? [TIMES_NOTE] : []),
     ...heard.map(words),
+    ...(taught.length ? [taughtNote(taught.map(({ meta }) => meta.title)), ...taught.map(words)] : []),
     ...(titles.length ? [[introNote(titles), ...unheard.map(words)].join('\n\n')] : []),
   ].join('\n\n')
 }
@@ -124,7 +149,7 @@ export function passageText(blocks, among = blocks.map(({ meta }) => meta)) {
 export function materialTopics(meta) {
   if (introOnly(meta)) return ''
   const entries = meta?.outline?.entries ?? []
-  const top = entries.filter(entry => entry.level <= Math.min(2, Math.max(...entries.map(item => item.level))))
+  const top = entries.filter(entry => entry.level <= Math.min(2, Math.max(...entries.map(item => item.level))) && !(entry.key && !entry.first))
   return top.length ? top.map(entry => entry.title).slice(0, 60).join('; ') : (meta?.brief?.topics ?? []).join('; ')
 }
 
@@ -138,7 +163,8 @@ export function materialsSummary(materials, { refs = false, offset = 0, own } = 
   const whole = own?.length ? unitContents(materials.map(({ meta }) => meta), own) : new Map()
   // A brief is up to 800 characters; more than ten materials shorten theirs.
   const about = Math.max(200, Math.floor(8000 / Math.max(1, materials.length)))
-  return materials.map(({ meta, chunks }, index) => {
+  const courses = materials.filter(({ meta }) => meta.kind === 'course').map(({ meta }) => meta.title)
+  const list = materials.map(({ meta, chunks }, index) => {
     const ref = refs ? `M${offset + index + 1}` : ''
     const lines = [`- ${ref ? `[${ref}] ` : ''}${meta.title} (${materialKind(meta)})`]
     if (introOnly(meta)) {
@@ -159,6 +185,7 @@ export function materialsSummary(materials, { refs = false, offset = 0, own } = 
     }
     return lines.join('\n')
   }).join('\n')
+  return courses.length ? `${list}\n${plannedNote(courses)}` : list
 }
 
 // The language a material is written in, from a sample of its text: the
@@ -181,7 +208,7 @@ export function materialLanguage(chunks) {
 // own language, when it is not the course's.
 export function sourcing(materials, language) {
   const base = code => String(code ?? '').split('-')[0]
-  const outlined = materials.some(({ meta }) => meta.outline?.entries?.length)
+  const outlined = materials.some(({ meta }) => meta.outline?.entries?.length && !(meta.kind === 'course' && !meta.taught))
   const other = materials.map(({ chunks }) => materialLanguage(chunks)).find(code => code && base(code) !== base(language)) ?? null
   return { refs: outlined, termsLanguage: other }
 }

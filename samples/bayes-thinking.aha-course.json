@@ -1,7 +1,7 @@
 {
  "format": "aha-tutor.coursepack",
  "version": 1,
- "exportedAt": "2026-12-29T01:57:14.562Z",
+ "exportedAt": "2026-12-31T05:14:00.531Z",
  "app": {
   "name": "dsh-aha-tutor",
   "version": "sample"
@@ -14,9 +14,10 @@
   "level": "beginner",
   "language": "zh-CN",
   "goal": "不需要高深数学，从掷骰子和人数表格出发，理解条件概率、基础比率和贝叶斯公式，最后亲手写一个会“学习”的垃圾短信过滤器。",
+  "subject": "math",
   "units": [
    {
-    "id": "unt_my822x8hnxr2w7",
+    "id": "unt_myb3zo41qb17go",
     "title": "条件概率的直觉",
     "summary": "新信息会把世界变小，概率要在小世界里重新计算。",
     "objectives": [
@@ -25,12 +26,12 @@
     ],
     "lectures": [
      {
-      "id": "lec_my822x8heecry3",
+      "id": "lec_myb3zo415j7z3a",
       "title": "条件概率",
       "summary": "",
       "lessons": [
        {
-        "id": "les_my822x8hmfltfk",
+        "id": "les_myb3zo41alfy1c",
         "title": "条件概率：知道一点之后",
         "summary": "在信息划定的小世界里重新数一遍。",
         "objectives": [
@@ -39,11 +40,11 @@
         ],
         "concepts": [
          {
-          "id": "cpt_my822x8hp07t3x",
+          "id": "cpt_myb3zo410utcsf",
           "name": "条件概率"
          },
          {
-          "id": "cpt_my822x8h3kgjis",
+          "id": "cpt_myb3zo410n6aum",
           "name": "P(A|B) 与 P(B|A)"
          }
         ],
@@ -52,7 +53,7 @@
         "depth": "intuition"
        },
        {
-        "id": "les_my822x8hbuuxxt",
+        "id": "les_myb3zo41w8su04",
         "title": "独立与不独立",
         "summary": "什么时候一个信息完全不改变另一个事件的概率。",
         "objectives": [
@@ -61,7 +62,7 @@
         ],
         "concepts": [
          {
-          "id": "cpt_my822x8h752zro",
+          "id": "cpt_myb3zo41kn4zc0",
           "name": "独立事件"
          }
         ],
@@ -75,12 +76,12 @@
       ]
      },
      {
-      "id": "lec_my822x8hv9q4q8",
+      "id": "lec_myb3zo41b6iy86",
       "title": "全概率",
       "summary": "",
       "lessons": [
        {
-        "id": "les_my822x8hhav8l9",
+        "id": "les_myb3zo417slb0z",
         "title": "把世界切成几块：全概率公式",
         "summary": "分情况讨论，再把各部分加起来。",
         "objectives": [
@@ -89,7 +90,7 @@
         ],
         "concepts": [
          {
-          "id": "cpt_my822x8hog6cp5",
+          "id": "cpt_myb3zo41daopab",
           "name": "全概率公式"
          }
         ],
@@ -105,7 +106,7 @@
     ]
    },
    {
-    "id": "unt_my822x8h4dxlfu",
+    "id": "unt_myb3zo41ef9uc5",
     "title": "贝叶斯公式",
     "summary": "从结果反推原因，用证据更新信念。",
     "objectives": [
@@ -114,12 +115,12 @@
     ],
     "lectures": [
      {
-      "id": "lec_my822x8h2qbpzb",
+      "id": "lec_myb3zo41fv2pu3",
       "title": "贝叶斯",
       "summary": "",
       "lessons": [
        {
-        "id": "les_my822x8hh4p7p9",
+        "id": "les_myb3zo41zgrlee",
         "title": "医学检测悖论：基础比率的力量",
         "summary": "准确率 99% 的检测，阳性也未必意味着得病。",
         "objectives": [
@@ -128,11 +129,11 @@
         ],
         "concepts": [
          {
-          "id": "cpt_my822x8hj9dp8g",
+          "id": "cpt_myb3zo415q7m7o",
           "name": "基础比率"
          },
          {
-          "id": "cpt_my822x8hsf2t5x",
+          "id": "cpt_myb3zo415jarrj",
           "name": "贝叶斯公式"
          }
         ],
@@ -145,7 +146,7 @@
         ]
        },
        {
-        "id": "les_my822x8hylz9rm",
+        "id": "les_myb3zo419ardb2",
         "title": "先验、似然与后验",
         "summary": "贝叶斯公式里每一项的含义。",
         "objectives": [
@@ -154,11 +155,11 @@
         ],
         "concepts": [
          {
-          "id": "cpt_my822x8hy5hrnf",
+          "id": "cpt_myb3zo41kgrm9n",
           "name": "先验与后验"
          },
          {
-          "id": "cpt_my822x8hrpfzpr",
+          "id": "cpt_myb3zo41kyhovx",
           "name": "似然"
          }
         ],
@@ -172,12 +173,12 @@
       ]
      },
      {
-      "id": "lec_my822x8h1i289f",
+      "id": "lec_myb3zo41a4x5k7",
       "title": "用起来",
       "summary": "",
       "lessons": [
        {
-        "id": "les_my822x8hasdgm4",
+        "id": "les_myb3zo41mxdkhu",
         "title": "一次次更新你的判断",
         "summary": "每一个新证据，都让昨天的后验变成今天的先验。",
         "objectives": [
@@ -186,7 +187,7 @@
         ],
         "concepts": [
          {
-          "id": "cpt_my822x8hl3zj6k",
+          "id": "cpt_myb3zo412kw4lv",
           "name": "贝叶斯更新"
          }
         ],
@@ -205,7 +206,7 @@
   ],
   "projects": [
    {
-    "id": "prj_my822x8hd1g8rs",
+    "id": "prj_myb3zo41btq1vm",
     "title": "写一个会学习的垃圾短信过滤器",
     "kind": "code",
     "brief": "用朴素贝叶斯的思路，统计正常短信和垃圾短信里各个词出现的频率，对一条新短信计算它是垃圾短信的后验概率。完成后，试着输入几条你自己的短信，看看过滤器的判断是否合理。",
@@ -276,12 +277,12 @@
       "content": "import csv\nimport math\nfrom collections import Counter\n\nrows = list(csv.DictReader(open(\"messages.csv\", encoding=\"utf-8\")))\n\n# TODO 1：分别统计 spam 和 ham 中每个词出现的次数\nspam_words, ham_words = Counter(), Counter()\n\n# TODO 2：计算先验 P(spam) 和 P(ham)\np_spam = None\np_ham = None\n\ndef score(text):\n    \"\"\"返回 log P(spam|text) - log P(ham|text)。大于 0 判为垃圾短信。\"\"\"\n    # TODO 3：对每个词累加 log 似然，记得做拉普拉斯平滑（每个词的计数 +1）\n    return 0.0\n\nfor text in [\"恭喜 中奖 点击 领取\", \"明天 一起 吃饭\"]:\n    print(text, \"->\", \"垃圾\" if score(text) > 0 else \"正常\")\n"
      }
     ],
-    "unitId": "unt_my822x8h4dxlfu"
+    "unitId": "unt_myb3zo41ef9uc5"
    }
   ]
  },
  "boards": {
-  "les_my822x8hmfltfk": {
+  "les_myb3zo41alfy1c": {
    "title": "条件概率：知道一点之后",
    "steps": [
     {
@@ -372,7 +373,7 @@
       "hints": [],
       "difficulty": 2,
       "conceptIds": [
-       "cpt_my822x8hp07t3x"
+       "cpt_myb3zo410utcsf"
       ],
       "options": [
        {
@@ -492,7 +493,7 @@
       "hints": [],
       "difficulty": 2,
       "conceptIds": [
-       "cpt_my822x8hp07t3x"
+       "cpt_myb3zo410utcsf"
       ],
       "answer": 0.25,
       "tolerance": 0.005,
@@ -557,7 +558,7 @@
       "hints": [],
       "difficulty": 2,
       "conceptIds": [
-       "cpt_my822x8h3kgjis"
+       "cpt_myb3zo410n6aum"
       ],
       "options": [
        {
@@ -581,9 +582,9 @@
      }
     }
    ],
-   "lessonId": "les_my822x8hmfltfk"
+   "lessonId": "les_myb3zo41alfy1c"
   },
-  "les_my822x8hh4p7p9": {
+  "les_myb3zo41zgrlee": {
    "title": "医学检测悖论：基础比率的力量",
    "steps": [
     {
@@ -622,7 +623,7 @@
       "hints": [],
       "difficulty": 2,
       "conceptIds": [
-       "cpt_my822x8hj9dp8g"
+       "cpt_myb3zo415q7m7o"
       ],
       "options": [
        {
@@ -794,8 +795,8 @@
       "hints": [],
       "difficulty": 2,
       "conceptIds": [
-       "cpt_my822x8hsf2t5x",
-       "cpt_my822x8hj9dp8g"
+       "cpt_myb3zo415jarrj",
+       "cpt_myb3zo415q7m7o"
       ],
       "answer": 50,
       "tolerance": 1,
@@ -863,7 +864,7 @@
       "hints": [],
       "difficulty": 2,
       "conceptIds": [
-       "cpt_my822x8hsf2t5x"
+       "cpt_myb3zo415jarrj"
       ],
       "options": [
        {
@@ -887,12 +888,12 @@
      }
     }
    ],
-   "lessonId": "les_my822x8hh4p7p9"
+   "lessonId": "les_myb3zo41zgrlee"
   }
  },
  "practice": {
-  "les_my822x8hmfltfk": {
-   "lessonId": "les_my822x8hmfltfk",
+  "les_myb3zo41alfy1c": {
+   "lessonId": "les_myb3zo41alfy1c",
    "items": [
     {
      "id": "i1",
@@ -904,7 +905,7 @@
      ],
      "difficulty": 1,
      "conceptIds": [
-      "cpt_my822x8hp07t3x"
+      "cpt_myb3zo410utcsf"
      ],
      "options": [
       {
@@ -936,7 +937,7 @@
      ],
      "difficulty": 1,
      "conceptIds": [
-      "cpt_my822x8hp07t3x"
+      "cpt_myb3zo410utcsf"
      ],
      "answer": 0.3,
      "tolerance": 0.001,
@@ -952,7 +953,7 @@
      ],
      "difficulty": 2,
      "conceptIds": [
-      "cpt_my822x8h3kgjis"
+      "cpt_myb3zo410n6aum"
      ],
      "options": [
       {
@@ -982,7 +983,7 @@
      "hints": [],
      "difficulty": 1,
      "conceptIds": [
-      "cpt_my822x8hp07t3x"
+      "cpt_myb3zo410utcsf"
      ],
      "answer": [
       "P(B)",
@@ -998,7 +999,7 @@
      "hints": [],
      "difficulty": 2,
      "conceptIds": [
-      "cpt_my822x8h3kgjis"
+      "cpt_myb3zo410n6aum"
      ],
      "answer": "例如：P(会游泳 | 是游泳运动员) 接近 100%，但 P(是游泳运动员 | 会游泳) 很小，因为会游泳的人里只有极少数是运动员。",
      "rubric": [
@@ -1009,8 +1010,8 @@
     }
    ]
   },
-  "les_my822x8hh4p7p9": {
-   "lessonId": "les_my822x8hh4p7p9",
+  "les_myb3zo41zgrlee": {
+   "lessonId": "les_myb3zo41zgrlee",
    "items": [
     {
      "id": "i1",
@@ -1022,7 +1023,7 @@
      ],
      "difficulty": 1,
      "conceptIds": [
-      "cpt_my822x8hj9dp8g"
+      "cpt_myb3zo415q7m7o"
      ],
      "answer": 999,
      "tolerance": 1,
@@ -1038,7 +1039,7 @@
      ],
      "difficulty": 2,
      "conceptIds": [
-      "cpt_my822x8hj9dp8g"
+      "cpt_myb3zo415q7m7o"
      ],
      "options": [
       {
@@ -1070,7 +1071,7 @@
      ],
      "difficulty": 2,
      "conceptIds": [
-      "cpt_my822x8hsf2t5x"
+      "cpt_myb3zo415jarrj"
      ],
      "answer": 0.2687,
      "tolerance": 0.01,
@@ -1084,7 +1085,7 @@
      "hints": [],
      "difficulty": 1,
      "conceptIds": [
-      "cpt_my822x8hsf2t5x"
+      "cpt_myb3zo415jarrj"
      ],
      "options": [
       {
@@ -1114,8 +1115,8 @@
      "hints": [],
      "difficulty": 3,
      "conceptIds": [
-      "cpt_my822x8hsf2t5x",
-      "cpt_my822x8hj9dp8g"
+      "cpt_myb3zo415jarrj",
+      "cpt_myb3zo415q7m7o"
      ],
      "answer": "一次阳性后，患病的后验概率从很低升到较高（如从 0.1% 到约 9%）；复查时这个后验成为新的先验，若再次阳性，患病概率会大幅提高（约 91%），判断更可靠。",
      "rubric": [

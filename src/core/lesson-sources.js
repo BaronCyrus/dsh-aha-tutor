@@ -7,9 +7,10 @@
 // A lesson's source: { materialId, first, last, title, page, end, label,
 // endLabel }: chunk numbers first–last (1-based, inclusive) of the material,
 // the outline entry's title, and the pages they are on (in the file, and as
-// printed).
+// printed). One of a course used as a material also has `key`, what the entry
+// is in that course (see placedSource in contents.js).
 
-import { contentsTree, namedEntry, takesAll } from './contents.js'
+import { contentsTree, namedEntry, placedSource, takesAll } from './contents.js'
 
 // perLesson: the contents entries a lesson keeps of those it names. taught:
 // how many it can name and still teach each of them, the most course design
@@ -18,6 +19,7 @@ import { contentsTree, namedEntry, takesAll } from './contents.js'
 export const SOURCE_LIMITS = Object.freeze({ perLesson: 8, taught: 4, perUnit: 24, span: 4000, terms: 6 })
 
 const MATERIAL_ID = /^mat_[a-z0-9]{6,40}$/u
+const ENTRY_KEY = /^(?:unt|lec|les)_[a-z0-9]{6,40}$/u
 const text = (value, max) => (value === null || value === undefined ? '' : String(value).replace(/\u0000/gu, '').trim().slice(0, max))
 const count = value => {
   const number = Math.round(Number(value))
@@ -39,6 +41,7 @@ export function normalizeSource(raw) {
     first,
     last,
     title: text(raw?.title, 120),
+    ...(ENTRY_KEY.test(raw?.key) ? { key: raw.key } : {}),
     ...(page ? { page, end: end && end >= page ? end : page } : {}),
     ...(page && label ? { label } : {}),
     ...(page && endLabel ? { endLabel } : {}),
@@ -97,6 +100,7 @@ function sourceOf(entry, material, from, to) {
     first: from,
     last: to,
     title: entry?.title ?? '',
+    key: entry?.key,
     page: firstChunk?.page,
     end: lastChunk?.page,
     label: firstChunk?.label,
@@ -181,7 +185,7 @@ export function sourceRefs(sources, index) {
     const at = index.findIndex(item => item.meta?.id === source.materialId)
     const entry = at < 0 ? null : namedEntry(contentsTree(index[at].meta.outline), source)
     if (!entry) return null
-    const pages = takesAll(source, entry) || !source.page ? '' : `:${source.label ?? source.page}-${source.endLabel ?? source.end}`
+    const pages = source.key || takesAll(source, entry) || !source.page ? '' : `:${source.label ?? source.page}-${source.endLabel ?? source.end}`
     return `M${at + 1}.${entry.n}${pages}`
   }).filter(Boolean)
 }
@@ -287,7 +291,7 @@ function restAfter(last, chunks, outline) {
 // stretch read to its end: a section often ends on the page where the next
 // one begins, and that page is the next one's. outline: the material's.
 export function boundChunks(sources, materialId, chunks, outline) {
-  const own = (sources ?? []).filter(source => source.materialId === materialId)
+  const own = (sources ?? []).filter(source => source.materialId === materialId).map(source => placedSource(source, outline)).filter(Boolean)
   const picked = new Map()
   for (const { first, last } of own) for (let index = first - 1; index < Math.min(last, chunks.length); index += 1) picked.set(index, chunks[index])
   for (const { last } of own) for (const [index, chunk] of restAfter(last, chunks, outline)) if (!picked.has(index)) picked.set(index, chunk)

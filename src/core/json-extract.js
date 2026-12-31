@@ -74,6 +74,34 @@ export function quoteBareKeys(text) {
   return out
 }
 
+// Backslashes a model forgot to double: "$\\Delta x$" written into a string as
+// \Delta is no JSON, and cost a board its first step (DeepSeek-V4.1-Flash,
+// 2026-12-31). What JSON knows as an escape stays.
+export function mendEscapes(text) {
+  return text.replace(/\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})|\\/gu, match => (match === '\\' ? '\\\\' : match))
+}
+
+// The same slip where JSON does know the escape: \frac is read as a form feed
+// and "rac", \theta as a tab and "heta". No text has a form feed or a
+// backspace before a letter; a tab or a line break inside a formula is one of
+// these commands when the letters after it say so.
+const SWALLOWED = { '\t': 't', '\r': 'r', '\n': 'n' }
+const COMMANDS = new Set(['tan', 'tanh', 'tau', 'text', 'textbf', 'textit', 'tfrac', 'therefore', 'theta', 'tilde', 'times', 'to', 'top', 'triangle', 'triangleq', 'rangle', 'rceil', 'rfloor', 'rho', 'right', 'rightarrow', 'rm', 'nabla', 'ne', 'nearrow', 'neg', 'neq', 'nexists', 'ni', 'nmid', 'nolimits', 'not', 'notin', 'nu'])
+const mendFormula = formula => formula.replace(/([\t\r\n])([a-z]+)/gu, (whole, char, rest) => (COMMANDS.has(`${SWALLOWED[char]}${rest}`) ? `\\${SWALLOWED[char]}${rest}` : whole))
+
+function mendText(value, key) {
+  if (!/[\b\f\t\r\n]/u.test(value)) return value
+  const text = value.replace(/\f(?=[a-z])/gu, '\\f').replace(/[\b](?=[a-z])/gu, '\\b')
+  return key === 'tex' ? mendFormula(text) : text.replace(/\$[^$]+\$/gu, mendFormula)
+}
+
+// Every string of an answer so mended; program code is left as it is.
+function mended(value, key) {
+  if (typeof value === 'string') return key === 'code' || key === 'html' ? value : mendText(value, key)
+  if (Array.isArray(value)) return value.map(entry => mended(entry, key))
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, mended(entry, name)])) : value
+}
+
 // Find the first balanced {...} or [...] starting at or after `from`.
 function balancedSlice(text, from = 0) {
   const start = text.slice(from).search(/[{[]/u)
@@ -150,12 +178,13 @@ export function extractJson(raw, { allowTruncated = true } = {}) {
   candidates.push(text)
   // Keys that lost their opening quote are mended first, before a broken
   // string could make the rest look cut off. Valid JSON never changes.
-  for (const [index, candidate] of candidates.entries()) candidates[index] = quoteBareKeys(candidate)
+  // So are backslashes left single, which valid JSON has none of.
+  for (const [index, candidate] of candidates.entries()) candidates[index] = mendEscapes(quoteBareKeys(candidate))
 
   let lastError
   for (const candidate of candidates) {
     try {
-      return JSON.parse(candidate)
+      return mended(JSON.parse(candidate))
     } catch (error) {
       lastError = error
     }
@@ -163,19 +192,48 @@ export function extractJson(raw, { allowTruncated = true } = {}) {
     if (slice === undefined) continue
     if (!slice.truncated) {
       try {
-        return JSON.parse(stripTrailingCommas(slice.text))
+        return mended(JSON.parse(stripTrailingCommas(slice.text)))
       } catch (error) {
         lastError = error
       }
     } else if (allowTruncated) {
       try {
-        return repairTruncated(slice.text)
+        return mended(repairTruncated(slice.text))
       } catch (error) {
         lastError = error
       }
     }
   }
   throw new JsonExtractError('model output did not contain valid JSON', { cause: lastError, text })
+}
+
+// The objects of a line that holds several, one right behind the other, as
+// their texts; null when anything else is between them or behind the last.
+function objectsIn(line) {
+  const found = []
+  let at = 0
+  while (line.slice(at).trim()) {
+    const slice = balancedSlice(line, at)
+    if (!slice || slice.truncated || !/^[\s,]*$/u.test(line.slice(at, slice.begin))) return null
+    found.push(slice.text)
+    at = slice.end
+  }
+  return found
+}
+
+function parseLine(line) {
+  let first
+  for (const mend of [text => text, quoteBareKeys, text => mendEscapes(quoteBareKeys(text))]) {
+    try {
+      return [mended(JSON.parse(stripTrailingCommas(mend(line))))]
+    } catch (error) {
+      first ??= error
+    }
+  }
+  // Two steps on one line (DeepSeek-V4.1-Flash, 2026-12-31).
+  const several = objectsIn(line)
+  if (several?.length > 1) return several.flatMap(parseLine)
+  throw first
 }
 
 // JSON Lines: one object per line. Lines that fail to parse are reported so a
@@ -191,13 +249,9 @@ export function parseJsonLines(raw, { final = true } = {}) {
     const trimmed = line.trim()
     if (!trimmed || !/^[{[]/u.test(trimmed)) continue
     try {
-      items.push(JSON.parse(stripTrailingCommas(trimmed)))
+      items.push(...parseLine(trimmed))
     } catch (error) {
-      try {
-        items.push(JSON.parse(stripTrailingCommas(quoteBareKeys(trimmed))))
-      } catch {
-        errors.push({ line: trimmed.slice(0, 120), message: error.message })
-      }
+      errors.push({ line: trimmed.slice(0, 120), message: error.message })
     }
   }
   return { items, errors, rest }

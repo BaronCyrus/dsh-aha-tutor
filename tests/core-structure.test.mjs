@@ -80,6 +80,26 @@ test('a key that lost its opening quote is mended, and text inside strings is no
   assert.equal(parseJsonLines('{"say":"a"} trailing words').items.length, 0, 'what is not JSON stays unparsed')
 })
 
+test('a backslash left single, and two steps on one line, cost no step', () => {
+  // Both as DeepSeek-V4.1-Flash began a board, 2026-12-31.
+  const single = String.raw`{"say":"看斜率。","ops":[{"t":"p","text":"上节：$\dfrac{\Delta y}{\Delta x}$ 是**两点连线**的斜率","at":0}]}`
+  assert.throws(() => JSON.parse(single))
+  assert.equal(parseJsonLines(single).items[0].ops[0].text, String.raw`上节：$\dfrac{\Delta y}{\Delta x}$ 是**两点连线**的斜率`)
+  assert.equal(extractJson(`Here: ${single}`).ops[0].text, String.raw`上节：$\dfrac{\Delta y}{\Delta x}$ 是**两点连线**的斜率`)
+  const both = '{"say":"先做一道题。","ops":[]}{"say":"还缺一套顺序，{\\"a\\":1} 不算。","ops":[]}'
+  assert.deepEqual(parseJsonLines(`${both}\n{"say":"再看。"}`).items.map(step => step.say), ['先做一道题。', '还缺一套顺序，{"a":1} 不算。', '再看。'])
+  assert.deepEqual(parseJsonLines('{"say":"a"} , {"say":"b",}').items, [{ say: 'a' }, { say: 'b' }])
+  for (const line of ['{"say":"a"} and {"say":"b"}', '{"say":"a"}{"say":', '{"say":"a"}]']) assert.equal(parseJsonLines(line).items.length, 0, line)
+
+  // An escape JSON knows, which was meant as LaTeX, is read as it was meant.
+  assert.deepEqual(extractJson(String.raw`{"text":"$\frac{1}{2}\theta \times \nu$，$\beta \neq \rho$","tex":"\nabla f \to 0"}`), { text: String.raw`$\frac{1}{2}\theta \times \nu$，$\beta \neq \rho$`, tex: String.raw`\nabla f \to 0` })
+  // Line breaks, tabs and code stay what they are, and valid JSON as it is.
+  for (const value of [{ text: '第一行\nne 第二行\t表' }, { code: 'x = $a\ne = $b\n\tto = 2' }, { tex: 'a = b\n+ c' }, { text: String.raw`$\alpha + \frac{1}{2}$ 和 \n`, n: [1, null, true] }]) {
+    assert.deepEqual(extractJson(JSON.stringify(value)), value)
+    assert.deepEqual(parseJsonLines(JSON.stringify(value)).items, [value])
+  }
+})
+
 test('questionnaire normalization keeps 2+ options and renumbers', () => {
   const result = normalizeQuestionnaire({ questions: [
     { prompt: '', options: ['a', 'b'] },

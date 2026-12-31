@@ -4,9 +4,14 @@ All notable changes to this plugin are recorded here. Versions follow [SemVer](h
 
 ## Unreleased
 
+### Changed
+
+- The outline of a large course drawn as a map opens at its beginning, at a size that can be read; **全貌** (All) still shows all of it.
+
 ### Fixed
 
 - The hands-on projects of a course shared one folder, so that the second one opened with the first one's brief. Each has its own now. Projects already begun in a shared folder stay there.
+- The first press on a zoom button of the outline map did nothing.
 
 ## 2.1.0 - 2026-12-30
 

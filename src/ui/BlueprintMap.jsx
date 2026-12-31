@@ -1,11 +1,12 @@
 // A course outline drawn as a mind map (mindmap.js) that pans and zooms like
 // the board's canvas. While a blueprint is being written (`live`), new nodes
 // grow in and the view follows the newest one until the learner moves it;
-// once written, the whole map is shown. onPick(key): a lesson was chosen.
+// once written, the whole map is shown, or the beginning of one too large to
+// read whole. onPick(key): a lesson was chosen.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { fitRect, keepInView, wheelPixels, wheelZoomFactor, zoomAt, ZOOM_STEP } from './board/camera.js'
+import { fitRect, keepInView, openRect, wheelPixels, wheelZoomFactor, zoomAt, ZOOM_STEP } from './board/camera.js'
 import { useApp } from './hooks.js'
 import { layoutMindMap } from './mindmap.js'
 
@@ -49,17 +50,18 @@ export function BlueprintMap({ tree, live = false, onPick, renderMeta }) {
     if (manual) setFollowing(false)
     setCamera(current => ({ ...keepInView(typeof next === 'function' ? next(current) : next, state.current.size, world(), 60), animate }))
   }
-  // The whole map, with room above it for the toolbar.
-  const showAll = (animate = true) => move(fitRect(state.current.size, { x: 0, y: -TOOLBAR, width: world().width, height: world().height + TOOLBAR }, { margin: MARGIN, maxZoom: 1 }), { animate })
+  // The map with room above it for the toolbar.
+  const framed = fit => fit(state.current.size, { x: 0, y: -TOOLBAR, width: world().width, height: world().height + TOOLBAR }, { margin: MARGIN, maxZoom: 1 })
+  const showAll = () => move(framed(fitRect), { animate: true })
+
+  // What a map that is written opens with. Moving it later is the learner's.
+  useLayoutEffect(() => {
+    if (!live && size.width && size.height) move(framed(openRect))
+  }, [map, live, size.width, size.height])
 
   // The newest node in view, at a scale that keeps the map's width readable.
   useLayoutEffect(() => {
-    if (!size.width || !size.height) return
-    if (!live) {
-      showAll(false)
-      return
-    }
-    if (!following) return
+    if (!live || !following || !size.width || !size.height) return
     const node = byKey.get(map.last)
     if (!node) return
     setCamera(current => {

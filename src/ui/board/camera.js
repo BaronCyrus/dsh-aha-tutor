@@ -26,6 +26,15 @@ export function fitRect(view, rect, { margin = 24, maxZoom = MAX_ZOOM } = {}) {
   return { k, x: (view.width - rect.width * k) / 2 - rect.x * k, y: (view.height - rect.height * k) / 2 - rect.y * k }
 }
 
+// The camera something large opens with: all of it, or, when that would be too
+// small to read (under `readable`), its beginning, about as wide as the view.
+export function openRect(view, rect, { margin = 24, maxZoom = MAX_ZOOM, readable = 0.3 } = {}) {
+  const whole = fitRect(view, rect, { margin, maxZoom })
+  if (whole.k >= readable) return whole
+  const k = clampZoom(Math.min(maxZoom, Math.max(0.55, (view.width - margin * 2) / Math.max(1, rect.width))))
+  return { k, x: margin - rect.x * k, y: margin - rect.y * k }
+}
+
 // How far to move the world down (positive) or up (negative) so a box seen in
 // the board ({ top, height }) sits between `top` and `bottom` of room; 0 when
 // it already does. A box taller than the room is shown from its top, or with

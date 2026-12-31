@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { cleanPrefs, PREF_DEFAULTS } from '../src/host/settings.js'
-import { clampZoom, fitRect, followShift, keepInView, MAX_ZOOM, MIN_ZOOM, wheelPixels, wheelZoomFactor, zoomAt, ZOOM_STEP } from '../src/ui/board/camera.js'
+import { clampZoom, fitRect, followShift, keepInView, MAX_ZOOM, MIN_ZOOM, openRect, wheelPixels, wheelZoomFactor, zoomAt, ZOOM_STEP } from '../src/ui/board/camera.js'
 
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≈ ${expected}`)
 
@@ -35,6 +35,20 @@ test('showing everything fits the pages whole and centred, never above 100 %', (
   const page = fitRect(view, { x: 0, y: 700, width: 400, height: 300 }, { margin: 0 })
   assert.equal(page.k, 2)
   close(page.y + 700 * page.k, 0)
+})
+
+test('something too large to read whole opens at its beginning', () => {
+  const view = { width: 800, height: 600 }
+  const options = { margin: 20, maxZoom: 1 }
+  const small = { x: 0, y: -30, width: 1000, height: 1500 }
+  assert.deepEqual(openRect(view, small, options), fitRect(view, small, options), 'all of it, while that can be read')
+  // A course of some hundred lessons: as wide as the view, from its top left corner.
+  const large = openRect(view, { x: 0, y: -30, width: 1000, height: 16_000 }, options)
+  close(large.k, 0.76)
+  assert.deepEqual([large.x, Math.round(large.y)], [20, 20 + Math.round(30 * 0.76)])
+  // Never smaller than can be read, nor blown up.
+  assert.equal(openRect({ width: 300, height: 600 }, { x: 0, y: 0, width: 1000, height: 16_000 }, options).k, 0.55)
+  assert.equal(openRect(view, { x: 0, y: 0, width: 200, height: 16_000 }, options).k, 1)
 })
 
 test('following moves the world just enough to keep the writing in view', () => {

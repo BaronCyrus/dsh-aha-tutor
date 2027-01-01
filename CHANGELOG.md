@@ -2,6 +2,26 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- Changing the outline of a course one is in the middle of takes into account what has been learned. The teacher is told which lessons are learned and how well, whether it is asked for a change in words, for one more unit or to make use of new materials. To go deeper, or towards a higher goal, it adds lessons after the learned ones.
+- The teacher's proposal says first how many learned lessons stay as they are and which ideas are not solid yet, then lists the lessons that go on from learned ones, the new, the changed and the ones left out, and how much is left to learn once it is applied. A new description of the course is shown too.
+- **改时间** (Change time) beside the estimate on the outline page: the deadline and the time per week of a course can be changed after it was designed.
+
+### Changed
+
+- A lesson the learner has begun is never changed or lost when the teacher changes an outline: its board, progress, mastery and mistakes stay. It is left out only when the learner asks for that, and the proposal marks it as learned. What is learned while a proposal waits is kept too.
+- The outline page shows how far the learner is, and its estimate counts only what is left to learn. Removing a unit or a chapter says how many lessons in it have been started.
+- A large course (a systematic one, or one of more than 60 lessons) takes on a new goal or level when it is changed for one. Its lessons used to be written on for the learners it was first designed for.
+
+### Fixed
+
+- A lesson that was deepened after it had been learned still counted as done and opened with its old board; written anew instead, it lost its mastery and its mistakes from view.
+- A lesson prepared ahead kept its old board and practice when the outline changed what it teaches. Both are written again when it is opened, unless it was begun.
+- A change in words could clear the level of a course, or take its hands-on projects away, when the model left them out of its answer.
+
 ## 2.3.1 - 2026-12-31
 
 ### Fixed

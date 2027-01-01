@@ -229,10 +229,11 @@ export function courseEstimate({ minutes, weeklyMinutes, deadline, today }) {
   return estimate
 }
 
-// The minutes of a course's lessons; while a 系统课 is still a skeleton, of
-// the units written out so far and what the others plan.
-export function courseMinutes(course) {
-  const written = flattenLessons(course).reduce((sum, row) => sum + (row.lesson.estMinutes || 15), 0)
+// The minutes of a course's lessons, with progress of those not finished yet;
+// while a 系统课 is still a skeleton, of the units written out so far and what
+// the others plan.
+export function courseMinutes(course, progress) {
+  const written = flattenLessons(course).filter(row => progress?.lessons?.[row.lesson.id]?.status !== 'done').reduce((sum, row) => sum + (row.lesson.estMinutes || 15), 0)
   if (course?.status !== 'skeleton' || !course?.skeleton) return written
   const done = new Set((course.units ?? []).map(unit => unit.id))
   const skeleton = { ...course.skeleton, assumed: course.assumed ?? course.skeleton.assumed ?? [], language: course.language }

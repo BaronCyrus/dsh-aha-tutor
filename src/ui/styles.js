@@ -168,6 +168,20 @@ a.aha-btn{text-decoration:none}
 .aha-diffTag{flex:0 0 auto;padding:0 6px;border-radius:6px;font-size:${px(13)};line-height:${px(19.5)};background:var(--aha-soft);color:var(--aha-muted)}
 .aha-diff li[data-kind=added] .aha-diffTag{background:color-mix(in srgb,var(--aha-ok) 16%,transparent);color:var(--aha-ok)}
 .aha-diff li[data-kind=removed] .aha-diffTag{background:color-mix(in srgb,var(--aha-bad) 14%,transparent);color:var(--aha-bad)}
+.aha-diffGroup{display:flex;flex-direction:column;gap:4px}
+.aha-diffGroup>b{font-size:${px(14.5)}}
+.aha-diffGroup li:has(>.aha-diffTag){flex-wrap:nowrap}
+.aha-diffGroup li{padding-left:10px;border-left:2px solid var(--aha-border)}
+.aha-diffGroup li[data-kind=added]{border-left-color:var(--aha-ok)}.aha-diffGroup li[data-kind=removed]{border-left-color:var(--aha-bad)}
+.aha-diffNote{flex-basis:100%;color:#b7791f;font-size:${px(13.5)}}
+.aha-proposalNotes{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:${px(14.5)}}
+.aha-proposalNotes li{display:flex;gap:8px;align-items:baseline}
+.aha-proposalNotes li::before{flex:none;width:1em;content:"✓";color:var(--aha-ok)}
+.aha-proposalNotes li[data-kind=weak]{color:#b7791f}.aha-proposalNotes li[data-kind=weak]::before{content:"⚠";color:inherit}
+.aha-courseTime{gap:6px}
+.aha-timeForm{align-items:flex-end;gap:10px}
+.aha-timeForm .aha-label{flex:0 1 200px}
+.aha-timeHint{flex-basis:100%}
 .aha-menuAnchor{position:relative;display:inline-flex}
 .aha-menu{position:absolute;right:0;top:110%;z-index:20;padding:6px;gap:2px;min-width:140px}
 .aha-menu .aha-btn{justify-content:flex-start}
@@ -179,6 +193,7 @@ a.aha-btn{text-decoration:none}
 .aha-lesson input{flex:1;border:1px solid transparent;background:transparent;color:inherit;font:inherit;padding:2px 6px;border-radius:6px}
 .aha-lesson input:focus{border-color:var(--aha-border);outline:none;background:var(--aha-surface)}
 .aha-tag[data-tone=brand]{background:color-mix(in srgb,var(--aha-brand) 14%,transparent);color:var(--aha-brand)}
+.aha-tag[data-tone=warn]{background:color-mix(in srgb,#b7791f 16%,transparent);color:#b7791f}
 .aha-tag[data-tone=ok]{background:color-mix(in srgb,var(--aha-ok) 14%,transparent);color:var(--aha-ok)}
 .aha-unit[data-prerequisite=true]{border-style:dashed}
 .aha-stepper{display:inline-flex;align-items:center;gap:2px;flex:none;color:var(--aha-muted);font-size:${px(13.5)};white-space:nowrap}

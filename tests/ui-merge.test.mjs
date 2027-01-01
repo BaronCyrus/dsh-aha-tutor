@@ -173,7 +173,7 @@ test('让老师整理 runs at once when asked for, and shows the new order and w
   assert.match(shown, /先讲郡县制，再讲分封制。/u)
   assert.match(shown, /调整单元的新顺序：1\. bone01单元、2\. 宗法制/u)
   assert.match(shown, /单元「atwo02单元」 → 宗法制/u)
-  assert.match(shown, /aone01讲 · aone01单元 · 和《bone01讲》讲的是同一个内容/u)
+  assert.match(shown, /删除 · 1 讲aone01讲第 1 单元 · aone01单元 · 和《bone01讲》讲的是同一个内容/u)
   assert.deepEqual(renderer.root.findAll(node => node.props.className === 'aha-unitPart').map(textOf), ['📘 来自《aaaaaa课》', '📘 来自《bbbbbb课》'])
 })
 

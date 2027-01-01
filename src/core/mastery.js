@@ -274,6 +274,18 @@ export function recommendNext(states, { passThreshold = 0.7 } = {}) {
   return { action: 'advance', conceptIds: [], reason: 'on-track' }
 }
 
+// The concepts the learner is weakest on: tried, and below 70% or with a
+// misconception, the weakest first. progress: a course's, which has their
+// states.
+export function weakConcepts(concepts, progress, limit = 8) {
+  return concepts
+    .map(concept => ({ concept, state: progress?.concepts?.[concept.id] }))
+    .filter(({ state }) => state?.attempts > 0 && (state.pKnown < 0.7 || state.misconceptions?.length))
+    .sort((a, b) => a.state.pKnown - b.state.pKnown)
+    .slice(0, limit)
+    .map(({ concept }) => concept)
+}
+
 // Compact projection for prompts: tells the model where the learner stands
 // without leaking the whole event history. The estimate itself, not held
 // below "mastered": it says how deep to teach, which waits for no later day.

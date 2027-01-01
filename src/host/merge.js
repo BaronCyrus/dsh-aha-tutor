@@ -9,8 +9,8 @@ import { flattenLessons, LIMITS, normalizeBlueprint } from '../core/course-model
 import { assertId, newId } from '../core/ids.js'
 import { mergeDecks, mergedCourse, mergeProblem, mergeProgress, movePlan, tidyOutline, tidyUnits } from '../core/merge.js'
 import { cleanSubject, commonSubject, unfiled } from '../core/subjects.js'
-import { readProgress } from './context.js'
 import { generateJson, TutorError } from './generate.js'
+import { readLearned } from './learned.js'
 import { tidyPrompt } from './prompts.js'
 
 // What a course keeps by lesson, unit or concept, whose ids go along.
@@ -146,9 +146,8 @@ export function createMerger({ store, llm, jobs, courses, learner, pictures, now
       const course = await courses.readCourse(courseId)
       if (course.status !== 'ready' || !course.units?.length) throw new TutorError('no-blueprint', 'There is no outline to tidy yet')
       api.progress(0, 0, 'tidy')
-      const progress = await readProgress(store, courseId)
       // A lesson begun, or answered on, has something to lose.
-      const begun = new Set(flattenLessons(course).filter(({ lesson }) => ['learning', 'done'].includes(progress.lessons?.[lesson.id]?.status) || (lesson.concepts ?? []).some(concept => progress.concepts?.[concept.id]?.attempts > 0)).map(({ lesson }) => lesson.id))
+      const begun = new Set((await readLearned(store, course)).learned.keys())
       const kept = new Set((await Promise.all(['sheetsDir', 'quizzesDir', 'unitCardsDir'].map(folder => store.listIds(store.paths[folder](courseId), 'unt')))).flat())
       const tidied = await generateJson(llm, {
         purpose: 'teach',
@@ -163,7 +162,7 @@ export function createMerger({ store, llm, jobs, courses, learner, pictures, now
       })
       const blueprint = normalizeBlueprint({ ...course, units: tidied.units }, { language: course.language })
       blueprint.projects = blueprint.projects.map(project => (blueprint.units.some(unit => unit.id === project.unitId) ? project : { ...project, unitId: blueprint.units.at(-1).id }))
-      const proposal = { instruction: '', tidy: { dropped: tidied.dropped, why: tidied.why }, at: stamp(), blueprint }
+      const proposal = { instruction: '', tidy: { dropped: tidied.dropped, why: tidied.why }, at: stamp(), base: flattenLessons(course).map(row => row.lesson.id), blueprint }
       await store.writeJson(store.paths.proposal(courseId), proposal)
       return { course, proposal }
     }, { key: `blueprint:${courseId}`, meta: { courseId } })

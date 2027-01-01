@@ -3,7 +3,7 @@
 // progress. Every limit here protects the UI and the token budget.
 
 import { partOf } from './course-parts.js'
-import { newId } from './ids.js'
+import { fingerprint, newId } from './ids.js'
 import { normalizeSources, normalizeTerms } from './lesson-sources.js'
 import { normalizePlot } from './plot.js'
 
@@ -586,15 +586,22 @@ export function keepConcepts(before, after) {
   return after
 }
 
+// What a lesson sets out to teach, besides its title.
+const lessonShape = lesson => JSON.stringify([lesson.summary ?? '', lesson.objectives ?? [], lesson.estMinutes ?? 0, (lesson.concepts ?? []).map(concept => concept.name), lesson.depth ?? ''])
+
+// What a board and a set of questions keep of the lesson they were written
+// for, to tell whether that was changed since.
+export const lessonMark = lesson => fingerprint(`${lesson.title}\n${lessonShape(lesson)}`)
+
 // What a revision changes, lesson by lesson: lessons the teacher left alone
-// keep their ids, so anything without a match was added or removed.
+// keep their ids, so anything without a match was added or removed. moved: a
+// changed lesson now in another unit.
 export function blueprintDiff(before, after) {
   const lessonsOf = course => {
     const map = new Map()
     for (const unit of course?.units ?? []) for (const lecture of unit.lectures ?? []) for (const lesson of lecture.lessons ?? []) map.set(lesson.id, { lesson, unit: unit.title, unitId: unit.id })
     return map
   }
-  const shape = lesson => JSON.stringify([lesson.summary ?? '', lesson.objectives ?? [], lesson.estMinutes ?? 0, (lesson.concepts ?? []).map(concept => concept.name), lesson.depth ?? ''])
   const old = lessonsOf(before)
   const next = lessonsOf(after)
   const added = []
@@ -602,11 +609,11 @@ export function blueprintDiff(before, after) {
   const changed = []
   for (const [id, entry] of next) {
     const was = old.get(id)
-    if (!was) added.push({ title: entry.lesson.title, unit: entry.unit })
-    else if (was.lesson.title !== entry.lesson.title) renamed.push({ from: was.lesson.title, to: entry.lesson.title, unit: entry.unit })
-    else if (shape(was.lesson) !== shape(entry.lesson) || was.unitId !== entry.unitId) changed.push({ title: entry.lesson.title, unit: entry.unit })
+    if (!was) added.push({ id, title: entry.lesson.title, unit: entry.unit })
+    else if (was.lesson.title !== entry.lesson.title) renamed.push({ id, from: was.lesson.title, to: entry.lesson.title, unit: entry.unit })
+    else if (lessonShape(was.lesson) !== lessonShape(entry.lesson) || was.unitId !== entry.unitId) changed.push({ id, title: entry.lesson.title, unit: entry.unit, ...(was.unitId === entry.unitId ? {} : { moved: true }) })
   }
-  const removed = [...old].filter(([id]) => !next.has(id)).map(([, entry]) => ({ title: entry.lesson.title, unit: entry.unit }))
+  const removed = [...old].filter(([id]) => !next.has(id)).map(([id, entry]) => ({ id, title: entry.lesson.title, unit: entry.unit }))
   const beforeUnits = new Map((before?.units ?? []).map(unit => [unit.id, unit]))
   const afterUnits = new Set((after?.units ?? []).map(unit => unit.id))
   // The units there were before, in the order they stand in now.
@@ -624,10 +631,6 @@ export function blueprintDiff(before, after) {
     renamed,
     changed,
   }
-}
-
-export function diffIsEmpty(diff) {
-  return !diff.title && !diff.unitsAdded.length && !diff.unitsRemoved.length && !diff.unitsRenamed.length && !diff.unitOrder && !diff.added.length && !diff.removed.length && !diff.renamed.length && !diff.changed.length
 }
 
 export function findLesson(course, lessonId) {

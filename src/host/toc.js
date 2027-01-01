@@ -156,7 +156,7 @@ export function createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit,
           api.signal.throwIfAborted()
           const task = queue.shift()
           try {
-            if (task.unit) newUnits.set(task.unit.id, await writeUnit({ course: working, unit: task.unit, design, signal: api.signal, cap: capOf(task) }))
+            if (task.unit) newUnits.set(task.unit.id, (await writeUnit({ course: working, unit: task.unit, design, signal: api.signal, cap: capOf(task) })).unit)
             else newLessons.push(...await writeSections({ course, design, task, cap: capOf(task), signal: api.signal }))
           } catch (error) {
             if (api.signal.aborted) throw error
@@ -175,7 +175,7 @@ export function createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit,
       const blueprint = normalizeBlueprint({ ...course, units }, { language: course.language })
       const wanted = tasks.flatMap(task => task.sections)
       const left = stillMissing({ ...course, units: blueprint.units }, metas, wanted).length
-      const proposal = { instruction: '', toc: { filled: wanted.length - left, left, ...(failure ? { error: publicCode(failure) } : {}) }, at: stamp(), blueprint }
+      const proposal = { instruction: '', toc: { filled: wanted.length - left, left, ...(failure ? { error: publicCode(failure) } : {}) }, at: stamp(), base: flattenLessons(course).map(row => row.lesson.id), blueprint }
       await store.writeJson(store.paths.proposal(courseId), proposal)
       return { course, proposal }
     }, { key: `blueprint:${courseId}`, meta: { courseId } })

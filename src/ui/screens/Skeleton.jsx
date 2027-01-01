@@ -2,28 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { DESIGN } from '../../core/course-model.js'
 import { fillSkeletonGap } from '../../core/coverage.js'
-import { toDay } from '../../core/planner.js'
-import { courseEstimate, courseMinutes, courseSkeleton, skeletonDiff, skeletonDiffIsEmpty, skeletonOverflow, UNIT_LESSONS, withPrerequisites } from '../../core/syllabus.js'
+import { courseSkeleton, skeletonDiff, skeletonDiffIsEmpty, skeletonOverflow, UNIT_LESSONS, withPrerequisites } from '../../core/syllabus.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
 import { Confirm, DraftMenu, ErrorLine, JobProgress, LessonSources, RowTools } from '../components.jsx'
+import { CourseTime } from '../CourseTime.jsx'
 import { useApp } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
 import { SkeletonGaps } from '../TocCheck.jsx'
 
 const copyOf = course => structuredClone(courseSkeleton(course))
-
-// How long a course will take at the learner's pace, and whether that is
-// later than their deadline. course: with its outline or skeleton as shown.
-export function EstimateLine({ course }) {
-  const { t } = useApp()
-  const deadline = course.settings?.deadline ?? null
-  const estimate = courseEstimate({ minutes: courseMinutes(course), weeklyMinutes: course.settings?.weeklyMinutes, deadline, today: toDay(new Date()) })
-  if (!estimate.minutes) return null
-  return <>
-    <span className="aha-hint">{t('estimateLine', { hours: estimate.hours, weekly: estimate.weekly, weeks: estimate.weeks })}</span>
-    {estimate.late ? <span className="aha-error">{estimate.neededWeekly ? t('estimateLate', { deadline, needed: estimate.neededWeekly }) : t('estimatePast', { deadline })}</span> : null}
-  </>
-}
 
 // A 系统课's skeleton (core/syllabus.js): the units, what each covers and how
 // many lessons it plans, and what the course takes for granted, for the
@@ -124,7 +111,7 @@ export function Skeleton({ course, proposal, job, onChange }) {
         <h2 className="aha-title">{course.emoji} {draft.title}</h2>
         {course.subtitle ? <p className="aha-subtitle">{course.subtitle}</p> : null}
         <span className="aha-hint">{t('skeletonTotal', { lessons, units: units.length })}</span>
-        <EstimateLine course={shown} />
+        <CourseTime course={shown} />
         {over ? <p className="aha-error" role="alert">{t('skeletonOver')}</p> : null}
       </div>
       <div className="aha-row">

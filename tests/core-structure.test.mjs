@@ -7,7 +7,6 @@ import {
   blueprintDiff,
   shortCourseTitle,
   blueprintOutline,
-  diffIsEmpty,
   courseProgress,
   findLesson,
   flattenLessons,
@@ -209,13 +208,12 @@ test('a revision lists added, removed, renamed and changed lessons', () => {
     { id: 'unt_bbbbbb1', title: '二', lectures: [] },
   ] }
   const diff = blueprintDiff(before, after)
-  assert.deepEqual(diff.added, [{ title: '丁', unit: '一' }])
-  assert.deepEqual(diff.removed, [{ title: '戊', unit: '一' }])
-  assert.deepEqual(diff.renamed, [{ from: '乙', to: '乙（改）', unit: '一' }])
-  assert.deepEqual(diff.changed, [{ title: '丙', unit: '一' }])
+  assert.deepEqual(diff.added, [{ id: 'les_bbbbbb1', title: '丁', unit: '一' }])
+  assert.deepEqual(diff.removed, [{ id: 'les_aaaaaa4', title: '戊', unit: '一' }])
+  assert.deepEqual(diff.renamed, [{ id: 'les_aaaaaa2', from: '乙', to: '乙（改）', unit: '一' }])
+  assert.deepEqual(diff.changed, [{ id: 'les_aaaaaa3', title: '丙', unit: '一' }])
   assert.deepEqual([diff.unitsAdded, diff.unitsRemoved, diff.title], [['二'], [], null])
-  assert.equal(diffIsEmpty(diff), false)
-  assert.equal(diffIsEmpty(blueprintDiff(before, before)), true)
+  assert.deepEqual(blueprintDiff(before, before), { title: null, unitsAdded: [], unitsRemoved: [], unitsRenamed: [], unitOrder: null, added: [], removed: [], renamed: [], changed: [] })
 })
 
 test('a revision keeps the ids of the concepts a lesson still teaches', () => {

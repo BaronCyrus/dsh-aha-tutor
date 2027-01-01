@@ -3,6 +3,7 @@
 // the host repairs and normalizes them, so the prompts optimize for teaching
 // quality first and format second.
 
+import { LIMITS } from '../core/course-model.js'
 import { SOURCE_LIMITS } from '../core/lesson-sources.js'
 import { SUBJECTS } from '../core/subjects.js'
 import { vietnameseLetters, writesVietnamese } from '../core/vietnamese.js'
@@ -357,9 +358,23 @@ Return {"title":"…","subtitle":"one line promise of the course","emoji":"…",
   }
 }
 
+// What a change to an outline leaves alone: the lessons the learner has begun,
+// marked "learned" in it (see core/learned.js). beside: what "removed" stands
+// next to in the answer; null when the learner cannot have asked for one to go.
+// refs: new materials have contents to find them in.
+const learnedRules = (beside, { refs = false } = {}) => `"learned" marks the lessons the learner has begun or finished and says how well they know them by now: "well", "partly" (not all of it was asked about yet), "shaky" (they got things wrong; the list "shaky" names what they have yet to get) or "begun" (nothing answered so far). Whatever else changes:
+- These lessons stay exactly as they are. Write each as {"id":"<its id>"} alone${refs ? ', or as {"id":"<its id>","src":["M1.2"]} when the new materials have entries on what it teaches' : ''}, in its place among the others. Never write one out, reword it or merge it into another, and never teach the same again in a new lesson.
+- Where more is wanted than one of them teaches (more depth, a higher level, another goal), leave it and add a new lesson after it that goes on from there: with "deepens":"<its id>", a title that says what is new, in "concepts" only what is new, and in "requires" what it builds on. Where the learner is shaky, make that step a small one.
+- Lessons without "learned" you may change, move, replace or leave out as the change needs.
+- ${beside ? `Take a "learned" lesson out only when the change request itself asks for it to go, and then name its id in "removed", a list beside "${beside}". In any other case "removed" is [].` : 'Never leave a "learned" lesson out.'}`
+
+// Said where an outline grows: one that does not fit has to be written again.
+const OUTLINE_ROOM = `A lecture holds at most ${LIMITS.lessonsPerLecture} lessons and a unit at most ${LIMITS.lecturesPerUnit} lectures: where one would get more, go on in another.`
+
 // materials, sourcing: the course's materials with references, when lessons
-// you add or change should name their pages (see blueprintPrompt).
-export function revisePrompt({ blueprint, instruction, language, materials, sourcing }) {
+// you add or change should name their pages (see blueprintPrompt). learned:
+// whether the learner has begun any of its lessons.
+export function revisePrompt({ blueprint, instruction, language, materials, sourcing, learned = false }) {
   const rules = sourcingRules(sourcing, 'Every lesson you add or change')
   return {
     system: join(PERSONA, `You revise course blueprints precisely as asked, keeping everything else intact. ${languageRule(language)}`, JSON_ONLY),
@@ -367,7 +382,8 @@ export function revisePrompt({ blueprint, instruction, language, materials, sour
       block('current_blueprint', blueprint),
       rules ? block('materials', materials) : '',
       block('change_request', instruction),
-      `Apply the change request and return the complete revised blueprint in the same JSON shape. Keep the "id" field of every unit, lecture, lesson and concept you do not substantially change; new items get no id. Give every lesson you add or change "requires": ${REQUIRES_RULE}${rules ? `\n${rules}\nLessons you keep as they are need neither.` : ''}`,
+      `Apply the change request and return the complete revised blueprint in the same JSON shape. Keep the "id" field of every unit, lecture, lesson and concept you do not substantially change; new items get no id. ${OUTLINE_ROOM} Give every lesson you add or change "requires": ${REQUIRES_RULE}${rules ? `\n${rules}\nLessons you keep as they are need neither.` : ''}`,
+      learned ? learnedRules('units') : '',
     ),
   }
 }
@@ -379,8 +395,9 @@ const ITEM_SHAPE = `Each item is {"kind":"choice|multi|blank|number|short","prom
 const ITEM_FIGURE = 'When a figure makes a question clearer (a shape to measure, a graph to read, a circuit, a diagram to label), give the item "svg": a small diagram following the same rules as the board\'s svg op (viewBox at most 480×320). For the graph of a formula give "plot" instead: an object shaped like the board\'s plot op, without "params". Words inside a figure are plain Unicode such as ω₀ or x², never LaTeX. Most items need no figure.'
 
 // Materials added to a course after it was designed: how the outline should
-// use them. `passages` are excerpts spread across each new material.
-export function materialsRevisePrompt({ blueprint, materials, passages, instruction, language, sourcing }) {
+// use them. `passages` are excerpts spread across each new material. learned:
+// as for revisePrompt.
+export function materialsRevisePrompt({ blueprint, materials, passages, instruction, language, sourcing, learned = false }) {
   const rules = sourcingRules(sourcing, 'Every lesson you add or change, and every lesson the new materials cover,')
   return {
     system: join(PERSONA, `You revise course blueprints to make good use of materials the learner has added, keeping everything else intact. ${languageRule(language)}`, JSON_ONLY),
@@ -389,7 +406,8 @@ export function materialsRevisePrompt({ blueprint, materials, passages, instruct
       block('new_materials', materials),
       block('material_passages', passages),
       block('learner_request', instruction),
-      `The learner added these materials to the course. Revise the blueprint so the course uses them: add lessons, or a unit, for what they cover that the course lacks, placed where the prerequisites allow; take existing lessons deeper where the materials go further; follow any request above. Keep everything else as it is, and remove a lesson only if the materials show it is wrong. Keep the "id" of every unit, lecture, lesson and concept you do not substantially change; new items get no id. Give every new lesson a "depth" and "requires": ${REQUIRES_RULE} Return the complete revised blueprint in the same JSON shape.${rules ? `\n${rules}` : ''}`,
+      `The learner added these materials to the course. Revise the blueprint so the course uses them: add lessons, or a unit, for what they cover that the course lacks, placed where the prerequisites allow; take existing lessons deeper where the materials go further; follow any request above. Keep everything else as it is, and remove a lesson only if the materials show it is wrong. Keep the "id" of every unit, lecture, lesson and concept you do not substantially change; new items get no id. ${OUTLINE_ROOM} Give every new lesson a "depth" and "requires": ${REQUIRES_RULE} Return the complete revised blueprint in the same JSON shape.${rules ? `\n${rules}` : ''}`,
+      learned ? learnedRules(null, { refs: sourcing?.refs }) : '',
     ),
   }
 }
@@ -496,8 +514,9 @@ function unitContentsRule(current) {
 // core/syllabus.js); known: what the learner knows (names); written: the
 // lessons of units written so far, as lines; current: the unit's lessons as
 // they are, and change: what to change, when a unit is rewritten. own:
-// whether `materials` mark what the unit covers.
-export function unitPrompt({ course, skeleton, unitIndex, known, written, cap, current, change, passages, sourcing, materials, own = false, language }) {
+// whether `materials` mark what the unit covers. learned: whether the learner
+// has begun lessons of it, and removable whether one of those may go.
+export function unitPrompt({ course, skeleton, unitIndex, known, written, cap, current, change, passages, sourcing, materials, own = false, learned = false, removable = true, language }) {
   const unit = skeleton.units[unitIndex]
   const rules = [sourcingRules(sourcing, 'Each lesson', 3), own ? unitContentsRule(current) : ''].filter(Boolean).join('\n')
   return {
@@ -512,24 +531,30 @@ export function unitPrompt({ course, skeleton, unitIndex, known, written, cap, c
       change ? block('change_request', change) : '',
       passages ? block('new_material_passages', passages) : '',
       `${current ? 'Rewrite' : 'Write out'} unit ${unitIndex + 1}, "${unit.title}" (marked >> above): ${unit.summary}
-- About ${unit.lessons} lessons and never more than ${cap}, in 1–8 lectures of 1–8 lessons each.${current ? ' Apply the change request and keep everything else as it is: keep the "id" of every lesson you keep, and give new lessons no id.' : ''}${passages ? '\n- The learner added materials for this; the passages above are from them. What is new here comes from what they say, in their terms.' : ''}
+- ${learned ? `It has ${unit.lessons} lessons now. Add only as many as the change needs, and never have more than ${cap} in all` : `About ${unit.lessons} lessons and never more than ${cap}`}, in 1–8 lectures of 1–8 lessons each.${current ? ' Apply the change request and keep everything else as it is: keep the "id" of every lesson you keep, and give new lessons no id.' : ''}${passages ? '\n- The learner added materials for this; the passages above are from them. What is new here comes from what they say, in their terms.' : ''}
 - Teach every key point of this unit: ${unit.points.join(', ')}. Order the lessons so each idea comes after what it builds on. Leave what other units cover to them (the skeleton says what), and build on the units before this one.${unit.prerequisite ? '\n- This unit teaches what the learner said they do not know yet, from the ground up, as far as the rest of the course needs it.' : ''}
 - Each lesson teaches one coherent idea in 20–30 minutes ("estMinutes"), with 1–3 observable objectives ("compute…", "explain why…") and 1–4 "concepts" (short names; use the skeleton's names for its key points).
 - "requires": the ideas, by name, that the lesson builds on without teaching them (0–6). Each must be taught by an earlier lesson (in written_so_far, in an earlier unit of the skeleton, or earlier in this unit) or be something the learner knows (learner_knows). Use the names the lessons that teach them use.
-- "depth": "intuition", "definition", "derivation", "application" or "extension". Over the unit, take every key point at least to "definition" and "application"; give the central results a "derivation" lesson where the subject has one.${rules ? `\n${rules}` : ''}
-
-Return {"lectures":[{"title":"…","summary":"…","lessons":[{${current ? '"id":"<kept lesson id, or leave out>",' : ''}"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"requires":["…"],"estMinutes":25,"depth":"…"${sourcingFields(sourcing)}}]}]}`,
+- "depth": "intuition", "definition", "derivation", "application" or "extension". Over the unit, take every key point at least to "definition" and "application"; give the central results a "derivation" lesson where the subject has one.${rules ? `\n${rules}` : ''}`,
+      learned ? learnedRules(removable ? 'lectures' : null, { refs: !removable && sourcing?.refs }) : '',
+      `Return {"lectures":[{"title":"…","summary":"…","lessons":[{${current ? '"id":"<kept lesson id, or leave out>",' : ''}"title":"…","summary":"…","objectives":["…"],"concepts":["…"],"requires":["…"],"estMinutes":25,"depth":"…"${sourcingFields(sourcing)}}]}]${learned && removable ? ',"removed":[]' : ''}}`,
     ),
   }
 }
 
+// The lessons the learner has begun, where a change is planned unit by unit.
+const LEARNED_ROUTE = 'Lessons marked [learned] are those the learner has begun; where they are marked shaky, the learner has yet to get something in them. These lessons stay as they are whatever the change is. Where it wants more than they teach (more depth, a higher level, another goal), name their unit and say what new lessons after them should add. Leave a unit alone when what it teaches is enough for the change.'
+
 // A change to a large course in words: which units it touches and how, so
-// only those are written again (the rest is kept as it is). materials: the
-// course's materials with references, which new units name as "src".
-export function reviseRoutePrompt({ outline, instruction, language, materials }) {
+// only those are written again (the rest is kept as it is). course: what it is
+// so far. materials: the course's materials with references, which new units
+// name as "src". learned: whether the outline marks lessons the learner has
+// begun.
+export function reviseRoutePrompt({ course, outline, instruction, language, materials, learned = false }) {
   return {
     system: join(PERSONA, `You plan changes to large courses precisely: you touch only the units a change needs. ${languageRule(language)}`, JSON_ONLY),
     user: join(
+      block('course', `${course.title} (${course.level || 'mixed level'}) — ${course.summary ?? ''}`),
       block('course_outline', outline),
       block('materials', materials),
       block('change_request', instruction),
@@ -537,7 +562,8 @@ export function reviseRoutePrompt({ outline, instruction, language, materials })
 - "units": the existing units to rewrite, each {"index":…,"change":"what to change in that unit, concretely, in a sentence or two"}.
 - "add": new units, each {"after":<index of the unit it follows, -1 for the start>,"title":"…","summary":"…","points":["its key ideas"],"lessons":<2–24>${materials ? ',"src":["M1.12"]' : ''}}.${materials ? ` ${unitSourcingRule}` : ''}
 - "remove": indexes of units to drop, only when the change asks for that.
-Touch nothing the change does not need.
+- "course": only when the change gives the course another goal or level, what it is from then on: {"title":"…","subtitle":"one line promise of the course","summary":"2–3 sentences: who it is for, what they will be able to do","level":"beginner|intermediate|advanced"}. Its lessons are written for the learners this describes. In any other case leave it out.
+Touch nothing the change does not need.${learned ? ` ${LEARNED_ROUTE} A unit with such lessons is dropped only when the change request itself asks for that unit, or what it teaches, to go.` : ''}
 
 Return {"units":[{"index":0,"change":"…"}],"add":[],"remove":[]}`,
     ),
@@ -546,8 +572,8 @@ Return {"units":[{"index":0,"change":"…"}],"add":[],"remove":[]}`,
 
 // The same for materials the learner adds to a large course: which units take
 // them up. materials, passages: the new ones; refs: whether they have contents
-// to refer to.
-export function materialsRoutePrompt({ outline, materials, passages, instruction, language, refs = false }) {
+// to refer to. learned: as for reviseRoutePrompt.
+export function materialsRoutePrompt({ outline, materials, passages, instruction, language, refs = false, learned = false }) {
   const src = refs ? ',"src":["M2.1"]' : ''
   return {
     system: join(PERSONA, `You plan changes to large courses precisely: you touch only the units a change needs. ${languageRule(language)}`, JSON_ONLY),
@@ -559,7 +585,7 @@ export function materialsRoutePrompt({ outline, materials, passages, instruction
       `The learner added these materials to the course. Decide which units take them up, unit by unit (units are numbered from 0), following any request above:
 - "units": the existing units that gain a lesson, or go deeper, with what the new materials say, each {"index":…,"change":"what to add or take deeper in that unit and what in the new materials it comes from, concretely, in a sentence or two"${src}}.
 - "add": new units for what the new materials cover and no unit comes near, each {"after":<index of the unit it follows, -1 for the start>,"title":"…","summary":"…","points":["its key ideas"],"lessons":<2–24>${src}}.
-Each thing the materials bring goes to the one unit it fits best. Leave alone what the course teaches already: a unit is not named only because it is on the same topic. When the course teaches all of it, return no units and add none.${refs ? ` ${unitSourcingRule}` : ''}
+Each thing the materials bring goes to the one unit it fits best. Leave alone what the course teaches already: a unit is not named only because it is on the same topic. When the course teaches all of it, return no units and add none.${refs ? ` ${unitSourcingRule}` : ''}${learned ? ` ${LEARNED_ROUTE}` : ''}
 
 Return {"units":[{"index":0,"change":"…"${src}}],"add":[]}`,
     ),

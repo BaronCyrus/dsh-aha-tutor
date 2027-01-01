@@ -3,16 +3,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { contentsTree, entrySource } from '../../core/contents.js'
 import { courseMaterialId } from '../../core/course-material.js'
 import { materialRoom } from '../../core/course-parts.js'
-import { blueprintDiff, diffIsEmpty, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
+import { courseProgress, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
 import { insertInBook } from '../../core/coverage.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
 import { Confirm, DraftMenu, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner, useMaterialTitles } from '../components.jsx'
+import { CourseTime } from '../CourseTime.jsx'
 import { useApp, useJob, useLoad, useOnce } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
+import { OutlineChange } from '../OutlineChange.jsx'
 import { isSystemCourse, prerequisiteGaps } from '../../core/syllabus.js'
 import { TocCheck } from '../TocCheck.jsx'
 import { UnitPart } from '../UnitPart.jsx'
-import { EstimateLine, Skeleton } from './Skeleton.jsx'
+import { Skeleton } from './Skeleton.jsx'
 
 const PACES = [['intensive', 'paceIntensive', 'paceIntensiveHint'], ['balanced', 'paceBalanced', 'paceBalancedHint'], ['relaxed', 'paceRelaxed', 'paceRelaxedHint']]
 const SIZES = [['auto', 'sizeAuto', 'sizeAutoHint'], ['short', 'sizeShort', 'sizeShortHint'], ['standard', 'sizeStandard', 'sizeStandardHint'], ['full', 'sizeFull', 'sizeFullHint'], ['system', 'sizeSystem', 'sizeSystemHint']]
@@ -328,11 +330,14 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   const lessonsFull = lessonCount >= LIMITS.lessons
   // In a 系统课, lessons that build on what nothing before them taught.
   const gaps = useMemo(() => (isSystemCourse(course) ? prerequisiteGaps({ ...course, units }) : {}), [course, units])
-  const minutes = useMemo(() => units.reduce((sum, unit) => sum + unit.lectures.reduce((inner, lecture) => inner + lecture.lessons.reduce((acc, lesson) => acc + (lesson.estMinutes || 15), 0), 0), 0), [units])
-  const diff = useMemo(() => (proposal?.blueprint?.units ? blueprintDiff(course, proposal.blueprint) : null), [course, proposal])
+  const stats = useMemo(() => courseProgress({ units }, progress), [units, progress])
+  // A change the teacher proposed waits for the learner.
+  const waiting = Boolean(proposal?.blueprint?.units)
+  const status = lesson => progress?.lessons?.[lesson.id]?.status ?? 'new'
+  const begun = useMemo(() => units.some(unit => unit.lectures.some(lecture => lecture.lessons.some(lesson => status(lesson) !== 'new'))), [units, progress])
   // A lesson that has been started (or already has a board) has something to lose.
-  const started = lesson => Boolean(lesson.id) && ((progress?.lessons?.[lesson.id]?.status ?? 'new') !== 'new' || boards.includes(lesson.id))
-  const locked = Boolean(diff) || Boolean(reworking)
+  const started = lesson => Boolean(lesson.id) && (status(lesson) !== 'new' || boards.includes(lesson.id))
+  const locked = waiting || Boolean(reworking)
 
   const mapTree = useMemo(() => ({
     title,
@@ -532,21 +537,23 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     </div>
   }
 
-  const askRemove = (text, run) => setRemoving({ text, run })
-  // The lesson that teaches the same as one the teacher would leave out.
-  const sameAs = entry => proposal?.tidy?.dropped.find(({ title: dropped, unit }) => dropped === entry.title && unit === entry.unit)?.same
+  // lessons: those that would go; what was learned in them is said as well.
+  const askRemove = (text, run, lessons = []) => {
+    const count = lessons.filter(lesson => status(lesson) !== 'new').length
+    setRemoving({ text, run, detail: count ? t('confirmRemoveBegun', { count }) : null })
+  }
 
   return <div className="aha-page">
     <div className="aha-spread">
-      <div className="aha-col" style={{ gap: 4, flex: 1 }}>
+      <div className="aha-col" style={{ gap: 4, flex: 1, minWidth: 'min(260px, 100%)' }}>
         <span className="aha-hint">{ready ? t('editOutline') : t('blueprintTitle')}</span>
         <div className="aha-row" style={{ flexWrap: 'nowrap' }}>
           <span style={{ fontSize: 28 }}>{course.emoji}</span>
           <input className="aha-input aha-title" style={{ border: 'none', padding: '2px 4px' }} value={title} disabled={locked} onChange={event => { setTitle(event.currentTarget.value); setDirty(true) }} />
         </div>
         {course.subtitle ? <p className="aha-subtitle">{course.subtitle}</p> : null}
-        <p className="aha-hint">{t('lessonsCount', { done: 0, total: lessonCount })} · {t('minutesLeft', { minutes })}</p>
-        <EstimateLine course={{ ...course, units }} />
+        <p className="aha-hint">{t('lessonsCount', stats)} · {t('minutesLeft', { minutes: stats.minutesLeft })}</p>
+        <CourseTime course={{ ...course, units }} progress={progress} />
         {over ? <p className="aha-error" role="alert">{t('outlineOver')}</p> : null}
       </div>
       <div className="aha-row">
@@ -559,33 +566,8 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     </div>
     {course.summary ? <p>{course.summary}</p> : null}
 
-    {diff ? <section className="aha-card aha-proposal">
-      <div className="aha-col" style={{ gap: 2 }}>
-        <b>{t('proposalTitle')}</b>
-        {proposal.materials?.length ? <span className="aha-hint">{t('proposalMaterials', { titles: proposal.materials.map(item => `《${item.title}》`).join('') })}</span> : null}
-        {proposal.toc ? <span className="aha-hint">{t('tocProposal', { count: proposal.toc.filled })}</span> : null}
-        {proposal.toc?.left ? <span className="aha-tocWarn">{t('tocProposalLeft', { count: proposal.toc.left })}</span> : null}
-        {proposal.toc?.error ? <ErrorLine error={{ code: proposal.toc.error }} /> : null}
-        {proposal.instruction ? <span className="aha-hint">“{proposal.instruction}”</span> : null}
-        {proposal.tidy?.why ? <span className="aha-hint">{proposal.tidy.why}</span> : null}
-      </div>
-      {diffIsEmpty(diff) ? <p className="aha-hint">{t('proposalNoChange')}</p> : <ul className="aha-diff">
-        {diff.title ? <li data-kind="renamed"><span className="aha-diffTag">{t('diffRenamed')}</span>{diff.title.from} → {diff.title.to}</li> : null}
-        {diff.unitOrder ? <li data-kind="changed"><span className="aha-diffTag">{t('diffMoved')}</span>{t('diffOrder', { units: diff.unitOrder.map((unitTitle, index) => `${index + 1}. ${unitTitle}`).join(t('listJoin')) })}</li> : null}
-        {diff.unitsRenamed.map((entry, index) => <li key={`un${index}`} data-kind="renamed"><span className="aha-diffTag">{t('diffRenamed')}</span>{t('diffUnit', { title: entry.from })} → {entry.to}</li>)}
-        {diff.unitsAdded.map((unitTitle, index) => <li key={`ua${index}`} data-kind="added"><span className="aha-diffTag">{t('diffAdded')}</span>{t('diffUnit', { title: unitTitle })}</li>)}
-        {diff.unitsRemoved.map((unitTitle, index) => <li key={`ur${index}`} data-kind="removed"><span className="aha-diffTag">{t('diffRemoved')}</span>{t('diffUnit', { title: unitTitle })}</li>)}
-        {diff.added.map((entry, index) => <li key={`a${index}`} data-kind="added"><span className="aha-diffTag">{t('diffAdded')}</span>{entry.title}<span className="aha-hint"> · {entry.unit}</span></li>)}
-        {diff.removed.map((entry, index) => <li key={`r${index}`} data-kind="removed"><span className="aha-diffTag">{t('diffRemoved')}</span>{entry.title}<span className="aha-hint"> · {entry.unit}{sameAs(entry) ? ` · ${t('tidyDropped', { title: sameAs(entry) })}` : ''}</span></li>)}
-        {diff.renamed.map((entry, index) => <li key={`n${index}`} data-kind="renamed"><span className="aha-diffTag">{t('diffRenamed')}</span>{entry.from} → {entry.to}</li>)}
-        {diff.changed.map((entry, index) => <li key={`c${index}`} data-kind="changed"><span className="aha-diffTag">{t('diffChanged')}</span>{entry.title}<span className="aha-hint"> · {entry.unit}</span></li>)}
-      </ul>}
-      <div className="aha-row">
-        <button type="button" className="aha-btn" data-kind="primary" onClick={() => settle('course/proposal-apply', t('proposalApplied'))}>{t('applyProposal')}</button>
-        <button type="button" className="aha-btn" onClick={() => settle('course/proposal-discard')}>{t('discardProposal')}</button>
-      </div>
-    </section> : <>
-      <p className="aha-hint">{t('blueprintHint')}</p>
+    {waiting ? <OutlineChange course={course} proposal={proposal} progress={progress} boards={boards} onApply={() => settle('course/proposal-apply', t('proposalApplied'))} onDiscard={() => settle('course/proposal-discard')} /> : <>
+      <p className="aha-hint">{t('blueprintHint')}{begun ? `${t('sentenceJoin')}${t('reviseLearnedHint')}` : ''}</p>
       <form className="aha-row" onSubmit={revise}>
         <input className="aha-input" style={{ flex: '1 1 260px', width: 'auto' }} value={instruction} placeholder={t('revisePlaceholder')} onChange={event => setInstruction(event.currentTarget.value)} aria-label={t('reviseLabel')} />
         <button type="submit" className="aha-btn" disabled={!instruction.trim() || locked}>{t('revise')}</button>
@@ -596,7 +578,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       {adding ? <AddMaterials course={course} job={job} onClose={() => setAdding(false)} onDone={() => { setAdding(false); onChange() }} /> : null}
     </>}
     <ErrorLine error={error ?? job.error ?? rework.error ?? bridge.error ?? sectionJob.error} />
-    {!diff && toc.value?.materials.length ? <TocCheck course={course} units={units} skips={skips} materials={toc.value.materials} startOpen={checking} writing={writing} locked={locked} full={lessonsFull} onLesson={lessonOn} onFill={fill} onSkip={skipSections} /> : null}
+    {!waiting && toc.value?.materials.length ? <TocCheck course={course} units={units} skips={skips} materials={toc.value.materials} startOpen={checking} writing={writing} locked={locked} full={lessonsFull} onLesson={lessonOn} onFill={fill} onSkip={skipSections} /> : null}
 
     <div className="aha-viewToggle" role="group" aria-label={t('outlineView')}>
       <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>{t('viewList')}</button>
@@ -609,19 +591,19 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
           <span className="aha-tag">{t('unitN', { n: unitIndex + 1 })}</span>
           {unit.prerequisite ? <span className="aha-tag" data-tone="brand">{t('prerequisiteTag')}</span> : null}
           <input value={unit.title} onChange={event => { const value = event.currentTarget.value; edit(next => { next[unitIndex].title = value }) }} />
-          <RowTools onUp={() => edit(next => { next.splice(0, next.length, ...moveIn(next, unitIndex, -1)) })} onDown={() => edit(next => { next.splice(0, next.length, ...moveIn(next, unitIndex, 1)) })} onRemove={() => askRemove(t('confirmRemoveUnit', { title: unit.title }), () => edit(next => { next.splice(unitIndex, 1) }))} />
+          <RowTools onUp={() => edit(next => { next.splice(0, next.length, ...moveIn(next, unitIndex, -1)) })} onDown={() => edit(next => { next.splice(0, next.length, ...moveIn(next, unitIndex, 1)) })} onRemove={() => askRemove(t('confirmRemoveUnit', { title: unit.title }), () => edit(next => { next.splice(unitIndex, 1) }), unit.lectures.flatMap(lecture => lecture.lessons))} />
         </div>
         {unit.lectures.map((lecture, lectureIndex) => <div key={lecture.id ?? lectureIndex} className="aha-lecture">
           <div className="aha-lesson" style={{ fontWeight: 600 }}>
             <span className="aha-hint">{t('lectureN', { n: lectureIndex + 1 })}</span>
             <input value={lecture.title} onChange={event => { const value = event.currentTarget.value; edit(next => { next[unitIndex].lectures[lectureIndex].title = value }) }} />
-            <RowTools onUp={() => edit(next => { const list = next[unitIndex].lectures; list.splice(0, list.length, ...moveIn(list, lectureIndex, -1)) })} onDown={() => edit(next => { const list = next[unitIndex].lectures; list.splice(0, list.length, ...moveIn(list, lectureIndex, 1)) })} onRemove={() => askRemove(t('confirmRemoveLecture', { title: lecture.title }), () => edit(next => { next[unitIndex].lectures.splice(lectureIndex, 1) }))} />
+            <RowTools onUp={() => edit(next => { const list = next[unitIndex].lectures; list.splice(0, list.length, ...moveIn(list, lectureIndex, -1)) })} onDown={() => edit(next => { const list = next[unitIndex].lectures; list.splice(0, list.length, ...moveIn(list, lectureIndex, 1)) })} onRemove={() => askRemove(t('confirmRemoveLecture', { title: lecture.title }), () => edit(next => { next[unitIndex].lectures.splice(lectureIndex, 1) }), lecture.lessons)} />
           </div>
           {lecture.lessons.map((lesson, lessonIndex) => {
             const key = `${unitIndex}.${lectureIndex}.${lessonIndex}`
             const remove = () => edit(next => { next[unitIndex].lectures[lectureIndex].lessons.splice(lessonIndex, 1) })
             return <div key={lesson.id ?? lessonIndex} className="aha-lesson" data-path={`u${key}`} data-flash={flash === `u${key}` ? 'true' : undefined}>
-              <span className="aha-dot" />
+              <span className="aha-dot" data-state={status(lesson)} />
               <span className="aha-lessonName">
                 <input value={lesson.title} title={lesson.summary} onChange={event => { const value = event.currentTarget.value; edit(next => { next[unitIndex].lectures[lectureIndex].lessons[lessonIndex].title = value }) }} />
                 <LessonSources sources={(lesson.sources ?? []).filter(source => course.materialIds?.includes(source.materialId))} />
@@ -659,7 +641,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       <h3 className="aha-cardTitle">{t('projects')}</h3>
       <div className="aha-grid">{course.projects.map(project => <div key={project.id} className="aha-card"><b>{project.title}</b><p className="aha-hint">{project.brief}</p></div>)}</div>
     </section> : null}
-    {removing ? <Confirm danger text={removing.text} onConfirm={() => { removing.run(); setRemoving(null) }} onCancel={() => setRemoving(null)} /> : null}
+    {removing ? <Confirm danger text={removing.text} detail={removing.detail} onConfirm={() => { removing.run(); setRemoving(null) }} onCancel={() => setRemoving(null)} /> : null}
   </div>
 }
 

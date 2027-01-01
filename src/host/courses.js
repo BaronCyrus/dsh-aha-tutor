@@ -18,6 +18,7 @@ import {
   keepConcepts,
   LIMITS,
   lessonContext,
+  lessonMark,
   nextLesson,
   normalizeBlueprint,
   normalizeLesson,
@@ -30,9 +31,10 @@ import {
   overflowProblem,
   text,
 } from '../core/course-model.js'
-import { materialRoom, materialsFor } from '../core/course-parts.js'
+import { isBrought, materialRoom, materialsFor } from '../core/course-parts.js'
 import { unitSources } from '../core/coverage.js'
 import { assertId, newId } from '../core/ids.js'
+import { learnedNote, learnedSummary, markLearned, readChange, settleOutline } from '../core/learned.js'
 import { extractJson } from '../core/json-extract.js'
 import { bindBlueprint, bindSkeleton, keepSources, lessonQuery, sourceIndex, sourceRefs, sourcesOf, stripSources } from '../core/lesson-sources.js'
 import { daysBetween, toDay } from '../core/planner.js'
@@ -48,6 +50,7 @@ import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPa
 import { createFiling } from './filing.js'
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
+import { readLearned } from './learned.js'
 import { createMistakes } from './mistakes.js'
 import { createPictures } from './pictures.js'
 import { blueprintPrompt, bridgeLessonPrompt, detectLanguage, materialsRevisePrompt, materialsRoutePrompt, practicePrompt, projectsPrompt, questionnairePrompt, requiresPrompt, revisePrompt, reviseRoutePrompt, reworkPrompt, skeletonPrompt, skeletonRevisePrompt, unitPrompt } from './prompts.js'
@@ -200,7 +203,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       // The mistake book as the course page lists it.
       mistakes: course.status === 'ready' ? await mistakes.list(course) : [],
       intake,
-      proposal,
+      proposal: proposal?.blueprint?.units ? await asOfNow(course, proposal) : proposal,
       jobs: {
         questions: jobs.running(`questions:${courseId}`),
         blueprint: jobs.running(`blueprint:${courseId}`),
@@ -213,6 +216,14 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         cards: await cardsReady(course),
       },
     }
+  }
+
+  // A proposed change to an outline as it would be applied now (see
+  // core/learned.js settleOutline). learned: what the learner has begun of the
+  // course and has yet to get, for the preview.
+  async function asOfNow(course, proposal) {
+    const { progress, learned } = await readLearned(store, course)
+    return { ...proposal, blueprint: settleOutline(course, proposal, learned), learned: learnedSummary(progress, learned) }
   }
 
   // Each unit's flashcard deck at a glance, how many cards the whole-course
@@ -506,7 +517,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
           api.signal.throwIfAborted()
           const unit = queue.shift()
           try {
-            const written = await writeUnit({ course: await readCourse(courseId), unit, design, signal: api.signal })
+            const { unit: written } = await writeUnit({ course: await readCourse(courseId), unit, design, signal: api.signal })
             saving = saving.then(async () => {
               const current = await readCourse(courseId)
               const order = current.skeleton.units.map(entry => entry.id)
@@ -537,8 +548,11 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
   // change, for a revision. design: the materials (see designFrom): the
   // chapters the unit covers are shown with their whole contents. cap: the
   // most lessons it may have. passages: from materials that join the course
-  // with the change. Returns the normalized unit, with the skeleton unit's id.
-  async function writeUnit({ course, unit, design, signal, current, change, passages, cap }) {
+  // with the change. was: the unit as it is, whose lessons the learner has
+  // begun (learned) stay; removable: whether the change can ask for one of
+  // them to go. Returns { unit, removed, deeper }: the normalized unit, with
+  // the skeleton unit's id, and for a unit rewritten what readChange says.
+  async function writeUnit({ course, unit, design, signal, current, change, passages, cap, was, learned = new Map(), removable = true }) {
     const skeleton = { units: course.skeleton?.units?.length ? course.skeleton.units : skeletonOf(course).units }
     const unitIndex = skeleton.units.findIndex(entry => entry.id === unit.id)
     const most = cap ?? unitLessonCap(course, unit.id)
@@ -546,21 +560,24 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     const own = (unit.sources ?? []).filter(source => design.materials.some(({ meta }) => meta.id === source.materialId && meta.outline?.entries?.length))
     const materials = own.length ? materialsSummary(design.materials, { refs: true, own }) : design.summary
     const listed = new Set([...design.listed, ...(own.length ? mentionedPages(materials) : []), ...mentionedPages(passages)])
+    const begun = Boolean(was) && flattenLessons({ units: [was] }).some(({ lesson }) => learned.has(lesson.id))
     return generateJson(llm, {
       purpose: 'teach',
-      prompt: unitPrompt({ course, skeleton, unitIndex, known, written: writtenBefore(course, unit.id), cap: most, current, change, passages, sourcing: design.plan, materials, own: own.length > 0, language: course.language }),
+      prompt: unitPrompt({ course, skeleton, unitIndex, known, written: writtenBefore(course, unit.id), cap: most, current, change, passages, sourcing: design.plan, materials, own: own.length > 0, learned: begun, removable, language: course.language }),
       maxTokens: 12000,
       whole: true,
       signal,
-      normalize: raw => {
-        const shaped = [{ id: unit.id, title: unit.title, summary: unit.summary, objectives: unit.objectives, prerequisite: unit.prerequisite === true, lectures: Array.isArray(raw?.lectures) ? raw.lectures : [] }]
+      normalize: (raw, { last = false } = {}) => {
+        const said = { id: unit.id, title: unit.title, summary: unit.summary, objectives: unit.objectives, prerequisite: unit.prerequisite === true, lectures: Array.isArray(raw?.lectures) ? raw.lectures : [] }
+        const read = was ? readChange({ units: [said], removed: raw?.removed }, [was], learned, { last, removable, language: course.language }) : { units: [said], removed: [], deeper: {} }
+        const shaped = read.units
         const overflow = outlineOverflow(shaped)
         if (overflow?.crowded?.length) throw new Error(overflowProblem(overflow))
         const lessons = shaped[0].lectures.reduce((sum, lecture) => sum + (Array.isArray(lecture?.lessons) ? lecture.lessons.length : 0), 0)
         if (!lessons) throw new Error('No lessons came back: write the unit\'s lectures and lessons.')
         if (lessons > most) throw new Error(`The unit has ${lessons} lessons; write it in at most ${most}.`)
         const written = scrubBlueprint(normalizeBlueprint(bindBlueprint({ units: shaped }, design.index), { language: course.language }), listed)
-        return written.units[0]
+        return { unit: written.units[0], removed: read.removed, deeper: read.deeper }
       },
     })
   }
@@ -581,15 +598,17 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
   // a proposal, as for any revision.
   async function reviseByUnits(api, course, request, added = []) {
     api.progress(0, 0, 'blueprint')
-    const outline = course.units.map((unit, index) => `${index}: ${unit.title}${unit.prerequisite ? ' (prerequisites)' : ''} — ${unit.lectures.flatMap(lecture => lecture.lessons).map(lesson => lesson.title).join('; ')}`).join('\n')
+    const { learned } = await readLearned(store, course)
+    const begun = learned.size > 0
+    const outline = course.units.map((unit, index) => `${index}: ${unit.title}${unit.prerequisite ? ' (prerequisites)' : ''} — ${unit.lectures.flatMap(lecture => lecture.lessons).map(lesson => `${lesson.title}${learnedNote(learned, lesson)}`).join('; ')}`).join('\n')
     const known = await readMaterials(store, course.materialIds ?? [])
     let design = designFrom([...known, ...added], course.language)
     const { refs } = sourcing(added, course.language)
     const route = await generateJson(llm, {
       purpose: 'teach',
       prompt: added.length
-        ? materialsRoutePrompt({ outline, materials: materialsSummary(added, { refs, offset: known.length }), passages: excerptsOf(added), instruction: request, language: course.language, refs })
-        : reviseRoutePrompt({ outline, instruction: request, language: course.language, materials: design.summary }),
+        ? materialsRoutePrompt({ outline, materials: materialsSummary(added, { refs, offset: known.length }), passages: excerptsOf(added), instruction: request, language: course.language, refs, learned: begun })
+        : reviseRoutePrompt({ course, outline, instruction: request, language: course.language, materials: design.summary, learned: begun }),
       images: added.length && llm.supportsImages?.('teach') ? await materialImages(store, added) : undefined,
       maxTokens: 3000,
       signal: api.signal,
@@ -617,13 +636,19 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     })
     const rewrite = new Map(route.units.filter(entry => !removed.has(entry.index)).map(entry => [course.units[entry.index].id, entry.change]))
     const fresh = new Set(route.add.map(entry => entry.unit.id))
-    const working = { ...course, skeleton: { units: planned }, units: course.units.filter((unit, index) => !removed.has(index)) }
+    // What the course is from now on, when that changes: its units and lessons
+    // are written for the learners it names.
+    const working = { ...course, ...(added.length ? {} : route.course), skeleton: { units: planned }, units: course.units.filter((unit, index) => !removed.has(index)) }
     // Pages the units name already stay as they are.
     for (const page of mentionedPages(JSON.stringify(stripSources(course.units)))) design.listed.add(page)
     const targets = planned.filter(unit => rewrite.has(unit.id) || fresh.has(unit.id))
     let done = 0
     api.progress(done, targets.length, 'blueprint')
     const rewritten = new Map()
+    // The lessons begun that go, with a unit or out of one, and those the new
+    // ones go on from.
+    const left = [...removed].flatMap(index => flattenLessons({ units: [course.units[index]] })).map(({ lesson }) => lesson.id).filter(id => learned.has(id))
+    const deeper = {}
     const queue = [...targets]
     const room = LIMITS.lecturesPerUnit * LIMITS.lessonsPerLecture
     const worker = async () => {
@@ -633,24 +658,38 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
         const existing = working.units.find(entry => entry.id === unit.id)
         const others = working.units.filter(entry => entry.id !== unit.id).reduce((sum, entry) => sum + entry.lectures.reduce((count, lecture) => count + lecture.lessons.length, 0), 0) + planned.filter(entry => fresh.has(entry.id) && entry.id !== unit.id).reduce((sum, entry) => sum + entry.lessons, 0)
         const cap = existing ? Math.max(1, Math.min(room, LIMITS.lessons - others)) : undefined
-        const current = existing ? JSON.stringify(stripSources([existing])[0].lectures.map(lecture => ({ title: lecture.title, lessons: lecture.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, concepts: lesson.concepts.map(concept => concept.name), requires: lesson.requires ?? [], estMinutes: lesson.estMinutes, depth: lesson.depth })) }))) : undefined
+        const current = existing ? JSON.stringify(markLearned(stripSources([existing]), learned)[0].lectures.map(lecture => ({ title: lecture.title, lessons: lecture.lessons.map(lesson => ({ id: lesson.id, title: lesson.title, summary: lesson.summary, objectives: lesson.objectives, concepts: lesson.concepts.map(concept => concept.name), requires: lesson.requires ?? [], estMinutes: lesson.estMinutes, depth: lesson.depth, learned: lesson.learned, shaky: lesson.shaky })) }))) : undefined
         const change = rewrite.get(unit.id)
         const passages = added.length ? materialPassages(added, { query: [change, unit.title, unit.summary, ...unit.points].filter(Boolean).join('\n'), maxChars: 6000, sources: unit.sources }).text : ''
-        rewritten.set(unit.id, await writeUnit({ course: working, unit, design, signal: api.signal, current, change, passages, cap }))
+        const written = await writeUnit({ course: working, unit, design, signal: api.signal, current, change, passages, cap, was: existing, learned, removable: !added.length })
+        rewritten.set(unit.id, written.unit)
+        left.push(...written.removed)
+        Object.assign(deeper, written.deeper)
         done += 1
         api.progress(done, targets.length, 'blueprint')
       }
     }
     await Promise.all(Array.from({ length: Math.max(1, Math.min(UNIT_WORKERS, queue.length)) }, worker))
     const units = planned.map(unit => rewritten.get(unit.id) ?? working.units.find(entry => entry.id === unit.id)).filter(Boolean)
-    const blueprint = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units, projects: course.projects, ...(isSystemCourse(course) ? { scope: 'system', assumed: course.assumed ?? [] } : {}) }
+    const blueprint = { title: working.title, subtitle: working.subtitle, emoji: course.emoji, summary: working.summary, level: working.level, units, projects: course.projects, ...(isSystemCourse(course) ? { scope: 'system', assumed: course.assumed ?? [] } : {}) }
     const overflow = outlineOverflow(units)
     if (overflow?.total) throw new TutorError('outline-too-big', 'The change would make the course bigger than a course can be')
-    const revised = keepConcepts(course, keepSources(course, normalizeBlueprint(blueprint, { language: course.language })))
-    revised.projects = revised.projects.map(project => ({ ...project, unitId: revised.units.some(unit => unit.id === project.unitId) ? project.unitId : revised.units[revised.units.length - 1].id }))
-    const proposal = { instruction: request, ...(added.length ? { materials: added.map(({ meta }) => ({ id: meta.id, title: meta.title })) } : {}), at: stamp(), blueprint: revised }
-    await store.writeJson(store.paths.proposal(course.id), proposal)
+    const proposal = await propose(course, { instruction: request, ...(added.length ? { materials: added.map(({ meta }) => ({ id: meta.id, title: meta.title })) } : {}), blueprint: normalizeBlueprint(blueprint, { language: course.language }) }, { learned, removed: left, deeper })
     return { course, proposal }
+  }
+
+  // Keeps a change a model made to an outline, for the learner to look over
+  // and apply. What it left as it was has the pages and the concept ids it
+  // had, and the lessons begun (learned) are as they were. removed, deeper: as
+  // readChange says.
+  async function propose(course, { blueprint, ...rest }, { learned, removed = [], deeper = {} }) {
+    const base = flattenLessons(course).map(({ lesson }) => lesson.id)
+    const next = settleOutline(course, { blueprint: keepConcepts(course, keepSources(course, blueprint)), base, removed }, learned)
+    const there = new Set(flattenLessons(next).map(({ lesson }) => lesson.id))
+    next.projects = next.projects.map(project => ({ ...project, unitId: next.units.some(unit => unit.id === project.unitId) ? project.unitId : next.units.at(-1).id }))
+    const proposal = { ...rest, at: stamp(), base, removed, deeper: Object.fromEntries(Object.entries(deeper).filter(([id]) => there.has(id))), blueprint: next }
+    await store.writeJson(store.paths.proposal(course.id), proposal)
+    return proposal
   }
 
   // 补一讲: a lesson that teaches an idea a lesson builds on and nothing
@@ -722,27 +761,38 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const course = await readCourse(courseId)
       if (!course.units?.length || course.status === 'skeleton') throw new TutorError('no-blueprint', 'There is no blueprint to revise yet')
       if (isSystemCourse(course) || flattenLessons(course).length > LARGE_COURSE) return reviseByUnits(api, course, request)
-      const current = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units: stripSources(course.units), projects: course.projects }
+      const { learned } = await readLearned(store, course)
+      const current = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units: markLearned(stripSources(course.units), learned), projects: course.projects }
       const materials = await readMaterials(store, course.materialIds ?? [])
       const plan = sourcing(materials, course.language)
       const index = sourceIndex(materials)
       api.progress(0, 0, 'blueprint')
       const summaryText = materialsSummary(materials, { refs: plan.refs })
       const listed = new Set([...mentionedPages(summaryText), ...mentionedPages(JSON.stringify(current))])
-      const revised = keepConcepts(course, keepSources(course, await generateJson(llm, {
+      const { blueprint, removed, deeper } = await generateJson(llm, {
         purpose: 'teach',
-        prompt: revisePrompt({ blueprint: current, instruction: request, language: course.language, materials: summaryText, sourcing: plan }),
+        prompt: revisePrompt({ blueprint: current, instruction: request, language: course.language, materials: summaryText, sourcing: plan, learned: learned.size > 0 }),
         maxTokens: 16000,
         whole: true,
         signal: api.signal,
         onText: streamCounter('"estMinutes"', count => api.progress(count, 0, 'blueprint')),
-        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: true }), index), { language: course.language })), listed),
-      })))
+        normalize: readRevision(course, { learned, index, listed }),
+      })
       // A revision is only proposed: the learner sees what changes first.
-      const proposal = { instruction: request, at: stamp(), blueprint: revised }
-      await store.writeJson(store.paths.proposal(courseId), proposal)
-      return { course, proposal }
+      return { course, proposal: await propose(course, { instruction: request, blueprint }, { learned, removed, deeper }) }
     }, { key: `blueprint:${courseId}`, meta: { courseId } })
+  }
+
+  // Reads the whole outline of a course as a model changed it (for
+  // generateJson): { blueprint, removed, deeper }, see readChange. What else it
+  // says of the course it may leave out as well (its level, its projects), and
+  // that stays. index, listed: the references and pages it may name.
+  const readRevision = (course, { learned, index, listed, removable = true }) => (raw, { last = false } = {}) => {
+    const { units, removed, deeper } = readChange(raw, course.units, learned, { last, removable, language: course.language })
+    const kept = Object.fromEntries(['title', 'subtitle', 'emoji', 'summary', 'level'].map(key => [key, text(raw?.[key]) ? raw[key] : course[key]]))
+    const said = { ...raw, ...kept, projects: Array.isArray(raw?.projects) ? raw.projects : course.projects ?? [] }
+    const outline = checkedOutline({ ...said, units }, { revising: true })
+    return { blueprint: scrubBlueprint(attachProjectUnits(said, normalizeBlueprint(bindBlueprint(outline, index), { language: course.language })), listed), removed, deeper }
   }
 
   // Materials added after the course was designed: the teacher proposes how
@@ -766,7 +816,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const added = await readMaterials(store, fresh)
       if (!added.length) throw new TutorError('not-found', 'These materials cannot be added')
       if (isSystemCourse(course) || flattenLessons(course).length > LARGE_COURSE) return reviseByUnits(api, course, request, added)
-      const current = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units: stripSources(course.units), projects: course.projects }
+      const { learned } = await readLearned(store, course)
+      const current = { title: course.title, subtitle: course.subtitle, emoji: course.emoji, summary: course.summary, level: course.level, units: markLearned(stripSources(course.units), learned), projects: course.projects }
       // The new materials are numbered after the course's own, as they will
       // be once the proposal is applied.
       const before = await readMaterials(store, known)
@@ -776,19 +827,17 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       api.progress(0, 0, 'blueprint')
       const summaryText = materialsSummary(added, { refs: plan.refs, offset: before.length })
       const listed = new Set([...mentionedPages(summaryText), ...mentionedPages(passages), ...mentionedPages(JSON.stringify(current))])
-      const revised = keepConcepts(course, keepSources(course, await generateJson(llm, {
+      const { blueprint, removed, deeper } = await generateJson(llm, {
         purpose: 'teach',
-        prompt: materialsRevisePrompt({ blueprint: current, materials: summaryText, passages, instruction: request, language: course.language, sourcing: plan }),
+        prompt: materialsRevisePrompt({ blueprint: current, materials: summaryText, passages, instruction: request, language: course.language, sourcing: plan, learned: learned.size > 0 }),
         images: llm.supportsImages?.('teach') ? await materialImages(store, added) : undefined,
         maxTokens: 16000,
         whole: true,
         signal: api.signal,
         onText: streamCounter('"estMinutes"', count => api.progress(count, 0, 'blueprint')),
-        normalize: raw => scrubBlueprint(attachProjectUnits(raw, normalizeBlueprint(bindBlueprint(checkedOutline(raw, { revising: true }), index), { language: course.language })), listed),
-      })))
-      const proposal = { instruction: request, materials: added.map(item => ({ id: item.meta.id, title: item.meta.title })), at: stamp(), blueprint: revised }
-      await store.writeJson(store.paths.proposal(courseId), proposal)
-      return { course, proposal }
+        normalize: readRevision(course, { learned, index, listed, removable: false }),
+      })
+      return { course, proposal: await propose(course, { instruction: request, materials: added.map(item => ({ id: item.meta.id, title: item.meta.title })), blueprint }, { learned, removed, deeper }) }
     }, { key: `blueprint:${courseId}`, meta: { courseId } })
   }
 
@@ -803,14 +852,36 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       return { course: next }
     }
     if (!proposal?.blueprint?.units) throw new TutorError('no-proposal', 'There is no proposed change')
-    // Lessons the revision kept have the same ids, so their progress stays;
-    // materials it was made from join those of the course, all of which stay.
+    // Lessons the revision kept have the same ids, so their progress stays,
+    // and those begun are as they are by now; materials it was made from join
+    // those of the course, all of which stay.
+    const { blueprint } = await asOfNow(course, proposal)
     const known = course.materialIds ?? []
     const materialIds = [...known, ...(proposal.materials ?? []).map(item => item.id).filter(id => !known.includes(id)).slice(0, materialRoom(course, COURSE_MATERIALS))]
-    const next = { ...course, ...proposal.blueprint, language: course.language, status: course.status === 'ready' ? 'ready' : 'blueprint', ...(materialIds.length ? { materialIds } : {}) }
+    const next = { ...course, ...blueprint, language: course.language, status: course.status === 'ready' ? 'ready' : 'blueprint', ...(materialIds.length ? { materialIds } : {}) }
+    await markWritten(course, next)
     await saveCourse(next)
     await store.removeDir(store.paths.proposal(courseId))
     return { course: next }
+  }
+
+  // Boards and practice sets from before they kept a mark of their lesson get
+  // it once the lesson changes: that of the lesson as it was. They then count
+  // as written for another one, as any would (see boardNow in lessons.js).
+  // byHand: the learner edited the outline themselves. A title or a depth they
+  // change there takes nothing from a lesson that came with its board.
+  async function markWritten(course, next, { byHand = false } = {}) {
+    const marks = new Map(flattenLessons(next).map(({ lesson }) => [lesson.id, lessonMark(lesson)]))
+    for (const { unit, lesson } of flattenLessons(course)) {
+      const mark = lessonMark(lesson)
+      if ((marks.get(lesson.id) ?? mark) === mark || (byHand && isBrought(course, unit))) continue
+      for (const path of [store.paths.board(course.id, lesson.id), store.paths.practice(course.id, lesson.id)]) {
+        const unmarked = value => value && value.lessonMark === undefined
+        if (!unmarked(await store.readJson(path, null))) continue
+        // One that was removed or written again meanwhile is left as it is.
+        await store.updateJson(path, null, value => { if (!unmarked(value)) throw new Error('changed meanwhile'); return { ...value, lessonMark: mark } }).catch(() => undefined)
+      }
+    }
   }
 
   async function discardProposal({ courseId }) {
@@ -858,6 +929,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     const normalized = normalizeBlueprint({ ...blueprint, projects: blueprint?.projects ?? course.projects }, { language: course.language })
     normalized.projects = normalized.projects.map(project => ({ ...project, unitId: normalized.units.some(unit => unit.id === project.unitId) ? project.unitId : normalized.units[normalized.units.length - 1].id }))
     const next = { ...course, ...normalized, language: course.language }
+    await markWritten(course, next, { byHand: true })
     await saveCourse(next)
     return { course: next }
   }
@@ -885,7 +957,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const set = normalizePractice(raw ?? { items: [] }, lesson.concepts)
       set.items = set.items.map(item => scrubItem(item, read))
       if (!set.items.length) continue
-      written[lesson.id] = { lessonId: lesson.id, items: set.items.map(orderOptions), createdAt: stamp() }
+      written[lesson.id] = { lessonId: lesson.id, items: set.items.map(orderOptions), lessonMark: lessonMark(lesson), createdAt: stamp() }
       await store.writeJson(store.paths.practice(course.id, lesson.id), written[lesson.id])
     }
     return written
@@ -1081,7 +1153,8 @@ function routeOf(raw, count, index) {
   }).filter(Boolean)
   const remove = [...new Set((Array.isArray(raw?.remove) ? raw.remove : []).map(unitAt).filter(value => value !== null))]
   if (remove.length >= count && !add.length) throw new Error('Keep at least one unit.')
-  return { units, add, remove }
+  const course = Object.fromEntries(Object.entries({ title: 120, subtitle: 200, summary: 1200, level: 40 }).map(([key, max]) => [key, text(raw?.course?.[key], max)]).filter(([, value]) => value))
+  return { units, add, remove, course }
 }
 
 // The hours of study left before a course's deadline at its weekly pace, or

@@ -256,7 +256,7 @@ export function placeInBook(units, sources, materialId, outline) {
 }
 
 // A full lecture goes on in a second one: "图（二）", "Graphs (2)".
-function continued(title) {
+export function continued(title) {
   const match = /^(.*?)\s*[（(]\s*(\d|[一二三四五六七八])\s*[）)]$/u.exec(title)
   const next = match ? (Number(match[2]) || '一二三四五六七八'.indexOf(match[2]) + 1) + 1 : 2
   const name = (match?.[1] || title).slice(0, 110)

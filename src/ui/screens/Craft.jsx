@@ -348,10 +348,10 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       lectures: unit.lectures.map((lecture, lectureIndex) => ({
         key: `u${unitIndex}.${lectureIndex}`,
         title: lecture.title,
-        lessons: lecture.lessons.map((lesson, lessonIndex) => ({ key: `u${unitIndex}.${lectureIndex}.${lessonIndex}`, title: lesson.title, meta: { depth: lesson.depth, minutes: lesson.estMinutes } })),
+        lessons: lecture.lessons.map((lesson, lessonIndex) => ({ key: `u${unitIndex}.${lectureIndex}.${lessonIndex}`, title: lesson.title, meta: { depth: lesson.depth, minutes: lesson.estMinutes, words: [lesson.depth ? t(`depth_${lesson.depth}`) : '', t('estMinutes', { minutes: lesson.estMinutes })].filter(Boolean) } })),
       })),
     })),
-  }), [units, title])
+  }), [units, title, t])
   const mapMeta = meta => <>
     {meta.depth ? <span className="aha-depth" data-depth={meta.depth}>{t(`depth_${meta.depth}`)}</span> : null}
     <span>{t('estMinutes', { minutes: meta.minutes })}</span>

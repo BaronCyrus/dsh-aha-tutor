@@ -23,14 +23,19 @@ export function textWidth(value, font) {
   return width
 }
 
-function box(title, level, hasMeta) {
+// What stands under a title, side by side: its font, the gap between two of
+// them, and the border and padding of the one that is a tag (.aha-mapMeta).
+const UNDER = Object.freeze({ font: 11.5, gap: 6, tag: 14 })
+const underWidth = words => (words?.length ? words.reduce((sum, word) => sum + textWidth(word, UNDER.font), 0) + UNDER.gap * (words.length - 1) + UNDER.tag : 0)
+
+function box(title, level, meta) {
   const spec = MAP_LEVELS[level]
   const inner = spec.maxWidth - spec.padX * 2 - SLACK
   const width = textWidth(title, spec.font)
   const lines = Math.max(1, Math.ceil(width / inner))
   return {
-    w: Math.ceil(Math.min(spec.maxWidth, Math.max(56, width + spec.padX * 2 + SLACK))),
-    h: Math.ceil(lines * spec.line + spec.padY * 2 + (hasMeta ? MAP_GAP.meta : 0)),
+    w: Math.ceil(Math.min(spec.maxWidth, Math.max(56, Math.max(width, underWidth(meta?.words)) + spec.padX * 2 + SLACK))),
+    h: Math.ceil(lines * spec.line + spec.padY * 2 + (meta ? MAP_GAP.meta : 0)),
   }
 }
 
@@ -91,9 +96,11 @@ export function placeForest(roots, { sizeOf, gap = MAP_GAP, room = () => 0 }) {
 }
 
 // tree: { title, units: [{ key, title, lectures: [{ key, title, lessons:
-// [{ key, title, meta? }] }] }] }. Returns nodes ({ key, level, x, y, w, h,
-// title, meta }), links ({ from, to }), the map's size, and `last`: the key
-// of the node written last (the newest while the outline grows).
+// [{ key, title, meta? }] }] }] }. meta: what stands under a lesson's title,
+// with its words for the box to have room for them ({ words, … }). Returns
+// nodes ({ key, level, x, y, w, h, title, meta }), links ({ from, to }), the
+// map's size, and `last`: the key of the node written last (the newest while
+// the outline grows).
 export function layoutMindMap(tree) {
   const root = { key: 'root', title: tree?.title ?? '', children: (tree?.units ?? []).map(unit => ({
     key: unit.key,
@@ -105,7 +112,7 @@ export function layoutMindMap(tree) {
     })),
   })) }
   // Units are set apart.
-  const { places, ...map } = placeForest([root], { sizeOf: (node, level) => box(node.title, level, Boolean(node.meta)), room: level => (level === 1 ? MAP_GAP.unit : 0) })
+  const { places, ...map } = placeForest([root], { sizeOf: (node, level) => box(node.title, level, node.meta), room: level => (level === 1 ? MAP_GAP.unit : 0) })
   return { ...map, nodes: places.map(({ node, ...spot }) => ({ key: node.key, ...spot, title: node.title, meta: node.meta ?? null })), last: lastKey(root) }
 }
 

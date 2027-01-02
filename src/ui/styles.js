@@ -390,7 +390,7 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-mapNode[data-level="2"]{padding:8px 12px;background:var(--aha-soft);font-weight:600}
 .aha-mapNode[data-pick]{cursor:pointer}
 .aha-mapNode[data-pick]:hover{border-color:var(--aha-brand)}
-.aha-mapMeta{display:flex;gap:6px;align-items:center;height:18px;font-size:11.5px;line-height:16px;color:var(--aha-muted)}
+.aha-mapMeta{display:flex;gap:6px;align-items:center;height:18px;font-size:11.5px;line-height:16px;white-space:nowrap;color:var(--aha-muted)}
 .aha-mapMeta .aha-depth{font-size:11px;line-height:15px;padding:0 6px}
 @keyframes aha-mapIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.aha-map[data-live=true] :is(.aha-mapNode,.aha-mapLinks path){animation:none}}

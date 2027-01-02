@@ -33,6 +33,20 @@ test('the outline grows to the right, each node centred on what hangs from it', 
   assert.equal(map.last, 'u1.0.0', 'the newest node is the last lesson')
 })
 
+test('a lesson with a short title has room for what stands under it', () => {
+  const lesson = (title, words) => layoutMindMap({ title: 'c', units: [{ key: 'u0', title: 'u', lectures: [{ key: 'l', title: 'l', lessons: [{ key: 'a', title, meta: { words } }] }] }] }).nodes.at(-1)
+  const under = ['定义概念', '15 分钟']
+  // The words, the gap between them, the border and padding of the first, and the box's own padding.
+  const needed = textWidth(under[0], 11) + 14 + 6 + textWidth(under[1], 11.5) + 24
+  const short = lesson('乘法公式', under)
+  assert.ok(short.w >= needed, `${short.w} for ${needed}`)
+  assert.ok(lesson('乘法公式', []).w < needed, 'its title alone is not enough')
+  assert.equal(lesson('斜', ['15 分钟']).w < short.w, true)
+  // A box wide enough for its title stays as it was.
+  const long = '从圆周运动看简谐运动的样子'
+  assert.equal(lesson(long, under).w, lesson(long, []).w)
+})
+
 test('a map can be laid out while the outline is still being written', () => {
   assert.equal(layoutMindMap(outlineTree({ title: '' }, '目标')).nodes[0].title, '目标', 'the goal stands in for a title not yet written')
   const growing = layoutMindMap(outlineTree({ title: '课', units: [{ title: '第一单元', lectures: [{ title: '', lessons: [] }] }] }))

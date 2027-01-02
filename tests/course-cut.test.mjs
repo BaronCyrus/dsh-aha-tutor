@@ -14,6 +14,7 @@ import { readCuts } from '../src/host/course-material.js'
 import { createCourses } from '../src/host/courses.js'
 import { createJobs } from '../src/host/jobs.js'
 import { createMethods } from '../src/host/methods.js'
+import { createOriginals } from '../src/host/originals.js'
 import { createStore } from '../src/host/store.js'
 import { createStudio } from '../src/host/studio.js'
 
@@ -258,6 +259,20 @@ test('a part of a course is no material of that course, and joins another one as
   const { proposal } = await finish(courses.addMaterials({ courseId: GEO.id, materialIds: [cut.id] }))
   assert.deepEqual(proposal.materials, [{ id: cut.id, title: '高中数学 · 导数的概念' }])
   assert.match(calls.at(-1).user, /导数的定义 \(not taught yet: 导数; 瞬时变化率\)/u)
+})
+
+test('beside the board it is a book once something of it was taught', async t => {
+  const { store, jobs, teach, pick } = await setup(t)
+  const originals = createOriginals({ store, jobs })
+  const [cut, whole] = await pick([MATH, ['unt_rules001']], [GEO])
+  await store.updateJson(store.paths.course(GEO.id), null, course => ({ ...course, materialIds: [cut.id] }))
+  const beside = async scope => (await originals.books({ scope })).books.map(({ title }) => title)
+  assert.deepEqual(await beside({ kind: 'course', courseId: GEO.id }), [])
+  assert.deepEqual(await beside({ kind: 'materials', ids: [whole.id, cut.id] }), [])
+  await teach(MATH, 'les_rate0001', '平均变化率', '先看两点连线的斜率。')
+  assert.deepEqual(await beside({ kind: 'course', courseId: GEO.id }), [], 'that lesson was not picked')
+  await teach(MATH, 'les_chain001', '复合函数求导', '从外往里，一层一层。')
+  assert.deepEqual(await beside({ kind: 'course', courseId: GEO.id }), ['高中数学 · 求导法则'])
 })
 
 test('study tools read what was taught of it, and say so when nothing was', async t => {

@@ -142,16 +142,18 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
 
   // The books to look things up in beside a board, the lesson's own first,
   // and where the lesson starts in them. A paper to learn from is none: its
-  // questions are for after the lesson.
+  // questions are for after the lesson. Nor is a course, or what was picked of
+  // one (core/course-cut.js), before anything of it was taught: there is
+  // nothing in it to read.
   async function books({ scope }) {
     const { ids: all, sources: named } = await scopeOf(scope)
     const [ids, sources] = [all.filter(id => !paperOfMaterial(id)), named.filter(source => !paperOfMaterial(source.materialId))]
     const own = [...new Set(sources.map(source => source.materialId))]
     const order = [...own, ...ids.filter(id => !own.includes(id))].slice(0, LIMITS.materials)
-    const metas = await Promise.all(order.map(id => materialMeta(store, id)))
-    const start = sources.find(source => metas.some(meta => meta?.id === source.materialId))
+    const metas = (await Promise.all(order.map(id => materialMeta(store, id)))).filter(meta => meta && !(meta.kind === 'course' && !meta.taught))
+    const start = sources.find(source => metas.some(meta => meta.id === source.materialId))
     return {
-      books: metas.filter(Boolean).map(meta => ({ id: meta.id, title: meta.title, paged: Boolean(meta.pages) })),
+      books: metas.map(meta => ({ id: meta.id, title: meta.title, paged: Boolean(meta.pages) })),
       start: start ? { materialId: start.materialId, ...(start.page ? { place: start.page } : { chunk: start.first }), ...(start.key ? { key: start.key } : {}) } : null,
     }
   }

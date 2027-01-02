@@ -38,9 +38,10 @@ export async function readCapped(stream, max, signal) {
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 const failure = (code, message, status) => json({ ok: false, error: { code: `aha-tutor/${code}`, message, details: {} } }, status)
 
-// A material for the library, a picture for a question or an answer (the
-// same limits and storage), or, with for=original, the file of a material
-// that was read before its file was kept.
+// A material for the library, or with for=paper a file of a paper to learn
+// from; a picture for a question or an answer (the same limits and storage);
+// or, with for=original, the file of a material that was read before its file
+// was kept.
 export function uploadRoute({ studio, pictures, originals }) {
   return {
     path: UPLOAD_PATH,
@@ -63,7 +64,7 @@ export function uploadRoute({ studio, pictures, originals }) {
       }
       if (bytes === null) return picture ? failure('image-too-large', 'Pictures must be smaller than 10 MB', 413) : failure('too-large', `The file is larger than ${MAX_UPLOAD_MB} MB`, 413)
       try {
-        return json({ ok: true, value: { job: original ? originals.attach({ id: query.get('material'), bytes }) : picture ? pictures.upload({ name, bytes, answer }) : studio.upload({ name, bytes, folderId }) } })
+        return json({ ok: true, value: { job: original ? originals.attach({ id: query.get('material'), bytes }) : picture ? pictures.upload({ name, bytes, answer }) : studio.upload(query.get('for') === 'paper' ? { name, bytes, paper: true } : { name, bytes, folderId }) } })
       } catch (error) {
         return failure(publicCode(error), error?.name === 'TutorError' ? error.message : 'Upload failed', 400)
       }
@@ -168,7 +169,8 @@ export function pictureRoute({ pictures }) {
 const AS_FILE = { 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" }
 
 // GET ?id=<material>&from=<byte>&to=<byte>: part of a PDF in the library (a
-// photo comes whole, without from and to). The stretch is in the query, not
+// photo comes whole, without from and to), or with page=<n> a page of a paper
+// to learn from, as a picture. The stretch is in the query, not
 // in a Range header: DSH's desktop app passes requests on without the
 // lengths a browser needs for ranges of its own.
 export function materialRoute({ originals }) {
@@ -179,9 +181,9 @@ export function materialRoute({ originals }) {
     fetch: async request => {
       const query = new URL(request.url).searchParams
       const byte = name => (/^\d{1,10}$/u.test(query.get(name) ?? '') ? Number(query.get(name)) : NaN)
-      const found = await originals.part({ id: query.get('id') ?? '', from: byte('from'), to: byte('to') }).catch(() => null)
+      const found = await originals.part({ id: query.get('id') ?? '', from: byte('from'), to: byte('to'), page: byte('page') }).catch(() => null)
       if (!found?.data) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
-      return new Response(found.data, { status: 200, headers: { 'content-type': found.mime, 'cache-control': 'no-store', ...AS_FILE } })
+      return new Response(found.data, { status: 200, headers: { 'content-type': found.mime, 'cache-control': found.lasting ? 'private, max-age=86400' : 'no-store', ...AS_FILE } })
     },
   }
 }

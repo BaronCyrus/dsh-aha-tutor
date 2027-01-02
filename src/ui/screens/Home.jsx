@@ -5,6 +5,7 @@ import { CourseCard, CourseStatus } from '../CourseCard.jsx'
 import { useApp, useLoad, usePersistentState } from '../hooks.js'
 import { Icon } from '../icons.jsx'
 import { PictureChips, useFileDrop, usePictureUploads } from '../pictures.jsx'
+import { PaperDrop, usePaperStart } from '../PaperStart.jsx'
 import { PlanItem, togglePlanItem } from '../PlanItem.jsx'
 import { useTypedLinks } from '../TypedLinks.jsx'
 import { courseOfMaterial } from '../../core/course-material.js'
@@ -14,6 +15,7 @@ import { toDay } from '../../core/planner.js'
 
 const MODES = [
   ['course', 'modeCourse', '🎓'],
+  ['paper', 'modePaper', '📝'],
   ['explain', 'modeExplain', '💡'],
   ['solve', 'modeSolve', '🧮'],
   ['visualize', 'modeVisualize', '📈'],
@@ -62,6 +64,8 @@ export function HomeScreen() {
       if (droppedIn.current === 'digest' && added.length > 1) setDigestChoice(added)
     },
   })
+  // 从卷子学 takes its files itself: they are a paper, not materials.
+  const starter = usePaperStart()
   const drop = useFileDrop(({ files, folders }) => {
     setNotice(null)
     if (mode === 'short') {
@@ -187,7 +191,7 @@ export function HomeScreen() {
     <section className="aha-hero">
       <div className="aha-heroTitle">{t('heroTitle')}</div>
       <p className="aha-subtitle">{t('heroHint')}</p>
-      <div className="aha-composer" {...drop.box}>
+      {mode === 'paper' ? <><PaperDrop starter={starter} />{starter.status}</> : <div className="aha-composer" {...drop.box}>
         <textarea value={text} readOnly={links.busy} placeholder={t('heroPlaceholder')} onChange={event => setText(event.currentTarget.value)} onPaste={drop.paste}
           onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) start() }} />
         <PictureChips uploads={pictures} />
@@ -203,7 +207,7 @@ export function HomeScreen() {
           </div>
         </div>
         {drop.box['data-over'] ? <div className="aha-dropCover" aria-hidden="true">{t(mode === 'short' ? 'shortNoFiles' : 'dropToAttach')}</div> : null}
-      </div>
+      </div>}
       {intake.status}
       {links.status({ text, ids: materialIds, how: { web } })}
       {leftOut ? <p className="aha-hint" role="status">{t('pickLeftOut', { count: leftOut, max: LIMITS.materials })}</p> : null}

@@ -12,6 +12,7 @@ import { useApp, useJob, useLoad, useOnce } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
 import { OutlineChange } from '../OutlineChange.jsx'
 import { isSystemCourse, prerequisiteGaps } from '../../core/syllabus.js'
+import { PaperCheck } from '../CoursePapers.jsx'
 import { TocCheck } from '../TocCheck.jsx'
 import { UnitPart } from '../UnitPart.jsx'
 import { Skeleton } from './Skeleton.jsx'
@@ -500,6 +501,17 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     }
   }
 
+  // Questions of a paper that are in no lesson: the teacher puts them in.
+  async function planRest(paper) {
+    if (dirty && !(await save())) return
+    try {
+      await job.run('testpaper/plan-rest', { paperId: paper.paperId })
+      onChange()
+    } catch {
+      // shown below
+    }
+  }
+
   async function skipSections(sections, skipped) {
     setError(null)
     try {
@@ -578,6 +590,7 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       {adding ? <AddMaterials course={course} job={job} onClose={() => setAdding(false)} onDone={() => { setAdding(false); onChange() }} /> : null}
     </>}
     <ErrorLine error={error ?? job.error ?? rework.error ?? bridge.error ?? sectionJob.error} />
+    {waiting ? <PaperCheck course={course} units={proposal.blueprint.units} /> : <PaperCheck course={course} units={units} locked={locked} onAdd={planRest} />}
     {!waiting && toc.value?.materials.length ? <TocCheck course={course} units={units} skips={skips} materials={toc.value.materials} startOpen={checking} writing={writing} locked={locked} full={lessonsFull} onLesson={lessonOn} onFill={fill} onSkip={skipSections} /> : null}
 
     <div className="aha-viewToggle" role="group" aria-label={t('outlineView')}>

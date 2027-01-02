@@ -113,6 +113,7 @@ test('a check keeps what earlier checks found, and its outcome changes the round
   assert.equal(checkNotice(tEn, { index: 2, verdict: 'misgraded', regraded: true }), 'Question 3 checked: It was graded wrongly, now regraded. Your answer was graded again.')
   assert.equal(checkNotice(t, { index: 1, verdict: 'wrong', regraded: true, earlier: 2 }), '第 2 题核对完了：确实有错，已更正。已按核对结果重新判分。这道题你之前还答过 2 次，也按改好的题重新判了。')
   assert.equal(checkNotice(tEn, { index: 1, verdict: 'unclear', earlier: 1 }), 'Question 2 checked: It was unclear, now spelled out. Earlier answers to this question graded again too: 1.')
+  assert.equal(checkNotice(t, { n: '16', index: 2, verdict: 'right' }), '第 16 题核对完了：核对过，没有错。', 'a printed question by its own number')
   for (const key of ['itemChallenge', 'itemChallengeTitle', 'itemChecking', 'itemCheck_wrong', 'itemCheck_unclear', 'itemCheck_misgraded', 'itemCheck_right', 'itemCheckEarlier', 'regraded', 'fixedWasItem', 'fixedPart_answer']) {
     assert.ok(zh[key] && en[key], `${key} in both languages`)
   }

@@ -54,9 +54,10 @@ export function questionWords(item, { given, told = '' } = {}) {
 
 // The question as the checking model sees it: everything a learner sees and
 // the key, without ids and bookkeeping. A figure keeps its drawing (a
-// question may be about it), within a budget.
+// question may be about it), within a budget; one that is on the paper the
+// question is from is shown along with it (figureNote in host/prompts.js).
 export function itemForCheck(item) {
-  const { id, conceptIds, difficulty, fixed, svg, plot, ...rest } = item
+  const { id, conceptIds, difficulty, fixed, svg, plot, scan, key, ...rest } = item
   return JSON.stringify({ ...rest, ...(svg ? { svg: svg.slice(0, 8000) } : {}), ...(plot ? { plot } : {}) })
 }
 
@@ -81,11 +82,13 @@ const figureOf = item => (item.svg ? { svg: item.svg } : item.plot ? { plot: ite
 // figure unless the model drew a new one. Null when unusable.
 export function correctedItem(old, raw) {
   if (!raw || typeof raw !== 'object' || (raw.kind !== undefined && raw.kind !== old.kind)) return null
-  const next = normalizeItem({ ...raw, kind: old.kind }, 0)
+  // A question on a passage is as long as that, and a printed one may have
+  // more options than one the model writes.
+  const next = normalizeItem({ ...raw, kind: old.kind }, 0, [], { maxPrompt: Math.max(2000, (old.prompt?.length ?? 0) + 1000), maxOptions: Math.max(6, old.options?.length ?? 0) })
   if (!next || next.kind !== old.kind || (old.options?.length ?? 0) !== (next.options?.length ?? 0)) return null
   const redrawn = ['svg', 'figure', 'plot'].some(key => raw[key] !== undefined)
   const { svg, plot, ...rest } = next
-  return { ...rest, ...(redrawn ? figureOf(next) : figureOf(old)), id: old.id, conceptIds: old.conceptIds ?? [], difficulty: old.difficulty ?? next.difficulty }
+  return { ...rest, ...(redrawn ? figureOf(next) : figureOf(old)), ...(old.scan ? { scan: old.scan } : {}), ...(old.key ? { key: old.key } : {}), id: old.id, conceptIds: old.conceptIds ?? [], difficulty: old.difficulty ?? next.difficulty }
 }
 
 const empty = value => value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)

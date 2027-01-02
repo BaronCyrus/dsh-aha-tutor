@@ -209,6 +209,19 @@ test('a lesson with nothing in the way, or one the learner was asked about, star
   }
 })
 
+test('a lesson that was for questions of a paper leads back to them before anything new', async () => {
+  const next = { id: 'les_next000001', title: '最大公因数' }
+  const questions = [{ paperId: 'epr_printed001', title: '周测', questions: [{ id: 'qst_printed003', number: '3' }, { id: 'qst_printed009', number: '9' }] }]
+  const ended = await lesson(null, { board: BOARD }, {}, { 'lesson/complete': () => ({ inserted: null, deeper: false, next, questions }) })
+  await ended.until(zh.lessonDone)
+  await ended.press(zh.rate5)
+  assert.deepEqual(ended.main(), [`📝 ${t('tpBack', { questions: '第 3、9 题' })}`])
+  assert.ok(ended.shows().includes(zh.tpLessonBackHint) && ended.button(`${zh.nextLesson}: ${next.title}`))
+  await ended.press(t('tpBack', { questions: '第 3、9 题' }))
+  assert.deepEqual(ended.went, [['practice', { paperId: 'epr_printed001', run: 'back', questionIds: ['qst_printed003', 'qst_printed009'] }]])
+  await ended.leave()
+})
+
 test('a lesson learned for a later one leads back to it, at any time and at its end', async () => {
   const backTo = { lessonId: 'les_later00001', title: '公因数', backTo: { lessonId: 'les_last000001', title: '约分' } }
   const back = ['lesson', { courseId: COURSE, lessonId: 'les_later00001', backTo: backTo.backTo }]

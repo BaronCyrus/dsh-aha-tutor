@@ -112,8 +112,9 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
     const original = await originals.keep(id, result, bytes)
     if (original && result.pages) meta.original = original
     if (result.chunks?.length) await store.writeJson(store.paths.materialChunks(id), result.chunks)
-    // A few words about a video would only have the model guess the rest.
-    const { brief, said } = result.video ? { brief: null, said: {} } : await writeBrief(meta, result.chunks, signal)
+    // A few words about a video would only have the model guess the rest, and a
+    // paper to learn from is read by itself.
+    const { brief, said } = result.video || extra.paperOnly ? { brief: null, said: {} } : await writeBrief(meta, result.chunks, signal)
     meta.brief = brief
     // Without a model's word on it, its title may name a school subject.
     const named = said.subject === undefined ? titleSubject(meta.title) : null
@@ -132,16 +133,19 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
 
   // From the HTTP upload route (bytes) or the RPC fallback (base64). The
   // file's name and size are kept, so a folder uploaded again skips it.
-  function upload({ name, base64, bytes: raw, folderId }) {
+  // paper: it is for a paper to learn from and nothing else
+  // (host/test-papers.js), which looks at its pages itself: no text is read
+  // from its pictures here, and the library does not list it.
+  function upload({ name, base64, bytes: raw, folderId, paper = false }) {
     const fileName = text(name, 200) || 'file'
     if (!raw && (typeof base64 !== 'string' || !base64)) throw new TutorError('invalid', 'No file data')
     if (raw ? raw.length > MAX_UPLOAD_BYTES : base64.length > Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 8) throw new TutorError('too-large', `The file is larger than ${MAX_UPLOAD_MB} MB`)
     return jobs.start('material/upload', async api => {
       api.progress(0, 2, 'reading')
       const bytes = raw ? (Buffer.isBuffer(raw) ? raw : Buffer.from(raw)) : Buffer.from(base64, 'base64')
-      const result = await ingestFile({ name: fileName, bytes, signal: api.signal, recognize: recognizer(api) })
+      const result = await ingestFile({ name: fileName, bytes, signal: api.signal, recognize: paper ? undefined : recognizer(api), bare: paper })
       api.progress(1, 2, 'summarizing')
-      const meta = await saveMaterial(result, { bytes, signal: api.signal, extra: { fileName, fileSize: bytes.length, folderId: await folderFor(folderId) } })
+      const meta = await saveMaterial(result, { bytes, signal: api.signal, extra: { fileName, fileSize: bytes.length, ...(paper ? { paperOnly: true } : { folderId: await folderFor(folderId) }) } })
       return { material: meta }
     })
   }
@@ -211,7 +215,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
 
   async function listMaterials() {
     const ids = await store.listIds(store.paths.materials(), 'mat')
-    const metas = (await Promise.all(ids.map(id => store.readJson(store.paths.material(id), null)))).filter(Boolean)
+    const metas = (await Promise.all(ids.map(id => store.readJson(store.paths.material(id), null)))).filter(meta => meta && !meta.paperOnly)
     return metas.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
   }
 

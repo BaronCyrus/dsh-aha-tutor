@@ -63,6 +63,16 @@ test('a check of a question keeps only a fix that fits the answer given', () => 
   assert.equal(regrade(PRIME, 'b', right), null, 'a right question keeps its grade')
 })
 
+test('a printed question is fixed whole: its passage, all its options, its figure on the page and whose answer it has', () => {
+  const passage = '阅读下面的材料。'.repeat(400)
+  const printed = { ...PRIME, svg: undefined, prompt: `${passage}\n\n下列哪项正确？`, options: 'abcdefg'.split('').map(id => ({ id, text: `选项${id}` })), scan: { paperId: 'epr_printed001', areas: [{ page: 2 }], about: '一张表' }, key: { from: 'paper' } }
+  const shown = JSON.parse(itemForCheck(printed))
+  assert.deepEqual([shown.scan, shown.key, shown.prompt.length], [undefined, undefined, printed.prompt.length], 'the page goes along as a picture')
+  const fixed = correctedItem(printed, { ...shown, answer: 'g' })
+  assert.deepEqual([fixed.prompt, fixed.options.length, fixed.answer, fixed.scan, fixed.key], [printed.prompt, 7, 'g', printed.scan, printed.key])
+  assert.equal(correctedItem(PRIME, { ...written(PRIME), prompt: passage }).prompt.length, 2000, 'one the model wrote stays short')
+})
+
 test('an open answer is graded again, and an unclear question gives the credit', () => {
   const misgraded = normalizeItemVerdict({ verdict: 'misgraded', summary: '你的答案是对的。', grade: { score: 0.9, verdict: 'correct', feedback: '说到了抵消。' } }, SHORT)
   assert.equal(misgraded.item, null)

@@ -12,6 +12,7 @@ import { LIMITS, shortCourseTitle } from '../core/course-model.js'
 import { pageStretches } from '../core/lesson-sources.js'
 import { linksIn, planLinks } from '../core/links.js'
 import { MASTERED_ANSWERS } from '../core/mastery.js'
+import { isQuestionSource, nameOfQuestion, paperOfMaterial } from '../core/test-paper-material.js'
 import { clock, introOnly, transcriptApart } from '../core/video.js'
 
 export function Spinner({ label }) {
@@ -175,10 +176,12 @@ export function useMaterialUpload() {
     }
   }
   // Raw bytes over the plugin's HTTP route; base64 over RPC on hosts without
-  // it. name: the file's name, or its path inside an uploaded folder.
-  async function sendFile(file, { name = file.name, folderId = null } = {}) {
+  // it. name: the file's name, or its path inside an uploaded folder. paper: it
+  // is for a paper to learn from, and not put into the library's list.
+  async function sendFile(file, { name = file.name, folderId = null, paper = false } = {}) {
     const query = new URLSearchParams({ name })
     if (folderId) query.set('folder', folderId)
+    if (paper) query.set('for', 'paper')
     try {
       const response = await fetch(new URL(`api/aha-tutor/upload?${query}`, document.baseURI), {
         method: 'POST',
@@ -195,16 +198,16 @@ export function useMaterialUpload() {
       if (error?.message !== 'Failed to fetch') throw error
     }
     const base64 = await fileToBase64(file)
-    return (await follow(await api.call('material/upload', { name, base64, folderId }))).material
+    return (await follow(await api.call('material/upload', { name, base64, ...(paper ? { paper } : { folderId }) }))).material
   }
 
-  async function upload(files, { folderId = null } = {}) {
+  async function upload(files, { folderId = null, paper = false } = {}) {
     const results = []
     setError(null)
     for (const file of files) {
       setBusy(file.name)
       try {
-        results.push(await sendFile(file, { folderId }))
+        results.push(await sendFile(file, { folderId, paper }))
       } catch (failure) {
         // Cancelling stops the files still waiting as well.
         if (failure?.code === 'cancelled') break
@@ -588,8 +591,9 @@ function CoursePick({ courses, selected, full, onToggle }) {
 // a row of folder chips picks the view, and a folder can be picked whole
 // (as much of it as there is room for); files uploaded here go into the
 // folder shown. The learner's courses are on a page of their own beside the
-// materials, unless `courses` is false.
-export function MaterialPicker({ selected, onChange, onClose, exclude = [], max = LIMITS.materials, courses: withCourses = true }) {
+// materials, unless `courses` is false. onConfirm: what the button does, when
+// it is more than closing.
+export function MaterialPicker({ selected, onChange, onClose, onConfirm = onClose, exclude = [], max = LIMITS.materials, courses: withCourses = true }) {
   const { api, t } = useApp()
   const materials = useLoad(() => api.call('material/list'), [])
   const taken = useLoad(() => (withCourses ? api.call('library/courses') : null), [withCourses])
@@ -643,7 +647,7 @@ export function MaterialPicker({ selected, onChange, onClose, exclude = [], max 
   }
   return <Modal title={t('pickMaterials')} onClose={onClose} width={640} footer={<>
     <span className="aha-hint aha-pickCount" aria-live="polite">{t('pickedCount', { count: selected.length, max })}</span>
-    <button type="button" className="aha-btn" data-kind="primary" onClick={onClose}>{t('confirm')}</button>
+    <button type="button" className="aha-btn" data-kind="primary" onClick={onConfirm}>{t('confirm')}</button>
   </>}>
     {courses.length ? <LibraryTabs page={onCourses ? 'courses' : 'materials'} onChange={setPage} materials={offered.length} courses={courses.length} /> : null}
     {full ? <p className="aha-hint" role="status">{t('pickFull', { max })}</p> : null}
@@ -673,9 +677,9 @@ export function MaterialPicker({ selected, onChange, onClose, exclude = [], max 
 
 // The library's pages: materials, the learner's courses as materials (once
 // there are any) and, given their count, the learner's methods.
-export function LibraryTabs({ page, onChange, materials, courses, methods }) {
+export function LibraryTabs({ page, onChange, materials, papers, courses, methods }) {
   const { t } = useApp()
-  const pages = [['materials', 'libraryMaterials', materials], ...(courses ? [['courses', 'libraryCourses', courses]] : []), ...(methods === undefined ? [] : [['methods', 'libraryMethods', methods]])]
+  const pages = [['materials', 'libraryMaterials', materials], ...(papers === undefined ? [] : [['papers', 'libraryPapers', papers]]), ...(courses ? [['courses', 'libraryCourses', courses]] : []), ...(methods === undefined ? [] : [['methods', 'libraryMethods', methods]])]
   // On a narrow page the row is wider than the screen.
   const active = useRef(null)
   useEffect(() => { active.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [page])
@@ -751,15 +755,25 @@ export function PageRef({ materialId, ...pages }) {
 // The pages of the course materials a lesson teaches from: "📖 第 12–15 页",
 // with the material, the contents entries and the PDF pages on hover. unit:
 // they are what a whole unit covers, so the entries are named instead.
-export function LessonSources({ sources, unit = false }) {
+export function LessonSources({ sources: all, unit = false }) {
   const { t } = useApp()
   const wordsOf = source => (source.page ? pageWords(t, source) : null)
-  const shown = (sources ?? []).filter(source => source.page || source.title)
-  if (!shown.length) return null
+  const questions = (all ?? []).filter(isQuestionSource)
+  const sources = (all ?? []).filter(source => !questions.includes(source))
+  const shown = sources.filter(source => source.page || source.title)
+  if (!shown.length) return questions.length ? <LessonQuestions sources={questions} /> : null
   // Each stretch of pages opens at its first page.
   const parts = (unit ? shown : pageStretches(shown)).map(source => ({ text: (unit && source.title) || (wordsOf(source)?.text ?? source.title), target: { materialId: source.materialId, ...(source.page ? { place: source.page } : { chunk: source.first }), ...(source.key ? { key: source.key } : {}) } }))
   const detail = shown.map(source => [source.materialTitle, source.title, wordsOf(source)?.text, wordsOf(source)?.pdf].filter(Boolean).join(' · ')).join('\n')
-  return <span className="aha-lessonSource" title={`${t(unit ? 'unitSourcesTitle' : 'lessonSourcesTitle')}\n${detail}`}>📖 {parts.map((part, index) => <Fragment key={index}>{index ? t('listJoin') : null}<PageLink target={part.target}>{part.text}</PageLink></Fragment>)}</span>
+  return <span className="aha-lessonSource" title={`${t(unit ? 'unitSourcesTitle' : 'lessonSourcesTitle')}\n${detail}`}>📖 {parts.map((part, index) => <Fragment key={index}>{index ? t('listJoin') : null}<PageLink target={part.target}>{part.text}</PageLink></Fragment>)}{questions.length ? <> <LessonQuestions sources={questions} /></> : null}</span>
+}
+
+// The questions of a paper a lesson is for ("📝 第3题、第16题"): each opens on
+// the page of its paper.
+function LessonQuestions({ sources }) {
+  const { t, navigate } = useApp()
+  const shown = sources.slice(0, 4)
+  return <span className="aha-lessonSource" title={sources.map(source => source.title).join('\n')}>📝 {shown.map((source, index) => <Fragment key={source.key}>{index ? t('listJoin') : null}<button type="button" data-page-link="true" className="aha-link" onClick={event => { event.stopPropagation(); navigate('testpaper', { paperId: paperOfMaterial(source.materialId), open: source.key }) }}>{nameOfQuestion(source)}</button></Fragment>)}{sources.length > shown.length ? t('tpMoreQuestions', { count: sources.length }) : ''}</span>
 }
 
 // A material's contents: its bookmarks or headings, each with its pages.

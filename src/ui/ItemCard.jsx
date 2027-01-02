@@ -13,6 +13,7 @@ import { MethodsContext, MethodTags, useMethods } from './methods.jsx'
 import { PictureChips, TurnPictures, unusableAlone, useFileDrop, usePictureUploads } from './pictures.jsx'
 import { plotSvg } from './plot.js'
 import { sanitizeSvg } from './sanitize.js'
+import { ScanFigure } from './ScanFigure.jsx'
 import { VoiceButton } from './VoiceButton.jsx'
 
 const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'confGuess']]
@@ -140,7 +141,7 @@ export function ItemCard({ item: asked, language, from, onResult, onContinue, co
       setError(null)
       try {
         const payload = {
-          item: { kind: item.kind, prompt: item.prompt, answer: item.answer, rubric: item.rubric }, response, language,
+          item: { kind: item.kind, prompt: item.prompt, answer: item.answer, rubric: item.rubric, ...(item.scan?.about ? { scan: { about: item.scan.about } } : {}) }, response, language,
           ...(from ? { scope: from } : {}),
           ...(photos ? { pictureIds: uploads.ready.map(picture => picture.id) } : {}),
         }
@@ -269,13 +270,17 @@ export function ItemCard({ item: asked, language, from, onResult, onContinue, co
   const about = () => questionWords(item, { given: result.given, told: result.feedback })
   const improve = card && methods.some(method => method.on) ? () => card.open({ id: named.find(method => method.on)?.id ?? null, scope: from, about, view: 'try' }) : null
 
+  // A question of a paper to learn from, or a variant of one, has parts on lines
+  // of their own.
+  const printed = Boolean(item.key || item.context?.paperId)
   const fixed = item.fixed ? fixedLines(t, item) : []
   const fixedTitle = fixed.length ? `${t('fixedWasItem')}\n${fixed.join('\n')}` : ''
 
   return <div className="aha-col" style={{ gap: compact ? 8 : 12 }}>
     {item.fixed ? <div><span className="aha-itemFixed" tabIndex={0} title={fixedTitle} aria-label={`${t('fixed')}. ${fixedTitle}`}>✎ {t('fixed')}</span></div> : null}
-    <RichText text={item.prompt} compact className="aha-itemPrompt" />
+    <RichText text={item.prompt} lines={printed} compact className="aha-itemPrompt" />
     {item.svg ? <ItemFigure svg={item.svg} /> : item.plot ? <ItemFigure plot={item.plot} /> : null}
+    {item.scan ? <ScanFigure scan={item.scan} /> : null}
     {/* Options look the same either way, so a multi-select question says so. */}
     {item.kind === 'multi' ? <span className="aha-hint">{t('pickSeveral')}</span> : null}
     {(item.kind === 'choice' || item.kind === 'multi') ? <div className="aha-col aha-options" style={{ gap: 6 }} data-grid={item.options.every(option => option.text.length <= 22)}>
@@ -346,8 +351,8 @@ export function ItemCard({ item: asked, language, from, onResult, onContinue, co
     {result ? <div ref={said} className="aha-feedback" data-ok={result.unscored ? undefined : result.correct ? 'true' : result.partial ? undefined : 'false'}>
       <b>{result.unscored ? t('unsureResult') : result.correct ? t('correct') : result.partial ? t('partial') : t('incorrect')}{result.regraded ? t('regraded') : ''}{result.takenBack && !result.unscored ? t('notCounted') : ''}</b>
       {result.feedback ? <RichText text={result.feedback} compact /> : null}
-      {result.unscored && item.answer ? <div className="aha-modelAnswer"><span className="aha-hint">{t('reportModelAnswer')}</span><RichText text={String(item.answer)} compact /></div> : null}
-      {item.explanation ? <RichText text={item.explanation} compact /> : null}
+      {result.unscored && item.answer ? <div className="aha-modelAnswer"><span className="aha-hint">{t('reportModelAnswer')}</span><RichText text={String(item.answer)} lines={printed} compact /></div> : null}
+      {item.explanation ? <RichText text={item.explanation} lines={printed} compact /> : null}
       {result.wrongStep ? <div className="aha-wrongStep">
         <span className="aha-hint">{t('wrongStep')}</span>
         <RichText text={result.wrongStep} compact />
@@ -355,6 +360,7 @@ export function ItemCard({ item: asked, language, from, onResult, onContinue, co
         {result.fix ? <><span className="aha-hint">{t('fixedStep')}</span><RichText text={result.fix} compact /></> : null}
       </div> : null}
       {item.kind !== 'short' && item.kind !== 'work' && !result.correct ? <RichText text={answerLabel(item)} compact className="aha-hint" /> : null}
+      {item.key ? <span className="aha-hint">{t(item.key.from === 'paper' ? 'tpKeyPaper' : 'tpKeyTeacher')}{item.key.differs ? <RichText text={t('tpDiffers', { text: item.key.differs })} compact /> : null}</span> : null}
       {named.length ? <div className="aha-methodTags"><MethodTags methods={named} scope={from} about={about} /></div> : null}
       {flags.explain || flags.challenge || flags.takeBack || improve ? <div className="aha-feedbackActions">
         {flags.explain ? <button type="button" className="aha-itemFlag aha-explainFlag" data-strong={result.correct || result.unscored ? undefined : 'true'} onClick={() => onExplain()}>👩‍🏫 {t('explainThis')}</button> : null}

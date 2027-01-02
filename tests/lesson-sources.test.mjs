@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { normalizeBlueprint, normalizeLesson } from '../src/core/course-model.js'
 import { exportCoursePack, importCoursePack } from '../src/core/coursepack.js'
-import { bindBlueprint, boundChunks, keepSources, pageStretches, resolveSource, sourceIndex, stripSources } from '../src/core/lesson-sources.js'
+import { bindBlueprint, boundChunks, keepSources, normalizeSources, pageStretches, resolveSource, SOURCE_LIMITS, sourceIndex, stripSources } from '../src/core/lesson-sources.js'
 import { materialLanguage, materialPassages, materialsSummary, sourcing } from '../src/host/context.js'
 import { createCourses } from '../src/host/courses.js'
 import { createJobs } from '../src/host/jobs.js'
@@ -90,6 +90,17 @@ test('a lesson keeps every section it names, also after a revision that adds ano
   const notes = { materialId: 'mat_notes0001', first: 1, last: 1, title: '笔记' }
   const after = { units: [{ lectures: [{ lessons: [{ id: lesson.id, title: lesson.title, sources: [notes] }] }] }] }
   assert.deepEqual(keepSources(before, after).units[0].lectures[0].lessons[0].sources.map(source => source.title), ['笔记', '小数乘整数', '小数乘小数', '第二单元 位置', '第三单元 小数除法'])
+})
+
+test('a lesson keeps every question of a paper it is for, beside the pages it is taught from', () => {
+  const PAPER = 'mat_epraaaaaaaa'
+  const question = (n, at = n) => ({ materialId: PAPER, first: at, last: at, title: `第${n}题 导数`, key: `qst_number000${n}` })
+  const page = n => ({ materialId: 'mat_aaaaaaaa', first: n, last: n, title: `第 ${n} 节`, page: n })
+  const many = Array.from({ length: 12 }, (_, index) => index + 1)
+  const kept = normalizeSources([...many.map(page), ...many.map(n => question(n)), question(3, 30)])
+  assert.deepEqual([kept.filter(source => source.materialId !== PAPER).length, kept.filter(source => source.materialId === PAPER).length], [8, 12], 'neither takes the other\'s room')
+  assert.equal(kept.find(source => source.key === 'qst_number0003').first, 3, 'one that moved is the same question')
+  assert.equal(normalizeSources(Array.from({ length: 40 }, (_, index) => question(index))).length, SOURCE_LIMITS.questions)
 })
 
 test('pages that follow each other are shown as one stretch', () => {

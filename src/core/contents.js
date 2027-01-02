@@ -150,12 +150,15 @@ const trees = new WeakMap()
 
 export function contentsTree(outline) {
   if (!outline?.entries) return { nodes: [], byTitle: new Map() }
-  if (!trees.has(outline)) trees.set(outline, buildTree(outline.entries))
+  if (!trees.has(outline)) trees.set(outline, buildTree(outline.entries, { paper: outline.source === 'paper' }))
   return trees.get(outline)
 }
 
-function buildTree(entries) {
-  const nodes = entries.map((entry, index) => ({ ...entry, ...splitTitle(entry.title), stored: { first: entry.first, last: entry.last }, n: index + 1, parent: null, children: [], skip: false }))
+// paper: the contents are an exam paper's (test-paper-material.js). "解答题"
+// and "Problems" are then what there is to teach, not what closes a chapter,
+// and which questions are left out is said by the paper.
+function buildTree(entries, { paper = false } = {}) {
+  const nodes = entries.map((entry, index) => ({ ...entry, ...splitTitle(entry.title), ...(paper ? { number: null, rank: 0, optional: entry.optional === true } : {}), stored: { first: entry.first, last: entry.last }, n: index + 1, parent: null, children: [], skip: false }))
   const open = []
   for (const node of nodes) {
     while (open.length && !holds(open.at(-1), node)) open.pop()
@@ -194,7 +197,7 @@ function buildTree(entries) {
       mark(node.children, node.skip)
     }
   }
-  mark(roots, false)
+  if (!paper) mark(roots, false)
   // Around the numbered chapters of a book stand things of all sorts without
   // a number ("随书光盘", "课程设计"): only one that opens the subject
   // ("绪论") is sure to be part of it.

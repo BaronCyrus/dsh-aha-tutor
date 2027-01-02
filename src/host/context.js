@@ -6,6 +6,7 @@ import { contentsShare, shownContents, unitContents } from '../core/contents.js'
 import { courseOfMaterial } from '../core/course-material.js'
 import { conceptIndex, findLesson, LIMITS } from '../core/course-model.js'
 import { courseSubjects } from '../core/course-parts.js'
+import { paperOfMaterial } from '../core/test-paper-material.js'
 import { boundChunks, sourceIndex } from '../core/lesson-sources.js'
 import { summarizeForPrompt } from '../core/mastery.js'
 import { cleanMethods, pickMethods } from '../core/methods.js'
@@ -17,6 +18,7 @@ import { styleFor } from '../core/teaching-style.js'
 import { clock, introOnly } from '../core/video.js'
 import { writesVietnamese } from '../core/vietnamese.js'
 import { readCourseMaterial, readCourseMeta } from './course-material.js'
+import { readPaperMaterial, readPaperMeta } from './test-paper-material.js'
 
 // The whole profile, in its current shape (see core/profile.js).
 export async function readProfile(store) {
@@ -80,9 +82,11 @@ export function masteryFor(course, progress, lessonId) {
 export const COURSE_MATERIALS = LIMITS.materials
 
 // A material and its passages: { meta, chunks }, or null when there is none.
-// Its id may name one of the learner's courses (core/course-material.js).
+// Its id may name one of the learner's courses (core/course-material.js) or
+// of the papers they learn from (core/test-paper-material.js).
 export async function readMaterial(store, id) {
   if (courseOfMaterial(id)) return readCourseMaterial(store, id)
+  if (paperOfMaterial(id)) return readPaperMaterial(store, id)
   const meta = await store.readJson(store.paths.material(id), null)
   if (!meta) return null
   // A photo has text only when it was read (see recognize.js).
@@ -90,7 +94,7 @@ export async function readMaterial(store, id) {
 }
 
 // What a material is, without its passages; null when there is none.
-export const materialMeta = (store, id) => (courseOfMaterial(id) ? readCourseMeta(store, id) : store.readJson(store.paths.material(id), null))
+export const materialMeta = (store, id) => (courseOfMaterial(id) ? readCourseMeta(store, id) : paperOfMaterial(id) ? readPaperMeta(store, id) : store.readJson(store.paths.material(id), null))
 
 export async function readMaterials(store, materialIds = []) {
   const items = []
@@ -132,6 +136,7 @@ export function outlineText(outline, { maxChars = 2500, ref } = {}) {
 // the learner's.
 export function materialKind(meta) {
   if (meta.kind === 'course') return `another course the learner takes with you in this app; ${meta.taught} of its ${meta.total} lessons taught so far`
+  if (meta.kind === 'paper') return `an exam paper the learner wants to be able to do: ${meta.questions} questions, ${meta.todo} of them to learn`
   const length = meta.video?.seconds ? `, ${clock(meta.video.seconds)} long` : ''
   if (introOnly(meta)) return `the web page of a video${length}: only its title and the few words about it were read, not what is said in the video`
   if (meta.transcript) return `transcript of a video${length}`
@@ -150,6 +155,19 @@ const introNote = titles => `(Among the materials are web pages of videos: ${quo
 const taughtNote = titles => `(The passages below are what you taught the learner in ${quoted(titles)}, ${titles.length > 1 ? 'other courses' : 'another course'} of theirs in this app. They have been taught this: build on it, recall it in a sentence where you need it, and do not teach it again from the start. Keep to its methods, steps and terms, so that they meet what they know; where you first use one, say by the course's title that they know it from there. It was taught in that course and not in this one: never call it the last lesson. It is no authority: where another material says otherwise, that one is right.)`
 // The same for planning a course, behind the list of its materials.
 const plannedNote = titles => `(${quoted(titles)} above ${titles.length > 1 ? 'are other courses' : 'is another course'} the learner takes with you in this app: what they know, not a syllabus for this course. Build on what was taught there: use its ideas, methods and terms by the names they have there. Do not plan lessons that teach it again, and do not try to cover its contents, unless the learning goal asks for that. What is marked "not taught yet" they do not know.)`
+// Said once before what the questions of a paper ask for (core/
+// test-paper-material.js): the teacher gets the learner ready for questions it
+// has not seen.
+const paperNote = titles => `(The lines below say what questions of ${quoted(titles)}, ${titles.length > 1 ? 'exam papers' : 'an exam paper'} the learner is getting ready for, have them do. You are not shown the questions: after the lessons the learner does them alone. Teach what it takes, at that level and in that form, with examples and questions of your own, and never call one of yours a question of the paper.)`
+// How many ideas the questions to learn of a course's papers are on.
+export const questionIdeas = materials => new Set(materials.filter(({ meta }) => meta.kind === 'paper').flatMap(({ meta }) => meta.brief.topics)).size
+// The same for planning a course, behind the list of its materials.
+const paperPlan = (titles, ideas) => `(${quoted(titles)} above ${titles.length > 1 ? 'are exam papers' : 'is an exam paper'} the learner wants to be able to do. It is no syllabus and nothing to teach from: it shows what has to be taught.
+- Plan lessons on the ideas the questions "to learn" are on, what they build on first: ${ideas === 1 ? 'one idea, so one lesson or two' : `${ideas} ideas, so about ${ideas} lessons`}. One lesson to an idea; two small ones that belong together share one, and only an idea that does not fit into 25 minutes gets a second. An idea several questions share is taught once. A lesson teaches what these questions take of its idea, not everything there is to it, and nothing else belongs in the course.
+- Call each idea by the name it has with the questions, and have it by that name in "concepts" of the lesson that teaches it.
+- Name every question "to learn" in the "src" of every lesson it takes, as many as there are: the learner goes back to a question once all of its lessons are done. Leave none of them out.
+- Plan nothing for the questions the learner can do, and never name one.
+- The learner does the questions alone, after the lessons: no lesson works them, and no lesson is called after the paper or a question of it.)`
 // Said once before passages of a transcript. Told only that it may, a model
 // never says where (DeepSeek-V4.1-Flash, 2026-12-30).
 const TIMES_NOTE = '(A label such as 12:30–15:02 is a time in a video or recording, never a page. When you teach something from such a passage, tell the learner once where it is said, by the start of its label and in words, as "about twelve and a half minutes into the video", so that they can go back to it. Never name a time you were not given.)'
@@ -163,13 +181,15 @@ export function passageText(blocks, among = blocks.map(({ meta }) => meta)) {
   const kept = blocks.filter(({ passages }) => passages.length)
   const words = ({ meta, passages }) => formatPassages(passages, meta.title)
   const taught = kept.filter(({ meta }) => meta.kind === 'course')
-  const heard = kept.filter(({ meta }) => !introOnly(meta) && meta.kind !== 'course')
+  const papers = kept.filter(({ meta }) => meta.kind === 'paper')
+  const heard = kept.filter(({ meta }) => !introOnly(meta) && !['course', 'paper'].includes(meta.kind))
   const unheard = kept.filter(({ meta }) => introOnly(meta))
   const titles = among.filter(introOnly).map(meta => meta.title)
   return [
     ...(heard.some(({ passages }) => timed(passages)) ? [TIMES_NOTE] : []),
     ...heard.map(words),
     ...(taught.length ? [taughtNote(taught.map(({ meta }) => meta.title)), ...taught.map(words)] : []),
+    ...(papers.length ? [paperNote(papers.map(({ meta }) => meta.title)), ...papers.map(words)] : []),
     ...(titles.length ? [[introNote(titles), ...unheard.map(words)].join('\n\n')] : []),
   ].join('\n\n')
 }
@@ -178,10 +198,13 @@ export function passageText(blocks, among = blocks.map(({ meta }) => meta)) {
 // topics its brief found.
 export function materialTopics(meta) {
   if (introOnly(meta)) return ''
-  const entries = meta?.outline?.entries ?? []
+  const entries = meta?.kind === 'paper' ? [] : meta?.outline?.entries ?? []
   const top = entries.filter(entry => entry.level <= Math.min(2, Math.max(...entries.map(item => item.level))) && !(entry.key && !entry.first))
   return top.length ? top.map(entry => entry.title).slice(0, 60).join('; ') : (meta?.brief?.topics ?? []).join('; ')
 }
+
+// Room for the questions of a paper.
+const PAPER_ROOM = 12_000
 
 // The materials for course design: what each is, and its contents with
 // pages. refs: number the materials and their contents entries (see
@@ -193,7 +216,7 @@ export function materialsSummary(materials, { refs = false, offset = 0, own } = 
   const whole = own?.length ? unitContents(materials.map(({ meta }) => meta), own) : new Map()
   // A brief is up to 800 characters; more than ten materials shorten theirs.
   const about = Math.max(200, Math.floor(8000 / Math.max(1, materials.length)))
-  const courses = materials.filter(({ meta }) => meta.kind === 'course').map(({ meta }) => meta.title)
+  const [courses, papers] = ['course', 'paper'].map(kind => materials.filter(({ meta }) => meta.kind === kind).map(({ meta }) => meta.title))
   const list = materials.map(({ meta, chunks }, index) => {
     const ref = refs ? `M${offset + index + 1}` : ''
     const lines = [`- ${ref ? `[${ref}] ` : ''}${meta.title} (${materialKind(meta)})`]
@@ -206,16 +229,18 @@ export function materialsSummary(materials, { refs = false, offset = 0, own } = 
     if (meta.brief?.summary) lines.push(`  ${meta.brief.summary.length > about ? `${meta.brief.summary.slice(0, about)}…` : meta.brief.summary}`)
     if (meta.outline?.entries?.length) {
       const entries = whole.get(meta.id)
-      lines.push(`  Contents${meta.printed ? ' (pages as printed in it)' : ''}${entries ? ', what this unit covers marked >>' : ''}:`)
+      // Every question of a paper is listed, however many materials there are.
+      const paper = meta.kind === 'paper'
+      lines.push(paper ? `  Its questions, each with the ideas it is on${entries ? ', those this unit is for marked >>' : ''}:` : `  Contents${meta.printed ? ' (pages as printed in it)' : ''}${entries ? ', what this unit covers marked >>' : ''}:`)
       lines.push(...(entries
         ? entries.map(entry => `${entry.own && !entry.skip ? '>>' : '  '}  ${'  '.repeat(entry.level - 1)}${entryLine(entry, ref)}`)
-        : outlineText(meta.outline, { maxChars: share, ref }).split('\n').map(line => `    ${line}`)))
+        : outlineText(meta.outline, { maxChars: paper ? PAPER_ROOM : share, ref }).split('\n').map(line => `    ${line}`)))
     } else if (meta.brief?.topics?.length) {
       lines.push(`  Topics: ${meta.brief.topics.slice(0, 24).join('; ')}`)
     }
     return lines.join('\n')
   }).join('\n')
-  return courses.length ? `${list}\n${plannedNote(courses)}` : list
+  return [list, courses.length ? plannedNote(courses) : '', papers.length ? paperPlan(papers, questionIdeas(materials)) : ''].filter(Boolean).join('\n')
 }
 
 // The language a material is written in, from a sample of its text: the
@@ -235,12 +260,15 @@ export function materialLanguage(chunks) {
 
 // What course design is asked for when lessons are bound to materials: the
 // contents references, when a material has contents; words in a material's
-// own language, when it is not the course's.
+// own language, when it is not the course's; and whether some of the entries
+// are the questions of an exam paper, which a lesson names all of.
 export function sourcing(materials, language) {
   const base = code => String(code ?? '').split('-')[0]
   const outlined = materials.some(({ meta }) => meta.outline?.entries?.length && !(meta.kind === 'course' && !meta.taught))
-  const other = materials.map(({ chunks }) => materialLanguage(chunks)).find(code => code && base(code) !== base(language)) ?? null
-  return { refs: outlined, termsLanguage: other }
+  // The questions of a paper are found by their numbers, and read by what is
+  // written between their formulas they would pass for English.
+  const other = materials.filter(({ meta }) => meta.kind !== 'paper').map(({ chunks }) => materialLanguage(chunks)).find(code => code && base(code) !== base(language)) ?? null
+  return { refs: outlined, termsLanguage: other, ...(materials.some(({ meta }) => meta.kind === 'paper') ? { questions: true } : {}) }
 }
 
 // What a course is designed from: its materials, what to ask of lessons

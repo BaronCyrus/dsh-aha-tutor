@@ -11,13 +11,14 @@ import { OUTLINE_LIMITS } from '../core/outline.js'
 import { QUESTION_PICTURES } from '../core/pictures.js'
 import { NOTE_CHARS, PROFILE_FIELDS } from '../core/profile.js'
 import { cleanQuote } from '../core/quote.js'
+import { TEST_PAPER } from '../core/test-paper.js'
 import { TutorError } from './generate.js'
 import { publicCode, publicMessage } from './jobs.js'
 import { MAX_IMAGE_BYTES } from './materials.js'
 import { MAX_SPEECH_BYTES } from './speech.js'
 
 const ID = prefix => new RegExp(`^${prefix}_[a-z0-9]{6,40}$`, 'u')
-const IDS = { crs: ID('crs'), les: ID('les'), unt: ID('unt'), prj: ID('prj'), mat: ID('mat'), job: ID('job'), thd: ID('thd'), sht: ID('sht'), chs: ID('chs'), dck: ID('dck'), exm: ID('exm'), nte: ID('nte'), asd: ID('asd'), evd: ID('evd'), cpt: ID('cpt'), fld: ID('fld'), pic: ID('pic'), ppr: ID('ppr'), mth: ID('mth') }
+const IDS = { crs: ID('crs'), les: ID('les'), unt: ID('unt'), prj: ID('prj'), mat: ID('mat'), job: ID('job'), thd: ID('thd'), sht: ID('sht'), chs: ID('chs'), dck: ID('dck'), exm: ID('exm'), nte: ID('nte'), asd: ID('asd'), evd: ID('evd'), cpt: ID('cpt'), fld: ID('fld'), pic: ID('pic'), ppr: ID('ppr'), mth: ID('mth'), epr: ID('epr'), qst: ID('qst') }
 
 // A picture's base64, within the bytes a picture may have.
 const PICTURE_BASE64_MAX = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 8
@@ -115,9 +116,8 @@ function placeNumber(value) {
 // A picture of the page the learner is looking at, as base64 JPEG. One that
 // is too large or not a JPEG is left out: the page's text still goes along.
 const PAGE_PICTURE_MAX = 4_000_000
-function pagePicture(value) {
-  return typeof value === 'string' && value.startsWith('/9j/') && value.length <= PAGE_PICTURE_MAX && /^[a-z0-9+/]+={0,2}$/iu.test(value) ? { image: value } : {}
-}
+const isPagePicture = value => typeof value === 'string' && value.startsWith('/9j/') && value.length <= PAGE_PICTURE_MAX && /^[a-z0-9+/]+={0,2}$/iu.test(value)
+const pagePicture = value => (isPagePicture(value) ? { image: value } : {})
 
 // The page beside the board when a hand is raised.
 function openPage(payload) {
@@ -153,7 +153,7 @@ function challengeTarget(payload) {
 
 // A practice or quiz question the learner challenges, named by where it is
 // kept: a lesson's practice, a unit quiz, a quiz from the library, the
-// check of a lesson step, or a set on one concept.
+// check of a lesson step, a set on one concept, or a paper.
 function itemSource(payload) {
   const source = payload?.source && typeof payload.source === 'object' ? payload.source : {}
   const itemId = () => {
@@ -166,6 +166,9 @@ function itemSource(payload) {
   if (source.kind === 'drill') return { kind: 'drill', courseId: need(source, 'courseId', 'crs'), conceptId: need(source, 'conceptId', 'cpt'), itemId: itemId() }
   // A question of a mock paper; courseId when its exam belongs to a course.
   if (source.kind === 'paper') return { kind: 'paper', examId: need(source, 'examId', 'exm'), paperId: need(source, 'paperId', 'ppr'), itemId: itemId(), ...(source.courseId ? { courseId: need(source, 'courseId', 'crs') } : {}) }
+  // One of a paper the learner learns from, or a variant of it; courseId when
+  // the paper is taken in a course.
+  if (source.kind === 'original' || source.kind === 'variant') return { kind: source.kind, paperId: need(source, 'paperId', 'epr'), questionId: need(source, 'questionId', 'qst'), ...(source.kind === 'variant' ? { itemId: itemId() } : {}), ...(source.courseId ? { courseId: need(source, 'courseId', 'crs') } : {}) }
   if (source.kind === 'check') {
     if (typeof source.stepId !== 'string' || !/^s\d{1,4}$/u.test(source.stepId)) throw new TutorError('invalid', 'Invalid step')
     return { kind: 'check', courseId: need(source, 'courseId', 'crs'), lessonId: need(source, 'lessonId', 'les'), stepId: source.stepId }
@@ -204,8 +207,50 @@ function answeredItem(payload, courseId) {
 function shownGrade(value) {
   const grade = value && typeof value === 'object' ? value : {}
   const words = (key, max) => (typeof grade[key] === 'string' ? grade[key].slice(0, max) : '')
-  return { score: Math.min(1, Math.max(0, Number(grade.score) || 0)), correct: grade.correct === true, partial: grade.partial === true, feedback: words('feedback', 1200), wrongStep: words('wrongStep', 400), fix: words('fix', 400), ...(grade.unscored === true ? { unscored: true, doubt: words('doubt', 300) } : {}) }
+  return { score: Math.min(1, Math.max(0, Number(grade.score) || 0)), correct: grade.correct === true, partial: grade.partial === true, feedback: words('feedback', 1200), wrongStep: words('wrongStep', 400), fix: words('fix', 400), ...(grade.unscored === true ? { unscored: true, doubt: words('doubt', 300) } : {}), ...(grade.unanswered === true ? { unanswered: true } : {}) }
 }
+
+// ── papers to learn from (host/test-papers.js) ──────────────────────────────
+
+const paperOf = payload => need(payload, 'paperId', 'epr')
+const printedQuestion = payload => ({ paperId: paperOf(payload), questionId: need(payload, 'questionId', 'qst') })
+const questionList = value => (Array.isArray(value) ? value : []).filter(id => typeof id === 'string' && IDS.qst.test(id)).slice(0, TEST_PAPER.questions)
+const share = value => (Number.isFinite(value) && value > 0 && value <= 20_000 ? Math.round(value) : undefined)
+
+// Which pages of a file are the paper, by the file: { [materialId]: { from, to } }.
+function pageRanges(value) {
+  const ranges = {}
+  for (const [id, range] of Object.entries(value && typeof value === 'object' ? value : {}).slice(0, TEST_PAPER.files)) {
+    if (!IDS.mat.test(id) || !Number.isInteger(range?.from) || !Number.isInteger(range?.to) || range.from < 1 || range.to < range.from) throw new TutorError('invalid', 'Invalid pages')
+    ranges[id] = { from: range.from, to: range.to }
+  }
+  return ranges
+}
+
+// A page of a paper as the browser drew it.
+function drawnPage(payload) {
+  if (!Number.isInteger(payload.n) || payload.n < 1 || payload.n > TEST_PAPER.pages * 2) throw new TutorError('invalid', 'Invalid page')
+  if (!isPagePicture(payload.image)) throw new TutorError('invalid', 'Invalid picture')
+  return { n: payload.n, image: payload.image, width: share(payload.width), height: share(payload.height), lines: payload.lines }
+}
+
+// What the learner says of its questions: 'can' or 'learn', by their ids.
+function questionMarks(value) {
+  const marks = {}
+  for (const [id, mark] of Object.entries(value && typeof value === 'object' ? value : {}).slice(0, TEST_PAPER.questions)) {
+    if (!IDS.qst.test(id) || !['can', 'learn'].includes(mark)) throw new TutorError('invalid', 'Invalid marks')
+    marks[id] = mark
+  }
+  return marks
+}
+
+// A question as the learner mended or wrote it; the service checks its words.
+function writtenQuestion(value) {
+  if (!value || typeof value !== 'object') throw new TutorError('invalid', 'Invalid question')
+  return { id: optional(value, 'id', 'qst'), number: value.number, kind: value.kind, prompt: value.prompt, options: Array.isArray(value.options) ? value.options.slice(0, TEST_PAPER.options) : [], points: value.points, ...(value.answer === undefined ? {} : { answer: value.answer }) }
+}
+
+const ROUNDS = ['first', 'back']
 
 // What the learner has put down on a mock paper so far: by question, the
 // answer (an option id, a list of them, or text), up to QUESTION_PICTURES
@@ -289,7 +334,7 @@ function suggestionKeys(value) {
   return value.map(suggestionKey)
 }
 
-export function createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter }) {
+export function createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter, testPapers }) {
   return {
     'app/info': () => info(),
 
@@ -372,7 +417,7 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
     'item/take-back': payload => {
       const evidenceId = need(payload, 'evidenceId', 'evd')
       if (payload.examId !== undefined) return exams.takeBack({ examId: need(payload, 'examId', 'exm'), evidenceId })
-      return lessons.takeBack({ courseId: need(payload, 'courseId', 'crs'), evidenceId })
+      return lessons.takeBack({ courseId: need(payload, 'courseId', 'crs'), evidenceId, ...(payload.source === undefined ? {} : { source: itemSource(payload) }) })
     },
     'item/challenge': payload => ({ job: lessons.challengeItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), evidenceId: optional(payload, 'evidenceId', 'evd'), note: typeof payload.note === 'string' ? payload.note : '', ...sigOf(payload) }) }),
     'item/explain': payload => ({ job: lessons.explainItem({ source: itemSource(payload), response: answerOf(payload.response), ...answerPictures(payload), shown: shownGrade(payload.shown), book: payload.book === true, newThreadId: optional(payload, 'newThreadId', 'thd'), ...sigOf(payload) }) }),
@@ -438,7 +483,32 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
     'paper/hand-in': payload => ({ job: exams.handIn({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr') }) }),
     'paper/regrade': payload => ({ job: exams.regrade({ examId: need(payload, 'examId', 'exm'), paperId: need(payload, 'paperId', 'ppr'), itemId: questionId(payload.itemId), ...(payload.pictureIds === undefined ? {} : { pictureIds: answerPictures(payload).pictureIds ?? [] }) }) }),
 
-    'material/upload': payload => ({ job: studio.upload({ name: payload.name, base64: payload.base64, folderId: folderOf(payload) }) }),
+    // 从卷子学: papers made of files of the library, read question by question,
+    // and what the learner does with their questions.
+    'testpaper/list': () => testPapers.list(),
+    'testpaper/get': payload => testPapers.get({ paperId: paperOf(payload) }),
+    'testpaper/create': payload => testPapers.create({ materialIds: idList(payload.materialIds, 'mat', TEST_PAPER.files), ranges: pageRanges(payload.ranges) }),
+    'testpaper/add-files': payload => testPapers.addFiles({ paperId: paperOf(payload), materialIds: idList(payload.materialIds, 'mat', TEST_PAPER.files), ranges: pageRanges(payload.ranges) }),
+    'testpaper/page': payload => testPapers.savePage({ paperId: paperOf(payload), ...drawnPage(payload) }),
+    'testpaper/read': payload => ({ job: testPapers.read({ paperId: paperOf(payload), again: payload.again === true }) }),
+    'testpaper/ideas': payload => ({ job: testPapers.sortQuestions({ paperId: paperOf(payload) }) }),
+    'testpaper/rename': payload => testPapers.rename({ paperId: paperOf(payload), title: payload.title }),
+    'testpaper/mark': payload => testPapers.mark({ paperId: paperOf(payload), marks: questionMarks(payload.marks), all: payload.all === true }),
+    'testpaper/question': payload => testPapers.saveQuestion({ paperId: paperOf(payload), question: writtenQuestion(payload.question), after: optional(payload, 'after', 'qst') }),
+    'testpaper/question-remove': payload => testPapers.removeQuestion(printedQuestion(payload)),
+    'testpaper/answer-of': payload => ({ job: testPapers.answerOf({ ...printedQuestion(payload), again: payload.again === true }) }),
+    'testpaper/course': payload => testPapers.startCourse({ paperId: paperOf(payload) }),
+    'testpaper/plan-rest': payload => testPapers.planRest({ paperId: paperOf(payload) }),
+    'testpaper/for-course': payload => testPapers.forCourse({ courseId: need(payload, 'courseId', 'crs') }),
+    'testpaper/round': payload => testPapers.round({ paperId: paperOf(payload), run: ROUNDS.includes(payload.run) ? payload.run : 'back', questionIds: payload.questionIds === undefined ? undefined : questionList(payload.questionIds), skip: questionList(payload.skip) }),
+    'testpaper/variants': payload => testPapers.variants({ ...printedQuestion(payload), fresh: payload.fresh === true }),
+    // An answer a paper keeps itself: given before learning (first), or on a
+    // paper without a course. The others go through lesson/record.
+    'testpaper/answer': payload => testPapers.answer({ source: itemSource(payload), first: payload.run === 'first', score: Math.min(1, Math.max(0, Number(payload.score) || 0)), correct: payload.correct === true, hinted: payload.hinted === true, guessed: payload.guessed === true, skipped: payload.skipped === true }),
+    'testpaper/take-back': payload => testPapers.takeBack({ source: itemSource(payload), evidenceId: need(payload, 'evidenceId', 'evd') }),
+    'testpaper/remove': payload => testPapers.remove({ paperId: paperOf(payload) }),
+
+    'material/upload': payload => ({ job: studio.upload({ name: payload.name, base64: payload.base64, ...(payload.paper === true ? { paper: true } : { folderId: folderOf(payload) }) }) }),
     'material/url': payload => ({ job: studio.addUrl({ url: payload.url, folderId: folderOf(payload), skipKnown: payload.skipKnown === true }) }),
     'material/transcript': payload => ({ job: studio.addTranscript({ id: need(payload, 'id', 'mat'), name: payload.name, base64: payload.base64, text: payload.text }) }),
     'material/list': () => studio.listMaterials(),

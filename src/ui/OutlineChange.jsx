@@ -6,9 +6,11 @@
 import { useMemo } from 'react'
 
 import { blueprintDiff, flattenLessons } from '../core/course-model.js'
+import { nameOfQuestion } from '../core/test-paper-material.js'
 import { ErrorLine } from './components.jsx'
 import { EstimateLine } from './CourseTime.jsx'
 import { useApp } from './hooks.js'
+import { questionNumbers, questionsGained } from './test-paper.js'
 
 // Concepts yet to get that are named, before "and n more".
 const WEAK_SHOWN = 5
@@ -44,11 +46,17 @@ export function OutlineChange({ course, proposal, progress, boards = [], onApply
     ...diff.unitsRemoved.map((title, index) => tagged(`r${index}`, 'removed', 'diffRemoved', t('diffUnit', { title }))),
   ].filter(Boolean)
   const deeper = diff.added.filter(from)
+  const gained = questionsGained(course, next)
   const removed = [...diff.removed].sort((a, b) => learned.has(b.id) - learned.has(a.id))
   const groups = [
     { key: 'whole', title: t('diffGroupWhole'), rows: whole },
     { key: 'deeper', title: t('diffGroupDeeper', { count: deeper.length }), rows: deeper.map(entry => line(entry, 'added', entry.title, `${t('diffAfter', { title: from(entry).title })} · ${where(after.get(entry.id))}`)) },
     { key: 'added', title: t('diffGroupAdded', { count: diff.added.length - deeper.length }), rows: diff.added.filter(entry => !from(entry)).map(entry => line(entry, 'added', entry.title, where(after.get(entry.id)))) },
+    // The questions of a paper that lessons are for from now on.
+    { key: 'questions', title: t('tpDiffQuestions'), rows: gained.map(({ lesson, questions }) => <li key={lesson.id} data-kind="changed">
+      <span>{questions.map(nameOfQuestion).join(t('listJoin'))} → {lesson.title}</span>
+      {learned.has(lesson.id) ? <span className="aha-hint">{t('tpDiffReady')}</span> : null}
+    </li>) },
     { key: 'changed', title: t('diffGroupChanged', { count: diff.renamed.length + diff.changed.length }), rows: [
       ...diff.renamed.map(entry => line(entry, 'renamed', `${entry.from} → ${entry.to}`, where(after.get(entry.id)))),
       ...diff.changed.map(entry => line(entry, 'changed', entry.title, entry.moved ? t('diffMovedTo', { unit: where(after.get(entry.id)) }) : where(after.get(entry.id)))),
@@ -68,6 +76,7 @@ export function OutlineChange({ course, proposal, progress, boards = [], onApply
       {proposal.toc ? <span className="aha-hint">{t('tocProposal', { count: proposal.toc.filled })}</span> : null}
       {proposal.toc?.left ? <span className="aha-tocWarn">{t('tocProposalLeft', { count: proposal.toc.left })}</span> : null}
       {proposal.toc?.error ? <ErrorLine error={{ code: proposal.toc.error }} /> : null}
+      {proposal.questions ? <span className="aha-hint">{t('tpPlanAsked', { title: proposal.questions.title, questions: questionNumbers(t, proposal.questions.numbers) })}</span> : null}
       {proposal.instruction ? <span className="aha-hint">“{proposal.instruction}”</span> : null}
       {proposal.tidy?.why ? <span className="aha-hint">{proposal.tidy.why}</span> : null}
     </div>

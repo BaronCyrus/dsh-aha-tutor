@@ -318,6 +318,21 @@ test('a course\'s cards and mistakes, a unit\'s, a library deck\'s and an exam\'
   assert.equal(ankiDecks(t, { ...unit, units: 12 })[0].path[2], `02 ${second.title}`)
 }))
 
+test('a figure printed on a paper goes along as a part of its page', () => {
+  const scan = { paperId: 'epr_printed001', areas: [{ page: 2, left: 0.1, top: 0.2, right: 0.9, bottom: 0.4, tall: 1.4 }], about: '一个正方体' }
+  const item = { ...normalizeItem(ITEMS[1], 0, []), scan, key: { from: 'teacher' } }
+  const name = figureName(item)
+  assert.match(name, /^aha-[0-9a-f]{24}\.jpg$/u)
+  assert.equal(figureName({ ...item, scan: { ...scan, about: '换了说法', areas: [{ ...scan.areas[0], tall: 1.5 }] } }), name, 'the same part of the same page')
+  assert.notEqual(figureName({ ...item, scan: { ...scan, areas: [{ ...scan.areas[0], page: 3 }] } }), name)
+  assert.equal(figureName({ ...item, scan: { ...scan, areas: [] } }), null)
+  const missed = [{ id: 'm1', item, place: { kind: 'original', name: '第一讲' }, answered: '', wrong: 1, createdAt: MADE, changedAt: NOW }, { id: 'm2', item: { ...item, scan: undefined }, place: { kind: 'variant', name: '' }, answered: '', wrong: 1, createdAt: MADE, changedAt: NOW }]
+  assert.deepEqual(figuresOf(missed), [{ name, svg: undefined, plot: undefined, scan }])
+  const [{ cards }] = ankiDecks(t, { title: '周测', units: 1, decks: [], mistakes: missed }, { drawn: new Map([[name, 450]]) })
+  assert.ok(cards[0].front.includes(`<p><img src="${name}" width="450"></p>`))
+  assert.deepEqual(cards.map(card => card.source), ['周测 · 卷子原题 · 第一讲 · 错 1 次', '周测 · 变式题 · 错 1 次'])
+})
+
 test('a mistake\'s card: the question as asked on the front, the key and why on the back', () => {
   const missed = ITEMS.map((raw, index) => ({ id: `m${index}`, item: normalizeItem(raw, index, []), place: { kind: 'check', name: '第一讲' }, answered: index ? '乙 $y$' : '', wrong: 2, createdAt: MADE, changedAt: NOW }))
   const value = { title: '静电场', units: 3, decks: [], mistakes: [...missed, { ...missed[0], id: 'again' }] }

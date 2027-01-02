@@ -15,9 +15,11 @@ import { Icon } from '../icons.jsx'
 import { courseMaterialId, taughtLessons } from '../../core/course-material.js'
 import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } from '../../core/course-model.js'
 import { masteryNeeds, masteryPercent, masteryStage } from '../../core/mastery.js'
+import { quoteLine } from '../../core/quote.js'
 import { RichText } from '../markdown.jsx'
 import { MethodsContext, useMethods } from '../methods.jsx'
 import { TurnPictures } from '../pictures.jsx'
+import { CoursePapers } from '../CoursePapers.jsx'
 import { courseNextStep, dayName, lessonStage, mistakesDue, mistakeWhen, reviewText, STAGE_LABELS } from '../practice.js'
 import { daysLeft, roundPhase } from '../exam.js'
 import { parseDay, toDay } from '../../core/planner.js'
@@ -127,6 +129,7 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
 
     {merged ? <MergedNote course={course} onTidy={tidy} onSplit={() => setSplitting(true)} /> : null}
     <CourseExams exams={exams ?? []} today={today} />
+    <CoursePapers course={course} />
     {step ? <NextStep step={step} courseId={courseId} /> : null}
 
     <div className="aha-tabs">{TABS.map(([value, label]) => <button key={value} type="button" className="aha-tab" data-active={tab === value} onClick={() => setTab(value)}>{t(label)}</button>)}</div>
@@ -308,7 +311,7 @@ function MistakeBook({ courseId, course, rows }) {
       <ul className="aha-mistakeList">{resolved.map(row => <MistakeRow key={`${row.key}~${row.sig}`} row={row} course={course} now={now} onExplain={() => setExplaining(row)} onImprove={improve && (() => improve(row))} />)}</ul>
     </details> : null}
     {explaining ? <ExplainLayer key={`${explaining.key}~${explaining.sig}`} request={{ source: { ...explaining.source, courseId }, sig: explaining.sig, book: true }} about={aboutMistake(explaining, courseId)}
-      record={{ courseId, lessonId: explaining.lessonId, conceptIds: [] }} title={explaining.prompt.slice(0, 80)} language={course.language}
+      record={{ courseId, lessonId: explaining.lessonId, conceptIds: [] }} title={quoteLine(explaining.prompt, 80)} language={course.language}
       explained={explained.current.get(`${explaining.key}~${explaining.sig}`) ?? null} onStarted={value => explained.current.set(`${explaining.key}~${explaining.sig}`, value)} onClose={() => setExplaining(null)} /> : null}
   </section>
 }
@@ -327,8 +330,8 @@ function MistakeRow({ row, course, now, onExplain, onImprove }) {
     ? `${t('mistakeFrom_quiz')} · ${unitIndex >= 0 ? `${t('unitN', { n: unitIndex + 1 })} ${course.units[unitIndex].title}` : ''}`
     : row.source?.kind === 'drill'
       ? `${t('mistakeFrom_drill')} · ${conceptIndex(course).get(row.source.conceptId)?.name ?? ''}`
-      : row.source?.kind === 'paper'
-        ? t('mistakeFrom_paper')
+      : ['paper', 'original', 'variant'].includes(row.source?.kind)
+        ? t(`mistakeFrom_${row.source.kind}`)
         : `${t(row.source?.kind === 'check' ? 'mistakeFrom_check' : 'mistakeFrom_practice')} · ${findLesson(course, row.lessonId)?.lesson.title ?? ''}`
   const due = !row.resolvedAt && Date.parse(row.dueAt) <= now
   return <Askable as="li" from="mistake" title={where} scope={row.lessonId ? { lessonId: row.lessonId } : undefined} className="aha-mistakeRow" data-due={due ? 'true' : undefined}>

@@ -198,6 +198,21 @@ export function normalizeUnits(rawUnits) {
   })
 }
 
+// The units of an outline as a model wrote it, those it put into another one
+// taken out again: a bracket left open takes what comes after it in, and an
+// entry among lectures that has lectures itself is a unit, one among lessons
+// that has lessons is a lecture.
+export function liftUnits(units) {
+  const lift = (entries, inside, below) => (Array.isArray(entries) ? entries : []).flatMap(entry => {
+    const within = Array.isArray(entry?.[inside]) ? entry[inside] : []
+    const nested = within.filter(item => Array.isArray(item?.[inside]))
+    const rest = within.filter(item => !nested.includes(item))
+    const own = below && Array.isArray(entry?.[inside]) ? { ...entry, [inside]: below(rest) } : nested.length ? { ...entry, [inside]: rest } : entry
+    return [...(nested.length && !rest.length ? [] : [own]), ...lift(nested, inside, below)]
+  })
+  return lift(units, 'lectures', lectures => lift(lectures, 'lessons'))
+}
+
 // What an outline holds beyond what a course can (`most`), or null when it
 // fits. normalizeUnits drops whatever is over without a word, so outlines a
 // model writes or a learner edits are checked first. Counts what the
@@ -323,7 +338,7 @@ export function shortCourseTitle(title) {
 // The titles of a blueprint that is still being written (repaired from a
 // truncated stream), so the learner can watch the outline grow.
 export function blueprintOutline(raw) {
-  const units = list(raw?.units, LIMITS.units, unit => {
+  const units = list(liftUnits(raw?.units), LIMITS.units, unit => {
     const title = text(unit?.title, 120)
     if (!title) return null
     const lectures = list(unit?.lectures, LIMITS.lecturesPerUnit, lecture => {
@@ -365,10 +380,10 @@ function conceptsNamed(value, known = []) {
 // conceptIds: the concepts an item may name, as ids or as concepts with names.
 // maxOptions: how many options it may keep (a mock paper's gap passage
 // shares seven).
-export function normalizeItem(raw, index = 0, conceptIds = [], { maxOptions = LIMITS.options4 } = {}) {
+export function normalizeItem(raw, index = 0, conceptIds = [], { maxOptions = LIMITS.options4, maxPrompt = 2000 } = {}) {
   const named = String(raw?.kind ?? raw?.type ?? '').trim().toLowerCase()
   const kind = ITEM_KINDS.includes(named) ? named : raw?.options ? (MULTI_KIND.test(named) ? 'multi' : 'choice') : 'short'
-  const prompt = text(raw?.prompt ?? raw?.question, 2000)
+  const prompt = text(raw?.prompt ?? raw?.question, maxPrompt)
   if (!prompt) return null
   const item = {
     id: typeof raw?.id === 'string' && /^[a-z0-9_-]{1,24}$/iu.test(raw.id) ? raw.id : `i${index + 1}`,

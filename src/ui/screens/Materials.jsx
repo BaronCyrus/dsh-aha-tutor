@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 
 import { LIMITS } from '../../core/course-model.js'
 import { MATERIAL_REMOVE_BATCH } from '../../core/library.js'
+import { genreOf } from '../../core/subjects.js'
 import { introOnly } from '../../core/video.js'
 import { Confirm, courseNames, describeMaterial, Empty, ErrorLine, FolderBar, LibraryTabs, Modal, MoreMenu, OutlineList, PageRef, readingNotes, Spinner, StudyJobLine, UploadZone, videoNote } from '../components.jsx'
 import { FilingLine, GenreTag, SubjectTag, useFiling } from '../Filing.jsx'
@@ -10,7 +11,9 @@ import { useApp, useJob, useLoad, usePersistentState } from '../hooks.js'
 import { AttachOriginal, fileSize } from '../originals.jsx'
 import { LibraryCourses } from '../LibraryCourses.jsx'
 import { LibraryMethods } from '../LibraryMethods.jsx'
+import { LibraryPapers } from '../LibraryPapers.jsx'
 import { PageLink } from '../page-links.jsx'
+import { usePaperStart } from '../PaperStart.jsx'
 import { SubjectBar } from '../SubjectBar.jsx'
 import { ANY, genreGroups, inGenre, inSubject, knownGroup, NONE, subjectGroups, subjectName } from '../subjects.js'
 import { TranscriptDialog } from '../Transcript.jsx'
@@ -86,6 +89,10 @@ export function MaterialsScreen({ page: asked, distill } = {}) {
   // The learner's courses, on a page of their own.
   const taken = useLoad(() => api.call('library/courses'), [])
   const courses = taken.value?.courses ?? []
+  // The papers they learn from, on another; a past paper of the library can be
+  // taken as one.
+  const papers = useLoad(() => api.call('testpaper/list'), [])
+  const paperStart = usePaperStart()
   const [lastPage, keepPage] = usePersistentState('library-page', 'materials')
   const [page, showPage] = useState(asked ?? lastPage)
   useEffect(() => { if (asked) keepPage(asked) }, [])
@@ -309,12 +316,12 @@ export function MaterialsScreen({ page: asked, distill } = {}) {
   const filtering = picked || (Boolean(wanted) && !found)
   const emptyText = inFolder.length ? t('libraryNoTitleMatch') : folder ? t('folderEmpty') : view === UNFILED && all.length ? t('unfiledEmpty') : t('noMaterials')
 
-  const shownPage = page === 'methods' || (page === 'courses' && courses.length) ? page : 'materials'
-  const tabs = <LibraryTabs page={shownPage} onChange={next => setPage(next)} materials={all.length} courses={courses.length} methods={methods.value?.methods?.length ?? 0} />
+  const shownPage = page === 'methods' || page === 'papers' || (page === 'courses' && courses.length) ? page : 'materials'
+  const tabs = <LibraryTabs page={shownPage} onChange={next => setPage(next)} materials={all.length} papers={papers.value?.papers?.length ?? 0} courses={courses.length} methods={methods.value?.methods?.length ?? 0} />
   if (shownPage !== 'materials') return <div className="aha-page">
     <h2 className="aha-title">{t('materialsTitle')}</h2>
     {tabs}
-    {shownPage === 'methods' ? <LibraryMethods state={methods} own={filing.own} distill={distilling} /> : <>
+    {shownPage === 'papers' ? <LibraryPapers state={papers} /> : shownPage === 'methods' ? <LibraryMethods state={methods} own={filing.own} distill={distilling} /> : <>
       <FilingLine filing={filing} />
       <LibraryCourses courses={courses} filing={filing} />
     </>}
@@ -359,6 +366,7 @@ export function MaterialsScreen({ page: asked, distill } = {}) {
       </div>)}
     </section> : null}
     <ErrorLine error={error ?? materials.error ?? folderList.error} />
+    {paperStart.status}
     {materials.loading && !materials.value ? <Spinner label={t('loading')} /> : shown.length ? <div className="aha-col">
       {shown.map(material => <div key={material.id} className="aha-card" data-material={material.id} data-flash={flash === material.id ? 'true' : undefined}>
         <div className="aha-spread" style={{ alignItems: 'flex-start' }}>
@@ -375,10 +383,11 @@ export function MaterialsScreen({ page: asked, distill } = {}) {
               <option value="">{t('foldersUnfiled')}</option>
               {folders.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select> : null}
-            {material.original || material.transcript ? <MoreMenu items={[
+            {introOnly(material) ? null : <MoreMenu items={[
+              { label: t('tpFrom'), onSelect: () => paperStart.from([material.id]) },
               ...(material.transcript ? [{ label: t('transcriptChange'), onSelect: () => setTelling(material) }] : []),
               ...(material.original ? [{ label: t('originalDrop'), danger: true, onSelect: () => setLightening(material) }] : []),
-            ]} /> : null}
+            ]} />}
             <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" disabled={checking || deleting} onClick={() => askRemove([material], 'one')}>{t('delete')}</button>
           </div>
         </div>
@@ -391,6 +400,7 @@ export function MaterialsScreen({ page: asked, distill } = {}) {
           <button type="button" className="aha-btn" data-size="sm" data-kind="primary" onClick={() => setTelling(material)}>{t('transcriptAdd')}</button>
           <LookInside material={material} onError={setError} onChange={materials.reload} />
         </div> : material.kind !== 'image' || material.chars > 0 ? <div className="aha-row" style={{ gap: 6 }}>
+          {genreOf(material) === 'paper' ? <button type="button" className="aha-btn" data-size="sm" disabled={paperStart.busy} title={t('tpFromHint')} onClick={() => paperStart.from([material.id])}>📝 {t('tpFrom')}</button> : null}
           {[['course', 'makeCourse'], ['sheet', 'makeSheet'], ['cards', 'makeCards'], ['notes', 'makeNotes'], ['quiz', 'makeQuiz']].map(([kind, label]) => <button key={kind} type="button" className="aha-btn" data-size="sm" data-kind={kind === 'course' ? 'primary' : undefined} disabled={Boolean(busy)} onClick={() => make(kind, material)}>{busy === `${kind}:${material.id}` ? <span className="aha-spinner" /> : null}{t(label)}</button>)}
           <button type="button" className="aha-btn" data-size="sm" onClick={() => navigate('item', { kind: 'digest', materialId: material.id })}>{t('digest')}</button>
           <button type="button" className="aha-btn" data-size="sm" onClick={() => setPage('methods', [material.id])}>{t('methodDistill')}</button>

@@ -16,6 +16,7 @@ import { addSection, daysLeft, editSection, moveSection, removeSection, roundPha
 import { useApp, useJob, useLoad } from '../hooks.js'
 import { Icon } from '../icons.jsx'
 import { RichText } from '../markdown.jsx'
+import { usePaperStart } from '../PaperStart.jsx'
 import { PictureChips, useFileDrop, usePictureUploads } from '../pictures.jsx'
 import { dayName, mistakesDue } from '../practice.js'
 
@@ -142,7 +143,15 @@ function Requirements({ examId, view, busy, onSaved, onStructure }) {
     }
   }
 
-  const list = (ids, remove) => <div className="aha-attachRow">{ids.map(id => <span key={id} className="aha-tag">{titles.get(id) ?? '…'}<button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('remove')} onClick={() => remove(id)}>✕</button></span>)}</div>
+  // 从卷子学: a past paper to learn from, question by question. What was typed
+  // here is kept first, since its page opens.
+  const starter = usePaperStart()
+  async function learnFrom(id) {
+    if (dirty && !(await save())) return
+    await starter.from([id])
+  }
+
+  const list = (ids, remove, learn) => <div className="aha-attachRow">{ids.map(id => <span key={id} className="aha-tag">{titles.get(id) ?? '…'}{learn ? <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" title={t('tpFromHint')} disabled={starter.busy || saving} onClick={() => learn(id)}>📝 {t('tpFrom')}</button> : null}<button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('remove')} onClick={() => remove(id)}>✕</button></span>)}</div>
 
   return <section className="aha-card" {...drop.box}>
     <div className="aha-spread"><b>{t('examRequirements')}</b><span className="aha-hint">{t('examRequirementsHint')}</span></div>
@@ -161,7 +170,7 @@ function Requirements({ examId, view, busy, onSaved, onStructure }) {
         <button type="button" className="aha-btn" data-size="sm" disabled={sampleIds.length >= 3} onClick={uploadSamples}><Icon name="upload" size={15} />{t('examUploadSamples')}</button>
         <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setPicking('samples')}>{t('examPickFromLibrary')}</button>
       </div>
-      {sampleIds.length ? list(sampleIds, id => setSampleIds(current => current.filter(value => value !== id))) : <span className="aha-hint">{t('examSamplesHint')}</span>}
+      {sampleIds.length ? list(sampleIds, id => setSampleIds(current => current.filter(value => value !== id)), learnFrom) : <span className="aha-hint">{t('examSamplesHint')}</span>}
     </div>
     <div className="aha-col" style={{ gap: 4 }}>
       <div className="aha-row" style={{ gap: 8 }}>
@@ -171,6 +180,7 @@ function Requirements({ examId, view, busy, onSaved, onStructure }) {
       {materialIds.length ? list(materialIds, id => setMaterialIds(current => current.filter(value => value !== id))) : <span className="aha-hint">{view.course ? t('examMaterialsCourse', { course: view.course.title }) : t('examMaterialsHint')}</span>}
     </div>
     <ErrorLine error={error} />
+    {starter.status}
     <div className="aha-row">
       {dirty ? <button type="button" className="aha-btn" disabled={saving || uploads.busy} onClick={save}>{t('save')}</button> : null}
       <button type="button" className="aha-btn" data-kind={view.structure ? undefined : 'primary'} disabled={busy || saving || uploads.busy} onClick={() => (view.structure ? setAsking(true) : structure())}>

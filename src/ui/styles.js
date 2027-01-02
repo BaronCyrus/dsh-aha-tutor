@@ -113,6 +113,7 @@ a.aha-btn{text-decoration:none}
 .aha-tag[data-clip]{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .aha-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 14px;border-radius:9px;border:1px solid var(--aha-border);background:var(--aha-surface);color:var(--aha-text);cursor:pointer;white-space:nowrap}
 .aha-btn:hover:not(:disabled){border-color:var(--aha-brand)}.aha-btn:disabled{opacity:.5;cursor:default}
+.aha-btn[data-wrap=true]{max-width:100%;white-space:normal;text-align:center}
 .aha-btn[data-kind=primary]{background:var(--aha-primary-bg);border-color:var(--aha-primary-bg);color:var(--aha-primary-fg)}.aha-btn[data-kind=primary]:hover:not(:disabled){filter:brightness(1.07)}
 .aha-btn[data-kind=ghost]{border-color:transparent;background:transparent}.aha-btn[data-kind=ghost]:hover:not(:disabled){background:var(--aha-soft)}
 .aha-btn[data-kind=danger]{color:var(--aha-bad)}
@@ -900,4 +901,60 @@ button[data-page-link]:not(.aha-btn):hover{text-decoration-style:solid;color:var
 .aha-keyLine{gap:4px}
 .aha-keyNote{color:var(--aha-muted);font-size:${px(13)}}
 @media print{.aha-printPaper{font-size:12.5px;line-height:1.6;color:#111}.aha-printPaper .aha-paperSection h3{font-size:15px}.aha-printPaper .aha-passage{background:none;border-left:2px solid #999}.aha-printLines{background-image:repeating-linear-gradient(to bottom,transparent 0,transparent calc(9mm - 1px),#bbb calc(9mm - 1px),#bbb 9mm)}}
+/* 从卷子学: a paper to learn from (screens/TestPaper.jsx) and the questions on it. */
+.aha-tag[data-tone=bad]{background:color-mix(in srgb,var(--aha-bad) 14%,transparent);color:var(--aha-bad)}
+.aha-link{padding:0;border:0;background:none;color:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;text-align:left}
+.aha-link:hover{text-decoration-style:solid}
+.aha-tpDrop{position:relative;width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;padding:26px 22px;border:1.5px dashed var(--aha-border);border-radius:16px;background:var(--aha-surface);text-align:center}
+.aha-tpDrop>span{max-width:52em}
+.aha-tpDrop[data-compact=true]{padding:14px 16px;gap:10px;border-radius:12px}
+.aha-tpDrop[data-over=true]{border-color:var(--aha-brand);background:color-mix(in srgb,var(--aha-brand) 6%,var(--aha-surface))}
+.aha-pageNumber{width:6em}
+.aha-testPaper{max-width:920px}
+.aha-tpNext{border-color:color-mix(in srgb,var(--aha-brand) 40%,var(--aha-border))}
+.aha-tpWays{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:8px}
+.aha-tpWays .aha-option[data-first=true]{border-color:var(--aha-brand)}
+.aha-tpSection{display:flex;flex-direction:column;border:1px solid var(--aha-border);border-radius:var(--aha-radius);background:var(--aha-surface);overflow:clip}
+.aha-tpSectionHead{display:flex;flex-direction:column;gap:2px;padding:9px 14px;background:var(--aha-soft)}
+.aha-tpQuestion+.aha-tpQuestion,.aha-tpSectionHead+.aha-tpQuestion{border-top:1px solid var(--aha-border)}
+.aha-tpRow{display:flex;align-items:center;gap:10px;padding-right:12px}
+.aha-tpHead{flex:1;min-width:0;display:flex;align-items:flex-start;gap:10px;padding:10px 0 10px 14px;border:0;background:none;color:inherit;text-align:left;cursor:pointer}
+.aha-tpRow:hover{background:var(--aha-hover)}
+.aha-tpNumber{flex:none;min-width:1.9em;font-variant-numeric:tabular-nums}
+.aha-tpWords{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.aha-tpQuestion:not([data-open]) .aha-tpWords>:first-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.aha-tpQuestion[data-open] .aha-tpWords>:first-child{display:none}
+.aha-tpState{flex:none}
+.aha-tpMark{flex:none;display:inline-flex;border:1px solid var(--aha-border);border-radius:999px;overflow:hidden}
+.aha-tpMark button{padding:3px 11px;border:0;background:transparent;color:var(--aha-muted);cursor:pointer;font-size:${px(13.5)};white-space:nowrap}
+.aha-tpMark button+button{border-left:1px solid var(--aha-border)}
+.aha-tpMark button[data-active=true]{background:color-mix(in srgb,var(--aha-brand) 14%,transparent);color:var(--aha-brand);font-weight:600}
+.aha-tpOpen{display:flex;flex-direction:column;gap:10px;padding:2px 14px 14px calc(24px + 1.9em)}
+.aha-tpOptions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.aha-options .aha-markdown p,.aha-tpOptions .aha-markdown p{padding-right:3px}
+.aha-tpOptions li{display:flex;gap:8px}
+.aha-tpPassage{padding:8px 12px;border-radius:10px;background:var(--aha-soft)}
+.aha-tpPassage summary{cursor:pointer;font-weight:600}
+.aha-tpAnswer{display:flex;flex-direction:column;gap:6px}
+.aha-tpKey{font-weight:600}
+.aha-tpIdea{display:flex;flex-direction:column;gap:7px;padding:11px 14px;border:1px solid var(--aha-border);border-radius:var(--aha-radius);background:var(--aha-surface)}
+.aha-tpChip{padding:3px 5px 3px 11px}
+.aha-tpFields{gap:10px}
+.aha-tpFields label{display:flex;flex-direction:column;gap:4px;flex:1 1 110px}
+.aha-tpOutcomes{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.aha-tpOutcomes li{padding-left:12px;border-left:3px solid var(--aha-border)}
+.aha-tpOutcomes li[data-outcome=variant]{border-color:var(--aha-ok)}
+.aha-tpOutcomes li[data-outcome=wrong]{border-color:var(--aha-bad)}
+/* A stretch of a page as it is printed: always on paper, in the dark theme too. */
+.aha-scans{display:flex;flex-direction:column;gap:6px;width:min(100%,560px);overflow-x:auto}
+.aha-scan{display:block;position:relative;width:100%;padding:0;border:1px solid var(--aha-border);border-radius:10px;background:#fff;overflow:hidden;cursor:zoom-in}
+.aha-scan img{display:block;max-width:none;transform-origin:0 0}
+.aha-tpSheets{gap:14px;overflow-x:auto}
+/* The pages are long: their name and the way out stay in sight. */
+.aha-modal:has(>.aha-tpSheets)>.aha-spread:first-child{position:sticky;top:-18px;z-index:2;margin:-18px -20px 0;padding:14px 20px 8px;background:var(--aha-surface)}
+.aha-tpSheet{margin:0;display:flex;flex-direction:column;gap:4px;align-items:center;min-width:600px}
+.aha-tpSheet>div{position:relative;width:100%;background:#fff;border:1px solid var(--aha-border)}
+.aha-tpSheet img{display:block;width:100%;height:auto}
+.aha-tpSheetMark{position:absolute;border:2px solid var(--aha-brand);border-radius:6px;background:color-mix(in srgb,var(--aha-brand) 10%,transparent);pointer-events:none;scroll-margin-top:60px}
+@container aha (max-width:640px){.aha-tpRow{flex-wrap:wrap;gap:0 10px;padding:0 12px 9px 0}.aha-tpHead{flex:1 0 100%;padding-bottom:4px}.aha-tpRow>.aha-tpState,.aha-tpRow>.aha-tpMark{margin-left:calc(24px + 1.9em)}.aha-tpOpen{padding-left:14px}}
 `

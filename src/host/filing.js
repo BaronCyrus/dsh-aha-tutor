@@ -25,7 +25,8 @@ export function createFiling({ store, llm, jobs, uiLanguage = () => 'zh-CN' }) {
   async function records() {
     const read = async (dir, prefix, path) => (await Promise.all((await store.listIds(dir, prefix)).map(id => store.readJson(path(id), null).catch(() => null)))).filter(Boolean)
     const [materials, courses] = await Promise.all([read(store.paths.materials(), 'mat', store.paths.material), read(store.paths.courses(), 'crs', store.paths.course)])
-    return { materials, courses }
+    // The files of a paper to learn from are filed with it.
+    return { materials: materials.filter(meta => !meta.paperOnly), courses }
   }
 
   // The learner's own subjects, for a model to choose from: those of what is

@@ -9,7 +9,7 @@ import { mistakeState } from '../core/mistakes.js'
 import { TutorError } from './generate.js'
 
 // What a mistake's card shows of its question.
-const SHOWN = ['kind', 'prompt', 'options', 'answer', 'unit', 'explanation', 'svg', 'plot']
+const SHOWN = ['kind', 'prompt', 'options', 'answer', 'unit', 'explanation', 'svg', 'plot', 'scan']
 
 const moment = value => Date.parse(value ?? '') || null
 
@@ -63,7 +63,7 @@ export function createExports({ store, courses, mistakes, papers }) {
       if (source?.kind === 'quiz') return { kind: 'quiz', name: course.units?.find(unit => unit.id === unitId)?.title ?? '' }
       if (source?.kind === 'drill') return { kind: 'drill', name: concepts.get(source.conceptId)?.name ?? '' }
       if (source?.kind === 'paper') return { kind: 'paper', name: exams.find(exam => exam.id === source.examId)?.title ?? '' }
-      return { kind: source?.kind === 'check' ? 'check' : 'practice', name: findLesson(course, lessonId)?.lesson.title ?? '' }
+      return { kind: ['check', 'original', 'variant'].includes(source?.kind) ? source.kind : 'practice', name: findLesson(course, lessonId)?.lesson.title ?? '' }
     }
   }
 

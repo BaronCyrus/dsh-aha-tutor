@@ -13,6 +13,7 @@ import { canvasPng, captureSheet, loadCaptureImages, paintCapture, settleFonts }
 import { ErrorLine, errorText, Modal } from './components.jsx'
 import { useApp } from './hooks.js'
 import { ItemFigure } from './ItemCard.jsx'
+import { scanPicture } from './paper-pages.js'
 import { buildZip } from './zip.js'
 
 // Canvas pixels per CSS pixel of a figure.
@@ -48,6 +49,13 @@ function AnkiMaker({ request, name, onEnd }) {
           drawn.set(element.dataset.figure, Math.round(capture.width))
         } catch { /* left out */ }
       }
+      for (const { name: file, scan } of figures.filter(figure => figure.scan)) {
+        try {
+          const picture = await scanPicture(scan)
+          media.push({ name: file, data: new Uint8Array(await picture.blob.arrayBuffer()) })
+          drawn.set(file, picture.width)
+        } catch { /* left out */ }
+      }
       if (!live) return
       const decks = ankiDecks(t, value, { drawn })
       const count = decks.reduce((sum, deck) => sum + deck.cards.length, 0)
@@ -59,7 +67,7 @@ function AnkiMaker({ request, name, onEnd }) {
   }, [value])
 
   return figures.length ? createPortal(<div ref={stage} className="aha aha-exportPages" aria-hidden="true">
-    {figures.map(({ name: file, svg, plot }) => <div key={file} data-figure={file} className="aha-ankiFigure"><ItemFigure svg={svg} plot={plot} /></div>)}
+    {figures.filter(figure => !figure.scan).map(({ name: file, svg, plot }) => <div key={file} data-figure={file} className="aha-ankiFigure"><ItemFigure svg={svg} plot={plot} /></div>)}
   </div>, document.body) : null
 }
 

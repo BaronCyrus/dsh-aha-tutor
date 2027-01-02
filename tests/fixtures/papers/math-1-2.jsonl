@@ -1,0 +1,19 @@
+{"paper":{"title":"高三数学周测（五）","subject":"数学","questions":16,"points":100,"minutes":80}}
+{"section":"一、单项选择题","note":"本题共6小题，每小题5分，共30分。在每小题给出的四个选项中，只有一项是符合题目要求的。","page":1}
+{"q":"1","kind":"choice","text":"已知集合 $A = \\{x \\mid x^2 - 3x - 4 < 0\\}$，$B = \\{x \\mid 2^x > 2\\}$，则 $A \\cap B =$","options":["$(-1,1)$","$(1,4)$","$(-1,4)$","$(4,+\\infty)$"],"points":5,"page":1,"top":18,"bottom":25}
+{"q":"2","kind":"choice","text":"若复数 $z$ 满足 $(1 - 2\\mathrm{i})z = 3 + 4\\mathrm{i}$，则 $|z| =$","options":["$1$","$\\sqrt{5}$","$5$","$\\sqrt{3}$"],"points":5,"page":1,"top":25,"bottom":31}
+{"q":"3","kind":"choice","text":"函数 $f(x) = (x^2 - 3)e^x$ 的单调递减区间是","options":["$(-\\infty,-3)$","$(-3,1)$","$(-1,3)$","$(1,+\\infty)$"],"points":5,"page":1,"top":31,"bottom":37}
+{"q":"4","kind":"choice","text":"如图，在 $\\triangle ABC$ 中，$D$ 是 $BC$ 边上靠近点 $B$ 的三等分点，$E$ 是 $AD$ 的中点，则 $\\overrightarrow{BE} =$","options":["$\\frac{2}{3}\\overrightarrow{AB} - \\frac{1}{6}\\overrightarrow{AC}$","$-\\frac{2}{3}\\overrightarrow{AB} + \\frac{1}{6}\\overrightarrow{AC}$","$-\\frac{1}{2}\\overrightarrow{AB} + \\frac{1}{6}\\overrightarrow{AC}$","$-\\frac{2}{3}\\overrightarrow{AB} + \\frac{1}{3}\\overrightarrow{AC}$"],"points":5,"page":1,"top":37,"bottom":46,"figure":"三角形 $ABC$，$A$ 在上方，$B$ 在左下，$C$ 在右下；$D$ 在边 $BC$ 上靠近 $B$ 处，$E$ 在线段 $AD$ 上，$E$ 为 $AD$ 的中点，连接 $BE$。"}
+{"q":"5","kind":"choice","text":"将 $5$ 名志愿者分配到 $3$ 个社区服务，每个社区至少分配 $1$ 人，则不同的分配方法共有","options":["60种","90种","150种","300种"],"points":5,"page":1,"top":46,"bottom":51}
+{"q":"6","kind":"choice","text":"函数 $f(x) = \\sin(\\omega x + \\varphi)$（$\\omega > 0$，$|\\varphi| < \\frac{\\pi}{2}$）的部分图象如图所示，则 $f\\left(\\frac{\\pi}{4}\\right) =$","options":["$\\frac{1}{2}$","$\\frac{\\sqrt{2}}{2}$","$\\frac{\\sqrt{3}}{2}$","$1$"],"points":5,"page":1,"top":52,"bottom":66,"figure":"平面直角坐标系 $xOy$ 中的正弦型函数部分图象：曲线从左侧上升到最大值，纵坐标为 $1$（有虚线标出最大值到 $y$ 轴上的刻度 $1$），在 $x$ 轴负半轴上标有 $-\\pi/12$，在 $x$ 轴正半轴上标有 $5\\pi/12$，曲线随后下降。"}
+{"section":"二、多项选择题","note":"本题共3小题，每小题6分，共18分。在每小题给出的选项中，有多项符合题目要求。全部选对的得6分，部分选对的得部分分，有选错的得0分。","page":2}
+{"q":"7","kind":"multi","text":"已知 $a > b > 0$，则下列不等式一定成立的是","options":["$\\frac{1}{a} < \\frac{1}{b}$","$a^2 > ab$","$\\ln(a-b) > 0$","$2^a > 2^b$"],"points":6,"page":2,"top":8,"bottom":15}
+{"q":"8","kind":"multi","text":"已知函数 $f(x) = x^3 - 3x + 1$，则","options":["$f(x)$ 有两个极值点","$f(x)$ 有三个零点","点 $(0,1)$ 是曲线 $y = f(x)$ 的对称中心","直线 $y = 2x$ 是曲线 $y = f(x)$ 的切线"],"points":6,"page":2,"top":15,"bottom":24}
+{"q":"9","kind":"multi","text":"如图，正方体 $ABCD - A_1B_1C_1D_1$ 的棱长为 $2$，$M$ 为棱 $CC_1$ 的中点，则","options":["$BD \\perp AC_1$","直线 $AM$ 与平面 $ABCD$ 所成角的正切值为 $\\frac{\\sqrt{2}}{4}$","三棱锥 $M - ABD$ 的体积为 $\\frac{2}{3}$","平面 $A_1BM$ 截正方体所得的截面是三角形"],"points":6,"page":2,"top":24,"bottom":39,"figure":"正方体 $ABCD - A_1B_1C_1D_1$：$A,B,C,D$ 为下底面的顶点，$A_1,B_1,C_1,D_1$ 为对应上底面的顶点；$M$ 为棱 $CC_1$ 的中点，在图中标出。"}
+{"section":"三、填空题","note":"本题共3小题，每小题5分，共15分。","page":2}
+{"q":"10","kind":"blank","text":"$\\left(x - \\frac{2}{x}\\right)^6$ 的展开式中的常数项为____。","points":5,"page":2,"top":39,"bottom":45}
+{"q":"11","kind":"blank","text":"若 $\\tan\\alpha = 2$，则 $\\frac{\\sin 2\\alpha}{1 + \\cos^2\\alpha} =$ ____。","points":5,"page":2,"top":45,"bottom":50}
+{"q":"12","kind":"blank","text":"已知数列 $\\{a_n\\}$ 满足 $a_1 = 1$，$a_{n+1} = 2a_n + 1$，则 $a_n =$ ____，其前 $n$ 项和 $S_n =$ ____。","points":5,"page":2,"top":50,"bottom":56}
+{"section":"四、解答题","note":"本题共4小题，共37分。解答应写出文字说明、证明过程或演算步骤。","page":2}
+{"q":"13","kind":"work","text":"（8分）在 $\\triangle ABC$ 中，角 $A,B,C$ 的对边分别为 $a,b,c$，且 $2b\\cos A = a\\cos C + c\\cos A$。\n（1）求 $A$；\n（2）若 $a = \\sqrt{7}$，$b + c = 5$，求 $\\triangle ABC$ 的面积。","points":8,"page":2,"top":56,"bottom":73}
+{"q":"14","kind":"work","text":"（9分）如图，在四棱锥 $P - ABCD$ 中，底面 $ABCD$ 是正方形，$PA \\perp$ 平面 $ABCD$，$PA = AB = 2$，","points":9,"page":2,"top":74,"bottom":79,"cut":true}

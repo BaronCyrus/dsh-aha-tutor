@@ -11,13 +11,17 @@ import { ExplainLayer } from '../ExplainLayer.jsx'
 import { checkDone, checkNotice, explainRequest, givenAnswer, isAnswered, itemSource, lastSlip, regradedResult, regradeResults, shownGrade, takenBackResults, verdictOf } from '../item-check.js'
 import { ItemCard, SlipLine } from '../ItemCard.jsx'
 import { RichText } from '../markdown.jsx'
+import { paperScope } from '../PaperParts.jsx'
+import { PaperSummary } from '../PaperSummary.jsx'
 import { TurnPictures } from '../pictures.jsx'
 import { TeX } from '../math.jsx'
 import { selectingIn } from '../selection.js'
+import { questionNumbers } from '../test-paper.js'
 import { counted, nextStepFor, sessionStats, STAGE_LABELS } from '../practice.js'
 import { conceptIndex, flattenLessons, lessonAfter, nextLesson } from '../../core/course-model.js'
 import { questionWords } from '../../core/item-fix.js'
 import { masteryStage, stageForPercent } from '../../core/mastery.js'
+import { quoteLine } from '../../core/quote.js'
 import { itemSig } from '../../core/mistakes.js'
 import { toDay } from '../../core/planner.js'
 import { dueCards } from '../../core/srs.js'
@@ -29,7 +33,11 @@ import { dueCards } from '../../core/srs.js'
 // review with examId: what is left of the review round before an exam.
 // before: a few questions before that lesson, on what it builds on and the
 // learner got wrong lately (backTo: see LessonScreen).
-export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, deckId, conceptId, examId, before, backTo }) {
+// paperId: questions of a paper to learn from (host/test-papers.js), run being
+// 'first' (to find out what there is to learn: nothing of it counts), 'back'
+// (after learning) or 'variant' (variants of one of them); questionIds: which
+// ones, else the next there are.
+export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, deckId, conceptId, examId, before, backTo, paperId, run, questionIds }) {
   const { api, t, navigate } = useApp()
   const asker = useAsk()
   const job = useJob()
@@ -64,15 +72,26 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
   // ("New set of questions", 「再来一组」).
   const freshSet = useRef(false)
   const noticeCount = useRef(0)
+  // The questions of a paper this sitting has asked so far.
+  const sat = useRef([])
   const latest = useRef({ index: 0, results: [] })
   latest.current = { index, results }
 
   useEffect(() => {
     let live = true
     const load = async () => {
-      const fresh = Boolean(unitId || conceptId) && freshSet.current
+      const fresh = Boolean(unitId || conceptId || paperId) && freshSet.current
       freshSet.current = false
       try {
+        if (paperId) {
+          const first = await api.call(...(run === 'variant' ? ['testpaper/variants', { paperId, questionId: questionIds?.[0], fresh }] : ['testpaper/round', { paperId, run, ...(questionIds ? { questionIds } : {}), skip: sat.current }]))
+          const { round: value, left = 0 } = first.job ? await job.run(null, null, { existing: first.job }) : first
+          sat.current = [...sat.current, ...value.items.map(entry => entry.id)]
+          if (live) setSet({ title: run === 'variant' ? t('tpVariantTitle', { number: value.number }) : t(run === 'first' ? 'tpDoOnce' : 'tpBackTitle'), hint: value.title, items: value.items, language: value.language, more: left, lacking: value.lacking ?? [] })
+          const from = value.items[0]?.context.courseId
+          if (from) api.call('course/get', { courseId: from }).then(detail => { if (live) setContext(detail) }).catch(() => undefined)
+          return
+        }
         if (courseId && !deckId) api.call('course/get', { courseId }).then(detail => { if (live) setContext(detail) }).catch(() => undefined)
         if (examId && mistakes) {
           const session = await api.call('exam/mistake-round', { examId })
@@ -118,7 +137,7 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     }
     load()
     return () => { live = false }
-  }, [courseId, lessonId, unitId, review, mistakes, deckId, conceptId, examId, before, attempt])
+  }, [courseId, lessonId, unitId, review, mistakes, deckId, conceptId, examId, before, paperId, run, attempt])
 
   const item = set?.items[index]
   const record = result => {
@@ -138,14 +157,16 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     const asked = set.items[at]
     const evidenceId = await (evidence.current.get(at) ?? null)
     const from = asked.context?.courseId ?? courseId
-    const value = evidenceId ? await api.call('item/take-back', { evidenceId, ...(from ? { courseId: from } : { examId: asked.context?.examId }) }) : null
+    // A paper keeps the answers to its questions as well, or alone.
+    const printed = ['original', 'variant'].includes(asked.context?.source?.kind) ? { source: asked.context.source } : {}
+    const value = !evidenceId ? null : printed.source && !from ? await api.call('testpaper/take-back', { evidenceId, ...printed }) : await api.call('item/take-back', { evidenceId, ...printed, ...(from ? { courseId: from } : { examId: asked.context?.examId }) })
     if (round.current !== started) return
     evidence.current.delete(at)
     // The question stays as a check fixed it; what the check said of the
     // answer goes.
     setChecks(({ [at]: check, ...rest }) => (check?.item ? { ...rest, [at]: { item: check.item } } : rest))
     setResults(current => takenBackResults(current, at))
-    if (!value) return
+    if (!value?.mastery) return
     // The summary leaves out the concepts no other answer of the round was to.
     const touched = new Set(latest.current.results.filter(result => result.index !== at && counted(result)).flatMap(result => set.items[result.index]?.conceptIds ?? []))
     const settled = next => current => Object.fromEntries(Object.entries({ ...current, ...next }).filter(([id]) => !(id in next) || touched.has(id)))
@@ -158,6 +179,13 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
   // about is kept once a check has graded it.
   function save(at, item, result) {
     const targetCourse = item?.context?.courseId ?? courseId
+    // Before learning, or without a course, the paper takes the answer itself.
+    if (!targetCourse && item?.context?.paperId) {
+      evidence.current.set(at, api.call('testpaper/answer', { source: item.context.source, run: item.context.run, score: result.score, correct: result.correct === true, hinted: result.hintsUsed > 0, guessed: result.confidence === 'guess', ...(result.skipped ? { skipped: true } : {}) })
+        .then(response => response?.evidenceId ?? null)
+        .catch(() => null))
+      return
+    }
     // An exam's own book takes the answer to one of its questions.
     if (!targetCourse && item?.context?.examId) {
       evidence.current.set(at, api.call('exam/mistake-answer', { examId: item.context.examId, source: item.context.source, ...givenAnswer(result), score: result.score, correct: result.correct === true, sig: item.context.sig ?? itemSig(item) })
@@ -203,6 +231,9 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
   }
   const dismiss = key => setNotices(current => current.filter(notice => notice.key !== key))
 
+  // What a question of the round is called: a paper's by its own number.
+  const numberOf = at => (run === 'variant' ? null : set?.items[at]?.context?.number) ?? at + 1
+
   // The teacher checks a question the learner doubts, thinking first. The
   // learner may go on meanwhile: what the check finds still counts (the
   // question fixed, the answer graded again, mastery corrected), and a line
@@ -228,11 +259,11 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       if (value?.result) setResults(current => regradeResults(current, at, value.result))
       if (value?.result && answered.unscored && !answered.takenBack) save(at, keepContext(value.item ?? checks[at]?.item ?? asked, asked), regradedResult(answered, value.result))
       moved(value)
-      if (latest.current.index !== at) notify(checkNotice(t, { index: at, verdict: verdictOf(value, answered), regraded: Boolean(value?.result) && !answered.unscored, earlier: value?.earlier ?? 0 }))
+      if (latest.current.index !== at) notify(checkNotice(t, { n: numberOf(at), verdict: verdictOf(value, answered), regraded: Boolean(value?.result) && !answered.unscored, earlier: value?.earlier ?? 0 }))
     } catch (failure) {
       if (round.current !== started) return
       setChecks(current => ({ ...current, [at]: { ...current[at], status: 'failed', note, error: failure } }))
-      if (latest.current.index !== at) notify(checkNotice(t, { index: at, message: errorText(t, failure) }), () => challenge(at, note))
+      if (latest.current.index !== at) notify(checkNotice(t, { n: numberOf(at), message: errorText(t, failure) }), () => challenge(at, note))
     }
   }
 
@@ -249,6 +280,13 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
     setIndex(0)
     setResults([])
     setRecommendation(null)
+  }
+
+  // On to the next question. One of a paper that is passed over before learning
+  // is one to learn.
+  function goOn() {
+    if (run === 'first' && !latest.current.results.some(result => result.index === index)) save(index, item, { score: 0, correct: false, skipped: true })
+    setIndex(value => value + 1)
   }
 
   // The next mistakes that are due, once a round of them is done.
@@ -274,10 +312,11 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
   if (error) return <div className="aha-page"><ErrorLine error={error} /><div><button type="button" className="aha-btn" onClick={() => { setError(null); setAttempt(value => value + 1) }}>{t('retry')}</button></div></div>
   if (!set) {
     const written = (unitId || conceptId) && job.progress?.label === 'writing' ? t('quizWriting', { count: job.progress.done }) : null
-    return <div className="aha-page"><JobProgress progress={job.progress} label={t(conceptId ? 'makingDrill' : unitId ? 'makingQuiz' : 'makingPractice')} detail={written} onCancel={job.running ? job.cancel : undefined} /></div>
+    return <div className="aha-page"><JobProgress progress={job.progress} label={t(paperId ? (run === 'variant' ? 'tpVarying' : 'tpWorking') : conceptId ? 'makingDrill' : unitId ? 'makingQuiz' : 'makingPractice')} detail={written} onCancel={job.running ? job.cancel : undefined} /></div>
   }
   const onward = before ? buttons => <AfterWarmUp courseId={courseId} lessonId={before} backTo={backTo} kept={() => Promise.allSettled([...evidence.current.values()])}>{buttons}</AfterWarmUp> : null
   if (!set.items.length && before) return <div className="aha-page" style={{ maxWidth: 760 }}><h2 className="aha-title">{set.title}</h2><div className="aha-card">{onward()}</div></div>
+  if (!set.items.length && paperId) return <div className="aha-page"><Empty>{t('tpRoundEmpty')}</Empty><div><button type="button" className="aha-btn" onClick={() => navigate('testpaper', { paperId })}>{t('tpToPaper')}</button></div></div>
   if (!set.items.length) return <div className="aha-page"><Empty>{review ? t(examId ? 'examRoundEmpty' : 'nothingToReview') : mistakes ? t('noMistakesDue') : t('empty')}</Empty></div>
 
   const done = index >= set.items.length
@@ -298,26 +337,29 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       </span>
     </div>
     {index === 0 ? <PartsMissing parts={set.missing} /> : null}
+    {index === 0 && run === 'first' ? <p className="aha-hint">{t('tpFirstHint')}</p> : null}
+    {index === 0 && set.lacking?.length ? <p className="aha-hint" role="status">{t('tpLacking', { questions: questionNumbers(t, set.lacking) })}</p> : null}
     {notices.map(notice => <div key={notice.key} className="aha-itemNotice" role="status">
       <span className="aha-itemNoticeText">🧐 {notice.text}</span>
       {notice.retry ? <button type="button" className="aha-btn" data-size="sm" onClick={() => { dismiss(notice.key); notice.retry() }}>{t('retry')}</button> : null}
       <button type="button" className="aha-btn" data-kind="ghost" data-size="sm" aria-label={t('close')} onClick={() => dismiss(notice.key)}>×</button>
     </div>)}
-    {slip && checks[slip.index]?.status !== 'checking' ? <SlipLine key={slip.index} n={slip.index + 1} onTakeBack={async () => { await takeBack(slip.index); setIndex(slip.index) }} /> : null}
-    {item?.context ? <p className="aha-hint">{[item.context.exam ? item.context.exam.title : '', item.context.courseTitle, item.context.conceptName, item.context.mistake ? t('mistakeContext', { count: item.context.mistake.wrong }) : ''].filter(Boolean).join(' · ')}</p> : null}
+    {slip && checks[slip.index]?.status !== 'checking' ? <SlipLine key={slip.index} n={numberOf(slip.index)} onTakeBack={async () => { await takeBack(slip.index); setIndex(slip.index) }} /> : null}
+    {item?.context?.paperId && run !== 'variant' ? <p className="aha-hint">{t('tpOne', { number: item.context.number })}</p> : item?.context ? <p className="aha-hint">{[item.context.exam ? item.context.exam.title : '', item.context.courseTitle, item.context.conceptName, item.context.mistake ? t('mistakeContext', { count: item.context.mistake.wrong }) : ''].filter(Boolean).join(' · ')}</p> : null}
     {!done ? <>
       {item.context?.mistake?.pictures?.length ? <details key={index} className="aha-previousAnswer">
         <summary>{t('previousAnswerPictures')}</summary>
         <TurnPictures answer pictures={item.context.mistake.pictures} />
       </details> : null}
-      <Askable from="question" title={set.title} off={!isAnswered(results, index)} scope={askedFrom(set, item)} className="aha-card"><PageScope scope={set.pages ?? contextPages(item.context)}><ItemCard key={`${index}`} item={item} language={set.language} from={markedFor(place, set, item)} allowPictures onResult={record} onContinue={() => setIndex(value => value + 1)} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null && !asker.open}
+      <Askable from="question" title={set.title} off={!isAnswered(results, index)} scope={askedFrom(set, item)} className="aha-card"><PageScope scope={set.pages ?? contextPages(item.context)}><ItemCard key={`${index}`} item={item} language={set.language} from={markedFor(place, set, item)} allowPictures onResult={record} onContinue={goOn} continueLabel={index + 1 < set.items.length ? t('continue') : t('confirm')} keyboard={explaining === null && !asker.open}
         onExplain={itemSource(place, item) ? () => setExplaining(index) : undefined}
         onChallenge={itemSource(place, item) ? note => challenge(index, note) : undefined} check={checks[index] ?? null}
-        onTakeBack={() => takeBack(index)} takenBack={results.some(result => result.index === index && result.takenBack)} comesBack={!deckId} draft={draftOf(index)} /></PageScope></Askable>
+        onTakeBack={() => takeBack(index)} takenBack={results.some(result => result.index === index && result.takenBack)} comesBack={!deckId && !(item.context?.paperId && !item.context.courseId)} draft={draftOf(index)} /></PageScope></Askable>
       <p className="aha-hint">{t('keysHint')}</p>
-    </> : <PracticeSummary set={set} stats={stats} context={context} after={after} needs={needs} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
+    </> : paperId ? <PaperSummary paperId={paperId} run={run} set={set} results={results} questionIds={questionIds} courseId={set.items[0]?.context.courseId} after={after} needs={needs} context={context}
+      kept={() => Promise.allSettled([...evidence.current.values()])} onNextRound={set.more ? nextRound : undefined} onNewSet={newSet} /> : <PracticeSummary set={set} stats={stats} context={context} after={after} needs={needs} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
       onRetry={mistakes || examId ? undefined : startOver} onNewSet={(unitId || conceptId) && !review && !deckId ? newSet : undefined} onNextRound={(mistakes || examId) && set.more ? nextRound : undefined} backTab={mistakes ? 'practice' : undefined} examId={review ? examId : undefined} onward={onward} />}
-    {explainingNow ? <ExplainLayer key={`${round.current}:${explaining}`} request={explainingNow.request} about={aboutAnswer(shownItem(explaining), results.find(result => result.index === explaining))} record={explainingNow.record} title={shownItem(explaining).prompt.slice(0, 80)} language={set.language}
+    {explainingNow ? <ExplainLayer key={`${round.current}:${explaining}`} request={explainingNow.request} about={aboutAnswer(shownItem(explaining), results.find(result => result.index === explaining))} record={explainingNow.record} title={quoteLine(shownItem(explaining).prompt, 80)} language={set.language}
       explained={explained.current.get(explaining) ?? null} onStarted={value => explained.current.set(explaining, value)} onClose={() => setExplaining(null)} /> : null}
   </div>
 }
@@ -335,6 +377,7 @@ function contextPages(context) {
 // comes from its own course, a library quiz's from its materials.
 function askedFrom(set, item) {
   if (set.pages?.ids?.length) return { materialIds: set.pages.ids }
+  if (item.context?.paperId && !item.context.courseId) return paperScope(item.context.paperId)
   return item.context?.courseId ? { courseId: item.context.courseId, ...(item.context.lessonId ? { lessonId: item.context.lessonId } : {}) } : undefined
 }
 

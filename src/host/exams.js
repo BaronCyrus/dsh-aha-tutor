@@ -761,7 +761,7 @@ export function createExams({ store, llm, jobs, courses, lessons, pictures, rese
   // mistakes go with it. Past papers stay in the library.
   async function removed({ examId, courseId }) {
     const ids = await store.listIds(store.paths.examPapers(examId), 'ppr')
-    if (courseId && ids.length) await mistakes.dropExam(courseId, ids).catch(() => false)
+    if (courseId && ids.length) await mistakes.dropPapers(courseId, ids).catch(() => false)
     await pictures.removeExam(examId)
     await store.removeDir(store.paths.examDir(examId))
   }

@@ -3,7 +3,8 @@
 // PDFs with, loaded when a page is first looked at, and the file arrives a
 // stretch at a time, so a page of a 200 MB scan opens without all of it.
 
-import { printedBox, quoteSpots, widerBox } from '../core/pages.js'
+import { lineBoxes, printedBox, quoteSpots, widerBox } from '../core/pages.js'
+import { paperMaterialId } from '../core/test-paper-material.js'
 
 // What pdf.js asks for at once, and the most one request to the host takes.
 const CHUNK = 256 * 1024
@@ -19,11 +20,17 @@ const KEPT = 6
 // The picture of a page that goes with a raised hand.
 const PICTURE_WIDTH = 1100
 const PICTURE_QUALITY = 0.8
+// The longer side of a page of a paper to learn from, whose small print and
+// figures a model has to read: about the most it is given of a picture.
+export const SHEET_EDGE = 2200
+const SHEET_QUALITY = 0.82
 
 const route = (path, query) => new URL(`api/aha-tutor/${path}?${query}`, document.baseURI).href
 
-// A photo in the library, as an address for <img>.
+// A photo in the library, as an address for <img>; and a page of a paper to
+// learn from (host/test-papers.js), as the browser drew it once.
 export const photoUrl = id => route('material', `id=${encodeURIComponent(id)}`)
+export const sheetUrl = (paperId, n) => route('material', `id=${encodeURIComponent(paperMaterialId(paperId))}&page=${n}`)
 
 // The bytes [from, to) of a material's file, in as many requests as that
 // takes; each is tried twice.
@@ -62,7 +69,10 @@ function loadPdfjs(version) {
   return ready
 }
 
-const newCanvas = (width, height) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) })
+// A canvas as base64 JPEG.
+export const asJpeg = (canvas, quality = SHEET_QUALITY) => canvas.toDataURL('image/jpeg', quality).replace(/^[^,]*,/u, '')
+
+export const newCanvas = (width, height) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) })
 
 // A PDF of the library, open. id: the material's; bytes: the size of its
 // file; version: the pdf.js the host has. Nothing is drawn yet: see draw.
@@ -199,10 +209,27 @@ export async function openBook({ id, bytes, version }) {
     const viewport = page.getViewport({ scale: PICTURE_WIDTH / page.getViewport({ scale: 1 }).width })
     const canvas = newCanvas(viewport.width, viewport.height)
     await paint(page, canvas, viewport)
-    return canvas.toDataURL('image/jpeg', PICTURE_QUALITY).replace(/^[^,]*,/u, '')
+    return asJpeg(canvas, PICTURE_QUALITY)
   }
 
-  return { pages: doc.numPages, draw, picture, close }
+  // A page of a paper to learn from, as the host keeps it: its picture as
+  // base64 JPEG with its size, and the lines of text that lie on it.
+  async function sheet(number) {
+    const page = await settle(doc.getPage(number))
+    const whole = page.getViewport({ scale: 1 })
+    const viewport = page.getViewport({ scale: SHEET_EDGE / Math.max(whole.width, whole.height) })
+    const canvas = newCanvas(viewport.width, viewport.height)
+    await paint(page, canvas, viewport)
+    const { items } = await settle(page.getTextContent())
+    const runs = items.filter(item => typeof item.str === 'string').map(item => {
+      const [, , c, d, x, y] = pdfjs.Util.transform(whole.transform, item.transform)
+      return { str: item.str, x, y, width: item.width, size: Math.hypot(c, d), eol: item.hasEOL }
+    })
+    page.cleanup()
+    return { image: asJpeg(canvas), width: canvas.width, height: canvas.height, lines: lineBoxes(runs, whole) }
+  }
+
+  return { pages: doc.numPages, draw, picture, sheet, close }
 }
 
 // Marks a quote on a page just drawn; the marks, in reading order.

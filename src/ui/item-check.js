@@ -218,8 +218,8 @@ export function regradeResults(results, index, regraded) {
 
 // The line at the top of the page when a question the learner has left
 // behind is checked: what the teacher found, or that the check failed.
-export function checkNotice(t, { index, verdict, regraded = false, earlier = 0, message }) {
-  if (message !== undefined) return t('itemCheckFailedNotice', { n: index + 1, message })
-  const found = t('itemCheckDone', { n: index + 1, verdict: t(ITEM_VERDICT_KEYS[verdict] ?? ITEM_VERDICT_KEYS.right) })
+export function checkNotice(t, { index, n = index + 1, verdict, regraded = false, earlier = 0, message }) {
+  if (message !== undefined) return t('itemCheckFailedNotice', { n, message })
+  const found = t('itemCheckDone', { n, verdict: t(ITEM_VERDICT_KEYS[verdict] ?? ITEM_VERDICT_KEYS.right) })
   return `${found}${regraded ? t('itemCheckRegraded') : ''}${earlier ? t('itemCheckEarlier', { count: earlier }) : ''}`
 }

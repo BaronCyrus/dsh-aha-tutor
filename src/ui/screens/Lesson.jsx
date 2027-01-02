@@ -5,6 +5,7 @@ import { BoardExport } from '../BoardExport.jsx'
 import { Classroom } from '../Classroom.jsx'
 import { ErrorLine, errorText, LessonSources, Modal, Spinner } from '../components.jsx'
 import { useApp, useLoad } from '../hooks.js'
+import { questionNumbers } from '../test-paper.js'
 import { useVideoExport } from '../useVideoExport.js'
 
 // ready: the learner has been asked about what the lesson builds on (see
@@ -133,8 +134,11 @@ function Completion({ courseId, lessonId, backTo, onClose }) {
 
   const again = Boolean(backTo && result?.inserted)
   const back = backTo ? <button type="button" className="aha-btn aha-resume" data-kind={again ? undefined : 'primary'} onClick={() => navigate('lesson', comeBack(courseId, backTo), { replace: true })}><span>{t('resumeLesson', { title: backTo.title })}</span></button> : null
+  // The questions of a paper this lesson was for come before what is new.
+  const papers = result?.questions ?? []
+  const questions = papers.map(paper => <button key={paper.paperId} type="button" className="aha-btn" data-wrap="true" data-kind="primary" onClick={() => navigate('practice', { paperId: paper.paperId, run: 'back', questionIds: paper.questions.map(question => question.id) })}>📝 {t('tpBack', { questions: questionNumbers(t, paper.questions) })}</button>)
   // The lesson after this one, unless that is the one to go back to.
-  const next = result?.next && result.next.id !== backTo?.lessonId ? <button type="button" className="aha-btn" data-kind={back && !again ? undefined : 'primary'} onClick={() => navigate('lesson', again ? detour(courseId, result.next.id, backTo) : { courseId, lessonId: result.next.id }, { replace: true })}>{t('nextLesson')}: {result.next.title}</button> : null
+  const next = result?.next && result.next.id !== backTo?.lessonId ? <button type="button" className="aha-btn" data-wrap="true" data-kind={(back && !again) || papers.length ? undefined : 'primary'} onClick={() => navigate('lesson', again ? detour(courseId, result.next.id, backTo) : { courseId, lessonId: result.next.id }, { replace: true })}>{t('nextLesson')}: {result.next.title}</button> : null
   return <Modal title={t('lessonDone')} onClose={onClose}>
     {!result ? <>
       <p>{t('selfRate')}</p>
@@ -145,7 +149,9 @@ function Completion({ courseId, lessonId, backTo, onClose }) {
     </> : <div className="aha-col">
       {result.inserted ? <div className="aha-feedback">{t('remedialAdded', { title: result.inserted.title })}</div> : null}
       {result.deeper ? <div className="aha-feedback" data-ok="true">{t('challengeNote')}</div> : null}
+      {papers.length ? <p className="aha-hint">{t('tpLessonBackHint')}</p> : null}
       <div className="aha-row">
+        {questions}
         {again ? <>{next}{back}</> : <>{back}{next}</>}
         <button type="button" className="aha-btn" onClick={() => navigate('practice', { courseId, lessonId })}>{t('doPractice')}</button>
         <button type="button" className="aha-btn" onClick={() => navigate('handout', { courseId, lessonId })}>{t('handoutOfLesson')}</button>

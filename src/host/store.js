@@ -118,6 +118,18 @@ export function createStore({ root }) {
     examAttempts: id => join(paths.examDir(id), 'attempts'),
     examAttempt: (id, paperId) => join(paths.examDir(id), 'attempts', `${assertId(paperId, 'ppr')}.json`),
     examMistakes: id => join(paths.examDir(id), 'mistakes.json'),
+    // The papers the learner wants to be able to do (host/test-papers.js):
+    // their questions, pictures of their pages with the text lying on them,
+    // and the variants written of a question.
+    testPapers: () => join(root, 'testpapers'),
+    testPaperDir: id => join(root, 'testpapers', assertId(id, 'epr')),
+    testPaper: id => join(paths.testPaperDir(id), 'paper.json'),
+    // What each part of it was read as, so that one nobody could read can be
+    // read again alone.
+    testPaperReading: id => join(paths.testPaperDir(id), 'reading.json'),
+    testPaperPage: (id, n) => join(paths.testPaperDir(id), 'pages', `p${pageNumber(n)}.jpg`),
+    testPaperLines: (id, n) => join(paths.testPaperDir(id), 'pages', `p${pageNumber(n)}.json`),
+    testPaperVariants: (id, questionId) => join(paths.testPaperDir(id), 'variants', `${assertId(questionId, 'qst')}.json`),
     profile: () => join(root, 'profile.json'),
     plan: () => join(root, 'plan.json'),
     prefs: () => join(root, 'prefs.json'),
@@ -266,6 +278,11 @@ export const KIND_PREFIX = Object.freeze({
   decks: 'dck',
   sheets: 'chs',
 })
+
+function pageNumber(n) {
+  if (!Number.isInteger(n) || n < 1 || n > 999) throw new TypeError('invalid page')
+  return n
+}
 
 function assertKind(kind) {
   if (!Object.hasOwn(KIND_PREFIX, kind)) throw new TypeError(`unknown collection "${kind}"`)

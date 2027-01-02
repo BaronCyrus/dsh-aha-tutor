@@ -451,8 +451,8 @@ export async function readPdfPages(bytes, { pages, signal } = {}) {
 // printed page number (`label`) when the PDF declares page labels or its
 // pages show their numbers, and running heads, feet and page numbers are
 // left out of the text. The outline comes from the bookmarks, or from the
-// headings on the pages.
-export async function extractPdf(bytes, { signal, recognize } = {}) {
+// headings on the pages. bare: a scan nobody reads the text of here will do.
+export async function extractPdf(bytes, { signal, recognize, bare = false } = {}) {
   const { pdfjs, doc, close } = await openPdf(bytes)
   try {
     let title = ''
@@ -498,13 +498,13 @@ export async function extractPdf(bytes, { signal, recognize } = {}) {
     })))
     // A scan whose pages could not be read at all is reported, not kept
     // with nothing in it but the odd page number.
-    if (pictured.length === doc.numPages && !read.note?.read) {
+    if (!bare && pictured.length === doc.numPages && !read.note?.read) {
       if (!read.available) throw new MaterialError('scan-needs-vision', 'This PDF is a scan; reading it needs a model that can see images')
       throw read.error ?? new MaterialError('no-text', 'No text found in this PDF')
     }
     const recognized = new Map(pictured.slice(0, read.texts.length).map((pageNumber, index) => [pageNumber, read.texts[index]]))
     const chunks = texts.flatMap((pageText, index) => chunkText([pageText, recognized.get(index + 1)].filter(Boolean).join('\n\n'), { page: index + 1, ...(labels?.[index] ? { label: labels[index] } : {}) }))
-    if (!chunks.length) throw read.error ?? new MaterialError('no-text', 'No text found in this PDF')
+    if (!bare && !chunks.length) throw read.error ?? new MaterialError('no-text', 'No text found in this PDF')
     return { title, pages: doc.numPages, chunks, ocr: read.note, labels, printed: labels ? (declared ? 'pdf' : 'pages') : null, outline }
   } finally {
     await close()
@@ -675,8 +675,8 @@ export async function extractTranscript({ name, bytes }) {
 
 // recognize(sources), when given, reads the text in pictures (see
 // readPictures). A material made from pictures carries `ocr`: what was
-// read, what failed and why, and what was left unread.
-export async function ingestFile({ name, bytes, signal, recognize }) {
+// read, what failed and why, and what was left unread. bare: see extractPdf.
+export async function ingestFile({ name, bytes, signal, recognize, bare = false }) {
   if (!bytes?.length) throw new MaterialError('empty', 'The file is empty')
   if (bytes.length > MAX_UPLOAD_BYTES) throw new MaterialError('too-large', `The file is larger than ${MAX_UPLOAD_MB} MB`)
   const kind = detectKind(name, bytes)
@@ -690,7 +690,7 @@ export async function ingestFile({ name, bytes, signal, recognize }) {
     return finish(kind, baseTitle, chunkText(read.texts[0] ?? '', {}), { mime, ...(read.available ? { ocr: read.note } : {}) })
   }
   if (kind === 'pdf') {
-    const result = await extractPdf(bytes, { signal, recognize })
+    const result = await extractPdf(bytes, { signal, recognize, bare })
     return finish(kind, result.title || baseTitle, result.chunks, { pages: result.pages, ocr: result.ocr, outline: result.outline, labels: result.labels, printed: result.printed })
   }
   if (kind === 'docx') {

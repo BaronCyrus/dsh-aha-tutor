@@ -2,6 +2,25 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **从卷子学** (Learn from a paper): an exam paper, as a PDF, photos, a Word file or text, is read question by question, with its figures as they are printed, its points, and what each question is on, ideas that several questions share being one. Answers printed with it, apart from it or at the end of the same file are its key; the others the teacher works out when they are needed, which the page says. What the reading may have missed is pointed out, and a question can be mended, added or deleted.
+- The learner says which questions are to be learned: by doing the paper once, which counts for nothing, by ticking what they can do, or all of them. They become a course of their own, about a lesson to an idea, or join a course there is as a change to its outline. While an outline is looked over, **卷子查漏题** says which questions are in no lesson yet and has the teacher put them in.
+- After the last lesson a question takes, the end of the lesson, the course page and the paper lead back to it. A question is learned once it was right without a hint or a guess and then a variant of it was, of three the teacher writes at a time. These answers count toward mastery, and wrong ones go to the course's mistake book as 「卷子原题」 and 「变式题」, with their figures, also on the way to Anki.
+- The teacher is told what each question asks for and never the question itself, so that no lesson works it beforehand. A practice question, a quiz or a drill that hits on the very formula of a question still to be learned is left out.
+- Papers have a page of their own in the library; a past paper in the library or in exam prep can be taken as one. Of a file longer than twelve pages the learner says which pages the paper is on.
+
+### Changed
+
+- A line with several gaps to fill in (____) shows them as gaps; two of them used to turn the words between them bold.
+- The title over **讲这题** ends before a formula instead of inside it.
+
+### Fixed
+
+- An outline in which the model had put later units into the first one lost their lessons; they are taken out again.
+
 ## 2.5.0 - 2027-01-02
 
 ### Added

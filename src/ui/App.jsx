@@ -27,6 +27,7 @@ import { StudioScreen } from './screens/Studio.jsx'
 import { CardsScreen, ItemScreen, PracticeScreen, SheetScreen } from './screens/Study.jsx'
 import { ExamScreen } from './screens/Exam.jsx'
 import { PaperScreen } from './screens/Paper.jsx'
+import { TestPaperScreen } from './screens/TestPaper.jsx'
 
 const NAV = [
   ['home', 'navHome', 'home'],
@@ -60,15 +61,17 @@ const SCREENS = {
   plan: PlanScreen,
   exam: ExamScreen,
   paper: PaperScreen,
+  testpaper: TestPaperScreen,
   profile: ProfileScreen,
   settings: SettingsScreen,
   about: AboutScreen,
 }
 
-const ROOT_OF = { craft: 'courses', course: 'courses', lesson: 'courses', handout: 'courses', practice: 'courses', project: 'courses', cards: 'studio', sheet: 'studio', item: 'studio', exam: 'plan', paper: 'plan' }
+const ROOT_OF = { craft: 'courses', course: 'courses', lesson: 'courses', handout: 'courses', practice: 'courses', project: 'courses', cards: 'studio', sheet: 'studio', item: 'studio', exam: 'plan', paper: 'plan', testpaper: 'materials' }
 // Flashcards and cheat sheets of a course belong to the courses, not the library.
-// A round of an exam's own mistakes belongs to the plan, where exams are.
-const rootOf = route => (route.params?.courseId && ['cards', 'sheet'].includes(route.screen) ? 'courses' : route.screen === 'practice' && route.params?.examId ? 'plan' : ROOT_OF[route.screen] ?? route.screen)
+// A round of an exam's own mistakes belongs to the plan, where exams are, and
+// the questions of a paper to learn from to the library, where that is.
+const rootOf = route => (route.params?.courseId && ['cards', 'sheet'].includes(route.screen) ? 'courses' : route.screen === 'practice' && route.params?.examId ? 'plan' : route.screen === 'practice' && route.params?.paperId ? 'materials' : ROOT_OF[route.screen] ?? route.screen)
 
 // The materials that pages named on a screen are in: those of its course,
 // the lesson's own pages first. A screen about something else names its own

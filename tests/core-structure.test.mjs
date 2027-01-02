@@ -5,7 +5,6 @@ import { boardToMarkdown, boardToPlainText, estimateSpeechMs, estimateWriteMs, n
 import { exportCoursePack, importCoursePack, parseCoursePack } from '../src/core/coursepack.js'
 import {
   blueprintDiff,
-  shortCourseTitle,
   blueprintOutline,
   courseProgress,
   findLesson,
@@ -14,6 +13,7 @@ import {
   intakeSummary,
   keepConcepts,
   lessonAfter,
+  liftUnits,
   nextLesson,
   normalizeBlueprint,
   normalizeCheatsheet,
@@ -22,6 +22,7 @@ import {
   normalizeQuestionnaire,
   outlineForPrompt,
   safeRelativePath,
+  shortCourseTitle,
 } from '../src/core/course-model.js'
 import { assertId, isId, newId } from '../src/core/ids.js'
 import { extractJson, parseJsonLines, quoteBareKeys, repairTruncated } from '../src/core/json-extract.js'
@@ -139,6 +140,22 @@ test('blueprint normalization drops empty parts, clamps minutes and sanitizes pr
   assert.equal(safeRelativePath('C:/x.txt'), null)
   assert.equal(safeRelativePath('bad:name.txt'), null)
   assert.equal(safeRelativePath('trailing.'), null)
+})
+
+test('units and lectures a model put into one another are taken out again, in their order', () => {
+  const lesson = title => ({ title })
+  const lecture = (title, ...lessons) => ({ title, lessons })
+  const unit = (title, ...lectures) => ({ title, lectures })
+  const shape = units => units.map(({ title, lectures }) => [title, (lectures ?? []).map(entry => [entry.title, (entry.lessons ?? []).map(({ title: name }) => name)])])
+  const sound = [unit('甲', lecture('一', lesson('1'), lesson('2')), lecture('二', lesson('3'))), unit('乙', lecture('三', lesson('4')))]
+  assert.deepEqual(liftUnits(sound), sound, 'a sound outline stays as it is')
+  // A bracket left open: what comes after is among what came before.
+  assert.deepEqual(shape(liftUnits([unit('甲', lecture('一', lesson('1')), unit('乙', lecture('二', lesson('2')), unit('丙', lecture('三', lesson('3')))))])), [['甲', [['一', ['1']]]], ['乙', [['二', ['2']]]], ['丙', [['三', ['3']]]]])
+  assert.deepEqual(shape(liftUnits([unit('甲', lecture('一', lesson('1'), lecture('二', lesson('2'), lesson('3'))), lecture('三', lesson('4')))])), [['甲', [['一', ['1']], ['二', ['2', '3']], ['三', ['4']]]]])
+  assert.deepEqual(shape(liftUnits([unit('', unit('甲', lecture('一', lesson('1'))))])), [['甲', [['一', ['1']]]]], 'one that held only units is gone')
+  assert.deepEqual(liftUnits([{ title: '还没写' }, { title: '空', lectures: [] }]), [{ title: '还没写' }, { title: '空', lectures: [] }])
+  assert.deepEqual([liftUnits(undefined), liftUnits('x'), liftUnits([null])], [[], [], [null]])
+  assert.deepEqual(blueprintOutline({ title: 'x', units: [unit('甲', lecture('一', lesson('1')), unit('乙', lecture('二', lesson('2'))))] }).units.map(({ title }) => title), ['甲', '乙'], 'also while it is being written')
 })
 
 test('course queries walk lessons in order and report progress', () => {

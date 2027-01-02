@@ -115,8 +115,8 @@ test('methods are distilled from picked materials, looked over, changed and kept
   let done
   answers['method/distill'] = () => ({ job: { id: 'job_x', wait: new Promise(resolve => { done = () => { state.found = structuredClone(FOUND); resolve({ count: 2 }) } }) } })
   const { home, sent, toasts } = await render('MaterialsScreen', answers)
-  assert.deepEqual(tabs(home).map(textOf), ['资料 2', '解题方法 0'], 'there to be found before there is any')
-  await act(async () => { tabs(home)[1].props.onClick() })
+  assert.deepEqual(tabs(home).map(textOf), ['资料 2', '卷子 0', '解题方法 0'], 'there to be found before there is any')
+  await act(async () => { tabs(home).at(-1).props.onClick() })
   assert.match(textOf(home), /还没有解题方法/u)
   await press(home, '提炼方法')
   assert.equal(buttons(home, '开始提炼')[0].props.disabled, true)
@@ -155,7 +155,7 @@ test('methods are distilled from picked materials, looked over, changed and kept
   assert.deepEqual(sent('method/found-apply'), [{ keys: ['s1'] }])
   assert.deepEqual(toasts, ['存好了：新增 1 条。'])
   assert.deepEqual(state.methods.map(entry => entry.title), ['我的四步法'])
-  assert.deepEqual(tabs(home).map(textOf), ['资料 2', '解题方法 1'])
+  assert.deepEqual(tabs(home).map(textOf), ['资料 2', '卷子 0', '解题方法 1'])
 })
 
 test('nothing found, all of it known, and a failure are each said; a running one is followed', async () => {
@@ -212,7 +212,7 @@ test('a material and a course lead to distilling from them', async () => {
   const { answers } = host()
   const { home } = await render('MaterialsScreen', answers)
   await press(home, '提炼方法')
-  assert.equal(tabs(home)[1].props['aria-selected'], true)
+  assert.equal(tabs(home).at(-1).props['aria-selected'], true)
   assert.equal(buttons(home, '开始提炼')[0].props.disabled, false)
 
   const lesson = { id: 'les_a00001', title: '分封制', summary: '', objectives: [], concepts: [], estMinutes: 10, kind: 'lesson' }

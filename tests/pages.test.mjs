@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { chunksAt, flowLines, locatePage, materialPlaces, namedParts, pagesToCompare, placeName, placeOf, placeTyped, printedBox, quoteSpots, sameBook, widerBox } from '../src/core/pages.js'
+import { chunksAt, flowLines, lineBoxes, locatePage, materialPlaces, namedParts, pagesToCompare, placeName, placeOf, placeTyped, printedBox, quoteSpots, sameBook, widerBox } from '../src/core/pages.js'
 import { createCourses } from '../src/host/courses.js'
 import { MATERIAL_PATH, materialRoute, PDFJS_PATH, pdfjsRoute, uploadRoute } from '../src/host/http.js'
 import { createJobs } from '../src/host/jobs.js'
@@ -150,6 +150,21 @@ test('the text of a page flows in paragraphs, not in the lines it was printed in
   assert.equal(flowLines('电场强度是矢量它的方向与正电荷受力的方向相同。\n磁感应强度也是矢量方向由小磁针的指向来定。\n短行\n电场强度是矢量它的方向与正电荷受力的方向相反'), '电场强度是矢量它的方向与正电荷受力的方向相同。\n磁感应强度也是矢量方向由小磁针的指向来定。\n短行\n电场强度是矢量它的方向与正电荷受力的方向相反', 'a full line that ends its sentence ends the paragraph')
   assert.equal(flowLines('床前明月光\n疑是地上霜\n举头望明月'), '床前明月光\n疑是地上霜\n举头望明月', 'short lines are left alone')
   assert.equal(flowLines(''), '')
+})
+
+test('the lines of a page are found with where they lie, columns apart', () => {
+  const page = { width: 600, height: 800 }
+  const run = (str, x, y, width, more = {}) => ({ str, x, y, width, size: 10, eol: false, ...more })
+  assert.deepEqual(lineBoxes([run('1. 已知', 60, 100, 40), run(' ', 100, 100, 3), run('A', 103, 98, 8, { size: 12 }), run(' 是集合', 112, 100, 40, { eol: true }), run('A. 甲', 60, 120, 30), run('B. 乙', 300, 120, 30, { eol: true })], page), [
+    { text: '1. 已知 A 是集合', left: 0.1, top: 0.112, right: 0.253, bottom: 0.129 },
+    { text: 'A. 甲', left: 0.1, top: 0.139, right: 0.15, bottom: 0.153 },
+    { text: 'B. 乙', left: 0.5, top: 0.139, right: 0.55, bottom: 0.153 },
+  ])
+  // A raised figure belongs to its line; the next line and a word further left do not.
+  assert.deepEqual(lineBoxes([run('x', 60, 100, 6), run('2', 66, 96, 4, { size: 6 }), run('下一行', 60, 116, 30), run('回到左边', 20, 116, 40)], page).map(({ text }) => text), ['x2', '下一行', '回到左边'])
+  // What hangs over the edge of the page ends there.
+  assert.deepEqual(lineBoxes([run('宽', -20, 2, 900)], page), [{ text: '宽', left: 0, top: 0, right: 1, bottom: 0.006 }])
+  assert.deepEqual([lineBoxes([], page), lineBoxes(undefined, page), lineBoxes([run('  ', 10, 10, 5)], page)], [[], [], []])
 })
 
 test('the margins of a page are left out, a page without any is shown whole', () => {

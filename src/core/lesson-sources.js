@@ -7,19 +7,22 @@
 // A lesson's source: { materialId, first, last, title, page, end, label,
 // endLabel }: chunk numbers first–last (1-based, inclusive) of the material,
 // the outline entry's title, and the pages they are on (in the file, and as
-// printed). One of a course used as a material also has `key`, what the entry
-// is in that course (see placedSource in contents.js).
+// printed). One of a course or of an exam paper used as a material also has
+// `key`, what the entry is in that course, or which question of the paper (see
+// placedSource in contents.js).
 
 import { contentsTree, namedEntry, placedSource, takesAll } from './contents.js'
 
 // perLesson: the contents entries a lesson keeps of those it names. taught:
 // how many it can name and still teach each of them, the most course design
 // is asked for (3 in a 系统课, whose lessons go deeper). perUnit: the entries
-// one unit of a 系统课's skeleton covers.
-export const SOURCE_LIMITS = Object.freeze({ perLesson: 8, taught: 4, perUnit: 24, span: 4000, terms: 6 })
+// one unit of a 系统课's skeleton covers. questions: the questions of papers a
+// lesson may be for besides, which are no more to read for it.
+export const SOURCE_LIMITS = Object.freeze({ perLesson: 8, taught: 4, perUnit: 24, questions: 24, span: 4000, terms: 6 })
 
 const MATERIAL_ID = /^mat_[a-z0-9]{6,40}$/u
-const ENTRY_KEY = /^(?:unt|lec|les)_[a-z0-9]{6,40}$/u
+const ENTRY_KEY = /^(?:unt|lec|les|qst)_[a-z0-9]{6,40}$/u
+const isQuestion = source => source.key?.startsWith('qst_') === true
 const text = (value, max) => (value === null || value === undefined ? '' : String(value).replace(/\u0000/gu, '').trim().slice(0, max))
 const count = value => {
   const number = Math.round(Number(value))
@@ -51,13 +54,16 @@ export function normalizeSource(raw) {
 export function normalizeSources(raw, max = SOURCE_LIMITS.perLesson) {
   const seen = new Set()
   const sources = []
+  const room = { entries: max, questions: SOURCE_LIMITS.questions }
   for (const item of Array.isArray(raw) ? raw : []) {
     const source = normalizeSource(item)
-    const key = source ? `${source.materialId}:${source.first}:${source.last}` : ''
-    if (!source || seen.has(key)) continue
+    const kind = source && isQuestion(source) ? 'questions' : 'entries'
+    // A question is known by its key: its passages move as the paper changes.
+    const key = source ? (kind === 'questions' ? `${source.materialId}:${source.key}` : `${source.materialId}:${source.first}:${source.last}`) : ''
+    if (!source || seen.has(key) || !room[kind]) continue
     seen.add(key)
     sources.push(source)
-    if (sources.length >= max) break
+    room[kind] -= 1
   }
   return sources
 }

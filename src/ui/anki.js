@@ -8,18 +8,19 @@ import { escapeHtml, markupHtml } from '../core/markup-html.js'
 import { downloadName } from './api.js'
 
 // The picture of a question's figure, named by what is drawn, so that the
-// same figure is the same file in every export. Null without a figure.
+// same figure is the same file in every export. Null without a figure. One that
+// is printed on a paper (scan) is a part of its page.
 export function figureName(item) {
-  const drawn = item.plot ? JSON.stringify(item.plot) : item.svg
-  return drawn ? `aha-${hex(sha1(new TextEncoder().encode(drawn))).slice(0, 24)}.png` : null
+  const drawn = item.plot ? JSON.stringify(item.plot) : item.svg ?? (item.scan?.areas?.length ? JSON.stringify([item.scan.paperId, item.scan.areas.map(({ page, left, top, right, bottom }) => [page, left, top, right, bottom])]) : null)
+  return drawn ? `aha-${hex(sha1(new TextEncoder().encode(drawn))).slice(0, 24)}.${item.plot || item.svg ? 'png' : 'jpg'}` : null
 }
 
-// The figures the mistakes show, each once: [{ name, svg, plot }].
+// The figures the mistakes show, each once: [{ name, svg, plot, scan }].
 export function figuresOf(mistakes) {
   const figures = new Map()
   for (const { item } of mistakes) {
     const name = figureName(item)
-    if (name) figures.set(name, { name, svg: item.svg, plot: item.plot })
+    if (name) figures.set(name, { name, svg: item.svg, plot: item.plot, ...(item.scan && !item.svg && !item.plot ? { scan: item.scan } : {}) })
   }
   return [...figures.values()]
 }

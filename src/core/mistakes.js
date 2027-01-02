@@ -215,7 +215,7 @@ export function listMistakes(entries) {
       unitId: entry.unitId ?? null,
       kind: item.kind ?? '',
       prompt: item.prompt ?? '',
-      figure: Boolean(item.svg || item.plot),
+      figure: Boolean(item.svg || item.plot || item.scan),
       answer: clip(responseText(item, cleanResponse(item, state.response)), 120),
       ...(state.pictures ? { pictures: state.pictures } : {}),
       wrong: state.wrong,

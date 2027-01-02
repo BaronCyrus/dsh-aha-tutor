@@ -10,6 +10,38 @@ import { fixCjkRadicals } from './cjk.js'
 // the file.
 const nameOf = chunk => chunk.label ?? (chunk.page ? String(chunk.page) : '')
 
+// ── where text lies ─────────────────────────────────────────────────────────
+
+// The lines of text on a page with where each lies on it: [{ text, left, top,
+// right, bottom }], in shares of the page. runs: pdf.js's text items as they
+// are placed on the page shown, { str, x, y, width, size, eol }, y being the
+// baseline, from the top. Words far apart are lines of their own: those of two
+// columns, or options side by side.
+export function lineBoxes(runs, { width, height }) {
+  const lines = []
+  let line = null
+  const share = (value, whole) => Math.round(Math.min(1, Math.max(0, value / whole)) * 1000) / 1000
+  const close = () => {
+    if (line) lines.push({ text: line.text.replace(/\s+/gu, ' ').trim(), left: share(line.left, width), top: share(line.y - line.size * 0.85, height), right: share(line.right, width), bottom: share(line.y + line.size * 0.25, height) })
+    line = null
+  }
+  for (const { str, x, y, width: wide, size, eol } of runs ?? []) {
+    if (str.trim()) {
+      const most = Math.max(line?.size ?? 0, size)
+      if (line && (Math.abs(y - line.y) > Math.max(2, most * 0.6) || x - line.right > most * 4 || x < line.left - most)) close()
+      line ??= { text: '', left: x, right: x, y, size }
+      line.text += str
+      line.right = Math.max(line.right, x + wide)
+      line.size = Math.max(line.size, size)
+    } else if (line) {
+      line.text += str
+    }
+    if (eol) close()
+  }
+  close()
+  return lines
+}
+
 // ── places to turn to ───────────────────────────────────────────────────────
 
 // Where a chunk that is on no page stands: its slide, picture or section.

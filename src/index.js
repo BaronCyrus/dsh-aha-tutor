@@ -35,6 +35,8 @@ import { createSpeechInput } from './host/speech.js'
 import { createStore, DATA_DIR_NAME, resolveDshHome } from './host/store.js'
 import { createPictures } from './host/pictures.js'
 import { createStudio } from './host/studio.js'
+import { createPaperShelf } from './host/test-paper-shelf.js'
+import { createTestPapers } from './host/test-papers.js'
 import { createTts } from './host/tts.js'
 
 export const name = 'aha-tutor'
@@ -69,7 +71,9 @@ export function apply(ctx) {
   const courses = createCourses({ store, llm, jobs, research, mistakes, pictures, filing, learner })
   const merger = createMerger({ store, llm, jobs, courses, learner, pictures })
   const papers = createPapers({ store })
-  const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers, uiLanguage: () => uiLanguage })
+  const shelf = createPaperShelf({ store })
+  const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers, testPapers: shelf, uiLanguage: () => uiLanguage })
+  const testPapers = createTestPapers({ store, llm, jobs, shelf, courses, filing, mistakes, uiLanguage: () => uiLanguage })
   exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })
   const exporter = createExports({ store, courses, mistakes, papers })
   const folders = createFolders({ store })
@@ -98,7 +102,7 @@ export function apply(ctx) {
   }
 
   const routes = {
-    ...createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter }),
+    ...createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter, testPapers }),
     'app/info': payload => info(payload),
     'samples/list': () => samples.list(),
     'samples/import': payload => samples.importSample({ id: payload.id }),

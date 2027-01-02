@@ -21,6 +21,7 @@ import { marksHold, marksIn, marksThen } from '../core/method-names.js'
 import { methodMark, methodsOf } from '../core/methods.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
 import { materialPlaces, placeName } from '../core/pages.js'
+import { QUESTION_PICTURES } from '../core/pictures.js'
 import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
 import { quotedQuestion } from '../core/quote.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
@@ -34,6 +35,7 @@ import { createPapers } from './papers.js'
 import { createPictures } from './pictures.js'
 import { readShaky } from './prerequisites.js'
 import { askPrompt, challengePrompt, cheatsheetPrompt, correctionPrompt, detectLanguage, drillPrompt, explainItemPrompt, flashcardsPrompt, gradePrompt, handoutPrompt, lessonPrompt, quizPrompt, quotePrompt, reexplainPrompt, verifyItemPrompt, verifyStepPrompt } from './prompts.js'
+import { createPaperShelf, isPaperSource } from './test-paper-shelf.js'
 
 const EVENTS_KEPT = 200
 // Questions and re-explanations kept per lesson, replayed where they were asked.
@@ -50,6 +52,8 @@ const KIND_DIRECTIVES = Object.freeze({ remedial: 'remediate', review: 'review',
 const THREAD_JOBS = ['assist/turn', 'item/explain', 'quote/explain']
 // Earlier open answers to a fixed question the grader looks at again.
 const EARLIER_OPEN = 3
+// The longest question a grader is given: one on a passage of an exam paper.
+const QUESTION_CHARS = 10_000
 // The material a raised hand is answered from, in characters.
 const ASK_PASSAGE_CHARS = 3500
 // Room for the page the learner has open beside the board, on top of that.
@@ -66,7 +70,7 @@ const DRILL_EARLIER = 40
 // Turns an instant-help thread keeps (as studio.js does).
 const THREAD_TURNS = 20
 
-export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), papers = createPapers({ store }), uiLanguage = () => 'zh-CN' }) {
+export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), papers = createPapers({ store }), testPapers = createPaperShelf({ store, now }), uiLanguage = () => 'zh-CN' }) {
   const stamp = () => now().toISOString()
   // The methods each board being written may go by, as they were when it was
   // begun: { [method id]: mark }, by the key of its job.
@@ -625,14 +629,17 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     })
     // A set on a concept sits in its concept's lesson; once answered, the next
     // 「练这个知识点」 writes a new one.
-    const placeLesson = key && item.source.kind === 'drill' ? index.get(item.source.conceptId)?.lessonId ?? null : key && item.source.kind === 'paper' ? ids.map(id => index.get(id)?.lessonId).find(Boolean) ?? null : undefined
+    const placeLesson = key && item.source.kind === 'drill' ? index.get(item.source.conceptId)?.lessonId ?? null : key && item.source.kind === 'paper' ? ids.map(id => index.get(id)?.lessonId).find(Boolean) ?? null : key && isPaperSource(item.source) ? lessonId ?? null : undefined
     if (key && item.source.kind === 'drill') await markDrillStarted(courseId, item.source).catch(() => undefined)
     const noted = key ? await noteMistake(courseId, { source: item.source, ...answer, conceptIds: ids, id: evidenceId, at, evidence, lessonId: placeLesson }) : false
+    // A question of a paper the learner learns from, or a variant of it: how far
+    // it is shows on the paper.
+    const onPaper = key && isPaperSource(item.source) ? await testPapers.answered(item.source, { id: evidenceId, at: new Date(at).toISOString(), score: evidence.score, correct: evidence.correct === true, hinted: Number(evidence.hintsUsed) > 0, guessed: evidence.confidence === 'guess' }).then(() => true, () => false) : false
     const states = ids.map(id => next.concepts[id]).filter(Boolean)
     return {
       ...standing(states, at),
-      // Also the id of an answer only the mistake book keeps, so a check of its question finds it there.
-      evidenceId: ids.length || answer?.pictures || noted ? evidenceId : null,
+      // Also the id of an answer only the mistake book or a paper keeps, so a check of its question finds it there.
+      evidenceId: ids.length || answer?.pictures || noted || onPaper ? evidenceId : null,
     }
   }
 
@@ -682,11 +689,13 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // concepts and their reviews go back to before it and take every later
   // answer again, and its photos are free for another try. A call that broke
   // off can be made again: what is taken back already stays so. Returns how
-  // the concepts stand now, null for one no answer is left of.
-  async function takeBack({ courseId, evidenceId }) {
+  // the concepts stand now, null for one no answer is left of. source: the
+  // question, where its paper keeps the answer too.
+  async function takeBack({ courseId, evidenceId, source = null }) {
     const course = await courses.readCourse(courseId)
     const index = conceptIndex(course)
     await mistakes.takeBack(course.id, evidenceId)
+    if (isPaperSource(source)) await testPapers.takenBack(itemKey(source), evidenceId)
     let taken = null
     let progress = await readProgress(store, course.id)
     if (progress.evidenceLog?.some(entry => entry.id === evidenceId)) {
@@ -711,6 +720,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // fixed there (book: true).
   async function itemPlace(source, sig = null) {
     if (source.kind === 'paper') return paperPlace(source, sig)
+    if (isPaperSource(source)) return printedPlace(source, sig)
     if (!sig || source.kind === 'deck') return keptPlace(source)
     const kept = await keptPlace(source).catch(error => { if (error?.code === 'not-found') return null; throw error })
     if (kept && itemSig(kept.item) === sig) return kept
@@ -748,13 +758,34 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     return { item: book.item, course, lessonId: lessonOf(book.item), language: kept?.language ?? course?.language ?? 'zh-CN', scope: kept?.scope ?? course?.title ?? '', materialIds: kept?.materialIds ?? [], save: book.save, book: true }
   }
 
+  // A question of a paper the learner learns from, or a variant of one: where
+  // the paper keeps it, or as it was answered in its course's mistake book,
+  // when it reads otherwise by now.
+  async function printedPlace(source, sig) {
+    const kept = await keptPlace(source).catch(error => { if (error?.code === 'not-found') return null; throw error })
+    if (kept && (!sig || itemSig(kept.item) === sig)) return kept
+    const book = source.courseId ? await mistakes.place(source.courseId, itemKey(source), sig) : null
+    if (book) {
+      const course = kept?.course ?? await courses.readCourse(source.courseId)
+      return { lessonId: null, language: course.language, scope: course.title, ...kept, course, item: book.item, save: book.save, book: true }
+    }
+    if (kept) return kept
+    throw new TutorError('not-found', 'Not found')
+  }
+
   // Where a course or the library keeps a question: a lesson's practice, a
   // unit quiz, a quiz from the library, the check of a lesson step, or a set
   // on one concept (a review session draws on practice, checks and sets);
-  // or a mock paper. save(change) rewrites it there and returns it as saved.
+  // or a mock paper, or a paper to learn from. save(change) rewrites it there
+  // and returns it as saved.
   async function keptPlace(source) {
     const missing = () => new TutorError('not-found', 'Not found')
     if (source.kind === 'paper') return { ...(await papers.place(source)), course: null, lessonId: null }
+    if (isPaperSource(source)) {
+      const course = source.courseId ? await courses.readCourse(source.courseId).catch(() => null) : null
+      const place = await testPapers.place(source, course)
+      return { ...place, course: course && courseFor(course, findLesson(course, place.lessonId)?.unit) }
+    }
     const rewrite = (path, listOf) => async change => {
       let saved = null
       await store.updateJson(path, null, value => {
@@ -829,6 +860,20 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     return { views, refs, attachments: images.length ? { images, requireImages: true } : {} }
   }
 
+  // What a model sees with a question: the learner's photos (input, as
+  // answerInput gives it) and, behind them, the page of the paper the
+  // question's figure is printed on, as far as there is room for it.
+  async function withFigure(place, input, purpose) {
+    const own = input.attachments?.images ?? []
+    const room = QUESTION_PICTURES - own.length
+    const pages = place.figures && room > 0 && llm.supportsImages?.(purpose) ? (await place.figures()).images.slice(0, room) : []
+    const about = place.item.scan?.about ?? ''
+    return {
+      figure: about || pages.length ? { about, pages: pages.length } : null,
+      attachments: pages.length ? { ...input.attachments, images: [...own, ...pages] } : input.attachments ?? {},
+    }
+  }
+
   // Earlier answers to a question a check fixed (in another round, a review
   // or the lesson itself) graded again against the fixed question, and
   // corrected in the learner's progress. Open answers go to the grader, the
@@ -882,6 +927,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const answer = cleanResponse(place.item, logged?.item?.response ?? response)
       const photos = logged?.item ? logged.item.pictures?.map(ref => ref.id) : pictureIds
       const input = await answerInput(photos, answer, { purpose: 'teach', courseId: place.course?.id, key, evidenceId, examId: source.examId, signal: api.signal })
+      const { figure, attachments } = await withFigure(place, input, 'teach')
       const written = place.item.kind === 'short' || place.item.kind === 'work'
       const ungraded = written && shown.unscored === true && !evidenceId
       const told = ungraded ? `No grade was settled. The graders were not sure and asked the learner: ${shown.doubt || '(no reason kept)'}` : written
@@ -891,8 +937,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const checked = await generateJson(llm, {
         purpose: 'teach',
         effort: 'low',
-        ...input.attachments,
-        prompt: verifyItemPrompt({ scope: place.scope, language: place.language, item: itemForCheck(place.item), kind: place.item.kind, response: responseText(place.item, answer), grading: told, note: doubt, views: input.views, ungraded, learner: await readTeaching(store, { course: place.course }) }),
+        ...attachments,
+        prompt: verifyItemPrompt({ scope: place.scope, language: place.language, item: itemForCheck(place.item), kind: place.item.kind, response: responseText(place.item, answer), grading: [told, place.item.key?.from === 'paper' ? 'The answer is the one printed with the paper the question is from.' : ''].filter(Boolean).join('\n'), note: doubt, views: input.views, ungraded, learner: await readTeaching(store, { course: place.course }), figure }),
         maxTokens: 5000,
         signal: api.signal,
         // The check saw no material: it names only pages the question named.
@@ -915,6 +961,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         const answers = [...(changed && evidenceId ? [{ id: evidenceId, at: logged?.at ?? stamp(), response: answer, pictures: logged?.item?.pictures ?? input.refs, score: result.score, correct: result.correct }] : []), ...(earlier?.answers ?? [])]
         await bookFix(place.course.id, source, { before: place.item, item, fixed: Boolean(checked.item), verdict: checked.verdict, answers }, place.lessonId)
       }
+      if (isPaperSource(source)) for (const regraded of [...(changed && evidenceId ? [{ id: evidenceId, ...result }] : []), ...(earlier?.answers ?? [])]) await testPapers.regraded(key, regraded.id, regraded)
       if (place.course) await logEvent(place.course.id, { type: 'item-challenge', lessonId: place.lessonId, verdict: checked.verdict, changed, earlier: earlier?.count ?? 0 })
       // A question of a mock paper: the paper's grade of the answer follows.
       const paper = source.kind === 'paper' && !place.book && (checked.item || changed)
@@ -984,7 +1031,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       // What the question comes from: its course's lessons, or the materials
       // of the library quiz it is in.
       const lessons = course ? [...new Set([place.lessonId, ...concepts.map(concept => concept.lessonId)].filter(Boolean))].map(lessonId => findLesson(course, lessonId)?.lesson).filter(Boolean) : []
-      const materialIds = place.materialIds?.length ? place.materialIds : course ? course.materialIds ?? [] : source.kind === 'deck' ? (await store.readJson(store.paths.item('decks', source.deckId), null))?.materialIds ?? [] : []
+      const materialIds = (place.materialIds?.length ? place.materialIds : course ? course.materialIds ?? [] : source.kind === 'deck' ? (await store.readJson(store.paths.item('decks', source.deckId), null))?.materialIds ?? [] : []).filter(id => id !== place.without)
       const materials = await readMaterials(store, materialIds)
       const found = materialPassages(materials, {
         query: [item.prompt, ...concepts.map(concept => concept.name), lessons.length ? lessonQuery(lessons) : ''].filter(Boolean).join('\n'),
@@ -995,16 +1042,18 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const open = item.kind === 'short' || item.kind === 'work'
       const told = open ? [graded.unscored ? `Not settled. The graders asked: ${graded.doubt || '(no reason kept)'}` : '', graded.feedback ? `Feedback shown: ${graded.feedback}` : '', graded.wrongStep ? `First wrong line found: ${graded.wrongStep}` : '', graded.fix ? `Fix shown: ${graded.fix}` : ''].filter(Boolean).join('\n') : ''
       const input = await answerInput(photos, answer, { purpose: 'teach', courseId: course?.id, key: itemKey(source), examId: source.examId, signal: api.signal })
+      const { figure, attachments } = await withFigure(place, input, 'teach')
       const written = await generateSteps(llm, {
         purpose: 'teach',
         effort: 'lowest',
-        ...input.attachments,
+        ...attachments,
         prompt: explainItemPrompt({
           views: input.views,
+          figure,
           scope: place.scope,
           item: itemForCheck(item),
           response: responseText(item, answer),
-          verdict: open && graded.unscored ? 'unsure' : graded.correct ? 'correct' : graded.partial ? 'partial' : 'incorrect',
+          verdict: graded.unanswered && !answer && !photos?.length ? 'none' : open && graded.unscored ? 'unsure' : graded.correct ? 'correct' : graded.partial ? 'partial' : 'incorrect',
           grading: told,
           concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '),
           misconceptions,
@@ -1124,7 +1173,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       purpose,
       ...(asked ? { effort: 'low' } : {}),
       ...input.attachments,
-      prompt: gradePrompt({ item: { kind: work ? 'work' : 'short', prompt: text(item.prompt, 2000), answer: text(item.answer, 3000), rubric: Array.isArray(item.rubric) ? item.rubric.map(entry => text(entry, 300)) : [] }, response: answer, language, views: input.views, doubt: asked, learner }),
+      // A question on a passage of an exam paper is as long as that.
+      prompt: gradePrompt({ item: { kind: work ? 'work' : 'short', prompt: text(item.prompt, QUESTION_CHARS), answer: text(item.answer, 3000), rubric: Array.isArray(item.rubric) ? item.rubric.map(entry => text(entry, 300)) : [] }, response: answer, language, views: input.views, doubt: asked, learner, figure: item.scan?.about ? { about: text(item.scan.about, 1200) } : null }),
       maxTokens: work ? 2000 : 1400,
       signal,
       normalize: raw => {
@@ -1236,7 +1286,9 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     const back = backTo && !inserted ? findLesson(course, backTo) : null
     const following = await prefetch(course, back ?? lessonAfter(course, lessonId)).catch(() => null)
     const deeper = !back && recommendation.action === 'challenge' && following === 'challenge'
-    return { recommendation, inserted, deeper, next: lessonAfter(course, lessonId)?.lesson ?? null }
+    // The questions of a paper this lesson was the last one for.
+    const questions = await testPapers.leadsTo(course, progress, lessonId).catch(() => [])
+    return { recommendation, inserted, deeper, next: lessonAfter(course, lessonId)?.lesson ?? null, ...(questions.length ? { questions } : {}) }
   }
 
   // Practice for one lesson. The first unit's comes with the course; a later
@@ -1393,6 +1445,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const previous = await store.readJson(path, null)
       const weak = weakConcepts(concepts, await readProgress(store, courseId))
       const found = await passages()
+      const unspoiled = await testPapers.unspoiled(course)
       const quiz = await generateJson(llm, {
         purpose: 'teach',
         prompt: quizPrompt({ scopeTitle: `${course.title} — ${unit.title}`, outline, concepts: concepts.map(concept => `${concept.id}=${concept.name}`).join(', '), weak: weak.map(concept => `${concept.id}=${concept.name}`).join(', '), passages: found.text, earlier: earlierQuestions(previous), language: course.language, range, learner: await readTeaching(store, { course, materials: found.metas, query: outline }) }),
@@ -1401,7 +1454,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         onText: countWritten(api, '"prompt"', range.max),
         normalize: raw => {
           // Too many questions are thinned out evenly: the last lessons keep theirs.
-          const items = inferConcepts(normalizePractice(raw, concepts, LIMITS.quizItems * 2).items, concepts)
+          const items = unspoiled(inferConcepts(normalizePractice(raw, concepts, LIMITS.quizItems * 2).items, concepts))
           const set = { items: thinEvenly(items, range.max).map((item, index) => ({ ...orderOptions(scrubItem(item, found.read)), id: `i${index + 1}` })) }
           if (set.items.length < Math.max(3, Math.ceil(range.min / 2))) throw new Error(`The quiz is too short: write at least ${range.min} questions.`)
           return set
@@ -1443,6 +1496,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       const found = materialPassages(materials, { query: `${concept.name}\n${lessonQuery([row.lesson])}`, maxChars: 5000, around: courseSpan(course, [row.lesson.id]), sources: sourcesOf([row.lesson]) })
       const read = readPages(found.passages)
       const met = await metQuestions(course, row, concept, previous)
+      const unspoiled = await testPapers.unspoiled(course)
       const items = await generateJson(llm, {
         purpose: 'teach',
         prompt: drillPrompt({
@@ -1463,7 +1517,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         signal: api.signal,
         onText: countWritten(api, '"prompt"', DRILL_SIZE),
         normalize: (raw, { last = false } = {}) => {
-          const items = normalizePractice(raw, [concept], DRILL_SIZE * 2).items
+          const items = unspoiled(normalizePractice(raw, [concept], DRILL_SIZE * 2).items)
           if (items.length < DRILL_MIN) throw new Error(`Write ${DRILL_SIZE} questions on this concept.`)
           const typed = item => isWrittenKind(item.kind)
           if (!last && items.filter(typed).length < DRILL_WRITTEN) throw new Error(`At least ${DRILL_WRITTEN} of the questions must have no options: "blank", "number" or "short".`)

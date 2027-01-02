@@ -9,6 +9,7 @@ import { chunksAt, locatePage, materialPlaces, pagesToCompare, sameBook } from '
 import { findLesson, LIMITS } from '../core/course-model.js'
 import { courseFor } from '../core/course-parts.js'
 import { assertId, isId } from '../core/ids.js'
+import { paperOfMaterial } from '../core/test-paper-material.js'
 import { introOnly } from '../core/video.js'
 import { materialMeta, readMaterial } from './context.js'
 import { TutorError } from './generate.js'
@@ -58,8 +59,9 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
       kind: meta.kind,
       ...all,
       ...(about ? { about } : {}),
-      // Of a course, where each of its lessons is by now (core/course-material.js).
-      ...(meta.kind === 'course' ? { keys: Object.fromEntries((meta.outline.entries ?? []).filter(entry => entry.first).map(entry => [entry.key, entry.first])) } : {}),
+      // Of a course, where each of its lessons is by now (core/course-material.js),
+      // and of a paper each of its questions.
+      ...(['course', 'paper'].includes(meta.kind) ? { keys: Object.fromEntries((meta.outline.entries ?? []).filter(entry => entry.first && entry.key).map(entry => [entry.key, entry.first])) } : {}),
       original: size ? { bytes: size } : null,
       ...(meta.pages ? { pdfjs: pdfjsVersion() } : {}),
     }
@@ -71,8 +73,11 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
     return { text: text.length > PLACE_CHARS ? `${text.slice(0, PLACE_CHARS)}…` : text }
   }
 
-  // Part of a material's file: [from, to) of a PDF, a photo whole.
-  async function part({ id, from, to }) {
+  // Part of a material's file: [from, to) of a PDF, a photo whole; or a page of
+  // a paper the learner learns from, as the browser drew it once.
+  async function part({ id, from, to, page }) {
+    const paperId = paperOfMaterial(id)
+    if (paperId) return Number.isInteger(page) && page >= 1 && page <= 999 ? { data: await store.readBlob(store.paths.testPaperPage(paperId, page)), mime: 'image/jpeg', lasting: true } : null
     const meta = isId(id, 'mat') ? await store.readJson(store.paths.material(id), null) : null
     if (meta?.kind === 'image') return { data: await store.readBlob(pathOf(id)), mime: meta.mime ?? 'image/png' }
     if (!meta?.pages || !(from >= 0) || !(to > from) || to - from > MAX_PART_BYTES) return null
@@ -136,9 +141,11 @@ export function createOriginals({ store, jobs, now = () => new Date() }) {
   }
 
   // The books to look things up in beside a board, the lesson's own first,
-  // and where the lesson starts in them.
+  // and where the lesson starts in them. A paper to learn from is none: its
+  // questions are for after the lesson.
   async function books({ scope }) {
-    const { ids, sources } = await scopeOf(scope)
+    const { ids: all, sources: named } = await scopeOf(scope)
+    const [ids, sources] = [all.filter(id => !paperOfMaterial(id)), named.filter(source => !paperOfMaterial(source.materialId))]
     const own = [...new Set(sources.map(source => source.materialId))]
     const order = [...own, ...ids.filter(id => !own.includes(id))].slice(0, LIMITS.materials)
     const metas = await Promise.all(order.map(id => materialMeta(store, id)))

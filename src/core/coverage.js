@@ -29,8 +29,9 @@ const PAGES = Object.freeze({ system: 4, other: 8 })
 const TOGETHER = 10
 
 // The materials with contents to teach. A course of the learner's used as a
-// material (course-material.js) was taught already.
-const booksOf = materials => (materials ?? []).filter(material => material.outline?.entries?.length && material.kind !== 'course')
+// material (course-material.js) was taught already, and a paper's questions
+// are looked after by themselves (unplanned in test-paper.js).
+const booksOf = materials => (materials ?? []).filter(material => material.outline?.entries?.length && !['course', 'paper'].includes(material.kind))
 const inMaterial = (sources, materialId) => (sources ?? []).filter(source => source.materialId === materialId)
 const chapterOf = node => node.chapter ?? node
 // The entry a source is from, or else the one its first passage is in.

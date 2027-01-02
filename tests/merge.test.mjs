@@ -247,8 +247,12 @@ test('everything the learner did goes along, and the courses it was made from st
   await lessons.complete({ courseId: 'crs_aaaaaa', lessonId: 'les_atwo01' })
   await store.updateJson(store.paths.plan(), {}, () => ({ exams: [{ id: 'exm_history1', title: '期末', day: '2027-01-20', courseId: 'crs_aaaaaa' }], checks: [{ refId: 'crs_aaaaaa:cpt_aone01', kind: 'review', day: '2026-12-30', item: { kind: 'review', refId: 'crs_aaaaaa:cpt_aone01', courseId: 'crs_aaaaaa', title: 'aone01概念', minutes: 5 } }] }))
   await store.writeJson(store.paths.profile(), { version: 2, courses: { crs_aaaaaa: { title: 'aaaaaa课', goals: ['弄懂分封'], strengths: [], weaknesses: ['时间线'], notes: ['喜欢例子'], at: 'x' }, crs_bbbbbb: { title: 'bbbbbb课', goals: [], strengths: ['记忆好'], weaknesses: [], notes: ['语速快'], at: 'y' } } })
-  await Promise.all(jobs && [wait(20)])
+  // A lesson done has the tutor's note and the next lesson's board asked for
+  // in the background: both, however slow the computer is, before counting.
+  for (let tries = 0; tries < 2000 && calls.length < 2; tries += 1) await wait(2)
+  await wait(20)
   const asked = calls.length
+  assert.equal(asked, 2)
 
   const made = await finish(jobs, merger.merge({ courseIds: ['crs_aaaaaa', 'crs_bbbbbb'], title: '先秦史' }))
   assert.deepEqual([made.title, made.courses, made.exams], ['先秦史', 2, 1])

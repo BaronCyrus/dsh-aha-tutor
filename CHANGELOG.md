@@ -2,7 +2,7 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
-## Unreleased
+## 2.7.0 - 2027-01-02
 
 ### Added
 
@@ -15,6 +15,11 @@ All notable changes to this plugin are recorded here. Versions follow [SemVer](h
 ### Changed
 
 - The mind map of an outline draws only what is in view, so that one with hundreds of lessons moves as easily as a small one.
+
+### Fixed
+
+- After a lesson that did not go well and got one to go over it again (巩固), reviews had no question on its ideas until that one was practised, although the day's plan listed them as due. They are asked from the lesson before it, in the review before an exam as well.
+- On the map of an outline, the minutes of a lesson with a short title were broken letter by letter.
 
 ## 2.6.0 - 2027-01-02
 

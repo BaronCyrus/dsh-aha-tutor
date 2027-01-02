@@ -4,6 +4,7 @@
 // blueprint, and a large course is changed unit by unit.
 
 import { orderOptions } from '../core/choice-order.js'
+import { isCut } from '../core/course-cut.js'
 import { courseMaterial, courseMaterialId, taughtLessons } from '../core/course-material.js'
 import { exportCoursePack, importCoursePack } from '../core/coursepack.js'
 import {
@@ -39,6 +40,7 @@ import { learnedNote, learnedSummary, markLearned, readChange, settleOutline } f
 import { extractJson } from '../core/json-extract.js'
 import { bindBlueprint, bindSkeleton, keepSources, lessonQuery, sourceIndex, sourceRefs, sourcesOf, stripSources } from '../core/lesson-sources.js'
 import { marksIn } from '../core/method-names.js'
+import { mapRow } from '../core/overview.js'
 import { daysBetween, toDay } from '../core/planner.js'
 import { lacksRequires, namedRequires } from '../core/prerequisites.js'
 import { deckStatus } from '../core/srs.js'
@@ -50,6 +52,7 @@ import { cleanStyle } from '../core/teaching-style.js'
 import { introOnly } from '../core/video.js'
 import { mentionedPages, readPages, scrubBlueprint, scrubDeep, scrubItem } from '../core/citations.js'
 import { COURSE_MATERIALS, designFrom, emptyProgress, materialImages, materialPassages, materialsSummary, passageText, questionIdeas, readLearner, readMaterials, readProgress, readTeaching, sourcing } from './context.js'
+import { dropCuts, keepCuts, readCutMetas, readCuts } from './course-material.js'
 import { createFiling } from './filing.js'
 import { generateJson, streamCounter, TutorError } from './generate.js'
 import { waitAtMost } from './jobs.js'
@@ -170,6 +173,21 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     return rows.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
   }
 
+  // Every course as 总导图 shows it, the archived ones and those still being
+  // made too, in the order they were made: on a map, things keep their places.
+  async function map() {
+    const at = now().getTime()
+    const ids = await store.listIds(store.paths.courses(), 'crs')
+    const rows = await Promise.all(ids.map(async id => {
+      const course = await store.readJson(store.paths.course(id), null)
+      if (!course || abandoned(course)) return null
+      if (course.status !== 'ready' || !course.units?.length) return mapRow(course)
+      const [progress, written, book] = await Promise.all([readProgress(store, id), store.listIds(store.paths.boardsDir(id), 'les'), mistakes.entries(course)])
+      return mapRow(course, { progress, written, book, now: at })
+    }).map(row => row.catch(() => null)))
+    return { courses: rows.filter(Boolean).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))) }
+  }
+
   // The courses that can be used as materials (core/course-material.js), as
   // the library lists them: the ones ready to be taken, but for archived
   // ones, with how much of each was taught.
@@ -181,18 +199,29 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const [progress, written] = await Promise.all([readProgress(store, id), store.listIds(store.paths.boardsDir(id), 'les')])
       return { ...courseMaterial(course, { taught: taughtLessons(course, progress, written).length }), updatedAt: course.updatedAt }
     }).map(row => row.catch(() => null)))
-    return { courses: rows.filter(Boolean).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))) }
+    // cuts: the parts of courses that were picked as materials so far
+    // (core/course-cut.js), for what uses them to name them.
+    return { courses: rows.filter(Boolean).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))), cuts: await readCutMetas(store) }
+  }
+
+  // The materials that what was picked of some courses is (see keepCuts).
+  async function pickParts({ picks }) {
+    const materials = await keepCuts(store, picks)
+    if (!materials.length) throw new TutorError('not-found', 'Nothing of what was picked is there any more')
+    return { materials }
   }
 
   // The courses the library's materials are used by (drafts and archived
   // courses too), each with its materials, most recently changed first: a
-  // material about to be deleted is named with them.
+  // material about to be deleted is named with them. A course that uses a part
+  // of another one uses that one.
   async function materialUsage() {
-    const ids = await store.listIds(store.paths.courses(), 'crs')
+    const [ids, cuts] = await Promise.all([store.listIds(store.paths.courses(), 'crs'), readCuts(store)])
     const courses = (await Promise.all(ids.map(id => store.readJson(store.paths.course(id), null).catch(() => null))))
       .filter(course => course?.materialIds?.length && !abandoned(course))
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-    return { courses: courses.map(course => ({ id: course.id, title: course.title || course.goal || '', materialIds: course.materialIds })) }
+    const whole = id => (isCut(id) && cuts[id] ? courseMaterialId(cuts[id].courseId) : id)
+    return { courses: courses.map(course => ({ id: course.id, title: course.title || course.goal || '', materialIds: [...new Set([...course.materialIds, ...course.materialIds.map(whole)])] })) }
   }
 
   async function get({ courseId }) {
@@ -828,7 +857,8 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       if (!room) throw new TutorError('materials-full', 'This course uses as many materials as a course can')
       // More than the course has room for is refused, not cut short.
       if (fresh.length > room) throw new TutorError('materials-too-many', 'More materials than this course has room for')
-      const added = await readMaterials(store, fresh)
+      // Nor is a part of it.
+      const added = (await readMaterials(store, fresh)).filter(({ meta }) => meta.courseId !== courseId)
       if (!added.length) throw new TutorError('not-found', 'These materials cannot be added')
       if (isSystemCourse(course) || flattenLessons(course).length > LARGE_COURSE) return reviseByUnits(api, course, request, added)
       const { learned } = await readLearned(store, course)
@@ -1070,6 +1100,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
     await store.removeDir(folder)
     ended.then(() => store.removeDir(folder)).catch(() => undefined)
     await pictures.removeCourse(courseId)
+    await dropCuts(store, courseId).catch(() => undefined)
     // What the tutor noted about the learner in it goes too; the course is
     // gone either way, and no prompt asks for a course that is gone.
     if (learner) await learner.forgetCourse(courseId).catch(() => undefined)
@@ -1124,7 +1155,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
 
   const toc = createToc({ store, llm, jobs, readCourse, saveCourse, writeUnit, stamp })
 
-  return Object.freeze({ list, asMaterials, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, nameRequires, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, toc, writeLecturePractice, confirm, update, remove, exportPack, importPack })
+  return Object.freeze({ list, map, asMaterials, pickParts, materialUsage, get, summary, readCourse, saveCourse, startCraft, submitIntake, saveSkeleton, reviseSkeleton, expand, bridgeLesson, nameRequires, revise, addMaterials, applyProposal, discardProposal, reworkLesson, saveBlueprint, toc, writeLecturePractice, confirm, update, remove, exportPack, importPack })
 }
 
 function sanitizeAnswers(questionnaire, answers) {

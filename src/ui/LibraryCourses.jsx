@@ -1,6 +1,7 @@
 // The library's second page: the learner's courses as materials of others
-// (core/course-material.js). Nothing is put there by hand: a course is listed
-// from its first lesson on, and holds more as more of it is taught.
+// (core/course-material.js). Nothing is put there by hand: every course is
+// listed, can be built on from its first lesson on, and holds more as more of
+// it is taught.
 
 import { useState } from 'react'
 
@@ -37,12 +38,14 @@ export function LibraryCourses({ courses, filing }) {
         <b>{course.emoji ? `${course.emoji} ` : ''}{course.title}</b>
         <div className="aha-row" style={{ gap: 6 }}>
           <SubjectTag item={course} own={filing.own} onSet={value => filing.setCourse(course.courseId, value)} />
-          <span className="aha-hint">{course.taught ? t('courseTaught', course) : t('courseUntaught')}</span>
+          <span className="aha-hint">{t(course.taught ? 'courseTaught' : 'courseUntaughtYet', course)}</span>
         </div>
         {course.brief.summary ? <p className="aha-hint">{course.brief.summary}</p> : null}
         <div className="aha-row" style={{ gap: 6 }}>
-          <button type="button" className="aha-btn" data-size="sm" data-kind="primary" disabled={!course.taught || Boolean(busy)} onClick={() => build(course)}>{busy === course.id ? <span className="aha-spinner" /> : null}{t('makeCourse')}</button>
-          {course.taught ? <PageLink className="aha-btn" data-size="sm" target={{ materialId: course.id, place: 1 }}>{t('courseRead')}</PageLink> : null}
+          {course.taught ? <>
+            <button type="button" className="aha-btn" data-size="sm" data-kind="primary" disabled={Boolean(busy)} onClick={() => build(course)}>{busy === course.id ? <span className="aha-spinner" /> : null}{t('makeCourse')}</button>
+            <PageLink className="aha-btn" data-size="sm" target={{ materialId: course.id, place: 1 }}>{t('courseRead')}</PageLink>
+          </> : null}
           <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => navigate('course', { courseId: course.courseId })}>{t('courseOpen')}</button>
         </div>
       </div>)}

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 
-import { describeMaterial, Empty, ErrorLine, errorText, MaterialPicker, Modal, Spinner, useLibraryIntake } from '../components.jsx'
+import { AttachedMaterials, describeMaterial, Empty, ErrorLine, errorText, MaterialPicker, Modal, Spinner, useLibraryIntake } from '../components.jsx'
 import { CourseCard, CourseStatus } from '../CourseCard.jsx'
 import { useApp, useLoad, usePersistentState } from '../hooks.js'
 import { Icon } from '../icons.jsx'
@@ -8,7 +8,7 @@ import { PictureChips, useFileDrop, usePictureUploads } from '../pictures.jsx'
 import { PaperDrop, usePaperStart } from '../PaperStart.jsx'
 import { PlanItem, togglePlanItem } from '../PlanItem.jsx'
 import { useTypedLinks } from '../TypedLinks.jsx'
-import { courseOfMaterial } from '../../core/course-material.js'
+import { isCourseMaterial } from '../../core/course-cut.js'
 import { LIMITS } from '../../core/course-model.js'
 import { isPictureFile } from '../../core/pictures.js'
 import { toDay } from '../../core/planner.js'
@@ -26,7 +26,8 @@ const MODES = [
 // question, not into the library.
 const QUESTION_MODES = ['explain', 'solve', 'visualize']
 
-export function HomeScreen() {
+// draftMaterials: what was picked elsewhere to begin with (总导图).
+export function HomeScreen({ draftMaterials }) {
   const { api, t, navigate, toast } = useApp()
   const [mode, setMode] = useState('course')
   // Web research before a course: on by default, off when materials are
@@ -34,7 +35,7 @@ export function HomeScreen() {
   const [webDefault, setWebDefault] = usePersistentState('craftWeb', true)
   const [webChoice, setWebChoice] = useState(null)
   const [text, setText] = useState('')
-  const [materialIds, setMaterialIds] = useState([])
+  const [materialIds, setMaterialIds] = useState(Array.isArray(draftMaterials) ? draftMaterials : [])
   const [picking, setPicking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -137,7 +138,7 @@ export function HomeScreen() {
     }
     if (mode === 'digest') {
       // A course picked for another mode is no document to digest.
-      let ids = materials.filter(id => !courseOfMaterial(id))
+      let ids = materials.filter(id => !isCourseMaterial(id))
       if (pictures.ready.length) {
         setBusy(true)
         try {
@@ -195,6 +196,7 @@ export function HomeScreen() {
         <textarea value={text} readOnly={links.busy} placeholder={t('heroPlaceholder')} onChange={event => setText(event.currentTarget.value)} onPaste={drop.paste}
           onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) start() }} />
         <PictureChips uploads={pictures} />
+        <AttachedMaterials ids={materialIds} onChange={setMaterialIds} onMore={() => setPicking(true)} />
         {pictures.items.length && !QUESTION_MODES.includes(mode) ? <p className="aha-hint" role="status">{t(mode === 'short' ? 'shortNoFiles' : 'picturesToLibrary')}</p> : null}
         <div className="aha-spread">
           <div className="aha-row" style={{ gap: 6 }}>

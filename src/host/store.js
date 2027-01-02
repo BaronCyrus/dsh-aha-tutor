@@ -94,6 +94,8 @@ export function createStore({ root }) {
     folders: () => join(root, 'folders.json'),
     // The learner's methods (host/methods.js).
     methods: () => join(root, 'methods.json'),
+    // The parts of courses used as materials (host/course-material.js).
+    courseCuts: () => join(root, 'course-cuts.json'),
     materialDir: id => join(root, 'materials', assertId(id, 'mat')),
     material: id => join(paths.materialDir(id), 'meta.json'),
     materialChunks: id => join(paths.materialDir(id), 'chunks.json'),

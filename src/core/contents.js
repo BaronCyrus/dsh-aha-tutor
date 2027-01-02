@@ -281,7 +281,7 @@ export function entrySource(node, materialId) {
 
 // ── what a prompt shows ─────────────────────────────────────────────────────
 
-const sizeOf = (entries, ref) => entries.reduce((sum, entry) => sum + entry.title.length + entry.level * 2 + (ref ? 24 : 16), 0)
+const sizeOf = (entries, ref) => entries.reduce((sum, entry) => sum + entry.title.length + (entry.said ?? 0) + entry.level * 2 + (ref ? 24 : 16), 0)
 
 // Entries without their deepest levels, as many as it takes to fit maxChars.
 function fitLevels(entries, maxChars, ref, levelOf = entry => entry.level) {
@@ -296,10 +296,16 @@ function fitLevels(entries, maxChars, ref, levelOf = entry => entry.level) {
 }
 
 // The entries of an outline a prompt has room for, each with its place in
-// the whole outline (n): a long one loses its deepest levels first.
+// the whole outline (n): a long one loses its deepest levels first. Of a
+// course used as a material the entries also say how far it is, and on what
+// its lessons to come are (`about`), which goes before any level does.
 // ref: whether each is numbered with its reference.
 export function shownContents(outline, { maxChars = 2500, ref = false } = {}) {
-  return fitLevels((outline?.entries ?? []).map((entry, index) => ({ ...entry, n: index + 1 })), maxChars, ref)
+  const course = outline?.source === 'course'
+  const said = ({ note = '', about = '' }) => (course ? note.length + about.length : 0)
+  const entries = (outline?.entries ?? []).map((entry, index) => ({ ...entry, n: index + 1, said: said(entry) }))
+  const short = course && sizeOf(entries, ref) > maxChars ? entries.map(({ about: _left, ...entry }) => ({ ...entry, said: said(entry) })) : entries
+  return fitLevels(short, maxChars, ref).map(({ said: _size, ...entry }) => entry)
 }
 
 // How much of its contents each of `count` materials shows in a course

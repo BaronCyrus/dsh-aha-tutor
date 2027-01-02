@@ -242,6 +242,17 @@ export function stageForPercent(percent) {
   return value >= MASTERED_PERCENT ? 'mastered' : value >= 70 ? 'proficient' : value >= 40 ? 'learning' : 'weak'
 }
 
+// A lesson's stage: "none" until any of its concepts has evidence, then the
+// mean over its concepts (an untouched one at its starting estimate), below
+// "mastered" until every one of them is.
+export function lessonStage(lesson, progress) {
+  const states = (lesson.concepts ?? []).map(concept => progress?.concepts?.[concept.id])
+  if (!states.some(state => masteryStage(state) !== 'none')) return { stage: 'none', percent: 0 }
+  const mean = Math.round(states.reduce((sum, state) => sum + masteryPercent(state ?? { pKnown: BKT_DEFAULTS.pInit }), 0) / states.length)
+  const percent = states.every(state => masteryStage(state) === 'mastered') ? mean : Math.min(mean, MASTERED_PERCENT - 1)
+  return { stage: stageForPercent(percent), percent }
+}
+
 export function masteryLevel(state) {
   const p = masteryPercent(state) / 100
   let level = MASTERY_LEVELS[0].id

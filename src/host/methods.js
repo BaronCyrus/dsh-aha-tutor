@@ -6,7 +6,7 @@
 // together with the latest distilling until it is looked over. What teaches,
 // asks or marks reads them with readTeaching (host/context.js).
 
-import { courseOfMaterial } from '../core/course-material.js'
+import { courseMaterialId, courseOfMaterial } from '../core/course-material.js'
 import { findLesson, text } from '../core/course-model.js'
 import { courseFor, courseSubjects } from '../core/course-parts.js'
 import { assertId, newId } from '../core/ids.js'
@@ -177,7 +177,9 @@ export function createMethods({ store, llm, jobs, filing = createFiling({ store,
     // One deleted meanwhile is left out.
     const all = (await Promise.all(ids.slice(0, METHOD_LIMITS.materials).map(id => readMaterial(store, id).catch(() => null)))).filter(Boolean)
     const readable = all.filter(({ meta, chunks }) => chunks.length && !introOnly(meta))
-    return { readable: readable.map(({ meta, chunks }) => ({ id: meta.id, title: meta.title, subject: subjectOf(meta), meta, chunks })), leftOut: all.filter(({ meta }) => !readable.some(item => item.meta === meta)).map(({ meta }) => meta) }
+    // What a method is from stays there to open: a part of a course is known by
+    // its course, where the lesson it names is found.
+    return { readable: readable.map(({ meta, chunks }) => ({ ...(meta.courseTitle ? { id: courseMaterialId(meta.courseId), title: meta.courseTitle } : { id: meta.id, title: meta.title }), subject: subjectOf(meta), meta, chunks })), leftOut: all.filter(({ meta }) => !readable.some(item => item.meta === meta)).map(({ meta }) => meta) }
   }
 
   // The calls a distilling takes, about: one for each part, and one more to

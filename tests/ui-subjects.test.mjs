@@ -189,9 +189,9 @@ test('the library\'s second page lists the learner\'s courses, to build on once 
   assert.deepEqual(renderer.root.findAll(node => node.props.role === 'tab').map(textOf), ['资料 4', '卷子 0', '我的课程 2', '解题方法 0'])
   await act(async () => { renderer.root.findAll(node => node.props.role === 'tab')[2].props.onClick() })
   assert.match(textOf(renderer.root), /已讲 12 \/ 40 讲/u)
-  assert.match(textOf(renderer.root), /还没开讲，先学一讲才能当资料/u)
+  assert.match(textOf(renderer.root), /还没开讲，共 40 讲/u)
   assert.deepEqual(titles(renderer), [], 'the materials are on their own page')
-  assert.deepEqual(buttons(renderer, '用它建课').map(node => node.props.disabled), [false, true])
+  assert.deepEqual(['用它建课', '打开课程'].map(label => buttons(renderer, label).length), [1, 2], 'one not begun is only opened')
   await press(renderer, '用它建课')
   assert.deepEqual(calls.find(([endpoint]) => endpoint === 'course/start')[1], { goal: '接着《methods001》往下学，用上里面学过的内容', materialIds: ['mat_crsmethods001'] })
   assert.deepEqual(visited, [['craft', { jobId: 'job_x' }]])
@@ -207,7 +207,8 @@ test('the picker offers courses beside materials, counted together', async () =>
   assert.deepEqual(tabs().map(textOf), ['资料 4', '我的课程 3'], 'not the course the materials are for')
   await act(async () => { tabs()[1].props.onClick() })
   const boxes = () => renderer.root.findAll(node => node.type === 'input' && node.props.type === 'checkbox')
-  assert.deepEqual(boxes().map(box => Boolean(box.props.disabled)), [false, false, true], 'one not begun has nothing to give')
+  assert.deepEqual(boxes().map(box => Boolean(box.props.disabled)), [false, false, false], 'one not begun gives its outline')
+  assert.match(textOf(renderer.root), /还没开讲，共 40 讲/u)
   await act(async () => { boxes()[0].props.onChange() })
   assert.deepEqual(props.selected, ['mat_导数', 'mat_crsmethods001'])
   await update()
@@ -215,6 +216,13 @@ test('the picker offers courses beside materials, counted together', async () =>
   assert.deepEqual(boxes().map(box => Boolean(box.props.disabled)), [false, true, true])
   await chip(renderer, '学科', '数学')
   assert.equal(boxes().length, 2)
+})
+
+test('where only what was taught is of use, a course not begun cannot be picked', async () => {
+  const { renderer } = await render('MaterialPicker', library(LIBRARY, { 'library/courses': { courses: [course('methods001', 12), course('fresh00001', 0)] } }), { selected: [], taughtOnly: true, onChange() {}, onClose() {} })
+  await act(async () => { renderer.root.findAll(node => node.props.role === 'tab')[1].props.onClick() })
+  assert.deepEqual(renderer.root.findAll(node => node.type === 'input' && node.props.type === 'checkbox').map(box => Boolean(box.props.disabled)), [false, true])
+  assert.match(textOf(renderer.root), /还没开讲，先学一讲才能当资料/u)
 })
 
 test('where a course makes no sense the picker offers none', async () => {

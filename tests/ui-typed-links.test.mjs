@@ -87,8 +87,9 @@ async function open(screen, props, { library = [], answers = {}, language = 'zh'
     text: () => textOf(renderer.root),
     asked: endpoint => calls.filter(([name]) => name === endpoint).map(([, payload]) => payload),
     type: words => act(async () => { box().props.onChange({ currentTarget: { value: words } }) }),
-    press: async label => {
-      const [button] = buttons(label)
+    // which: of several with the same words, the last with -1.
+    press: async (label, which = 0) => {
+      const button = buttons(label).at(which)
       assert.ok(button, `no button 「${label}」 in: ${textOf(renderer.root).slice(0, 600)}`)
       assert.ok(!button.props.disabled, `「${label}」 is off`)
       await act(async () => { button.props.onClick({ stopPropagation() {}, preventDefault() {} }) })
@@ -152,7 +153,8 @@ test('a page that cannot be read stops it: the others are attached, and the lear
 
   await page.press('开始')
   assert.match(page.text(), /里面有 1 个网址/u, 'pressing Start again goes on with the one that is left')
-  await page.press('✕')
+  // The page that was read is named in the box, with a ✕ of its own.
+  await page.press('✕', -1)
   assert.doesNotMatch(page.text(), /没能导入/u)
   await page.press('开始')
   await page.press('导入后开始')

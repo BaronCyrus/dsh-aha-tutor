@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { Inline } from '../board/Board.jsx'
 import { Classroom } from '../Classroom.jsx'
-import { Confirm, ErrorLine, MaterialPicker, MoreMenu, Spinner, useLibraryIntake } from '../components.jsx'
+import { AttachedMaterials, Confirm, ErrorLine, MaterialPicker, MoreMenu, Spinner, useLibraryIntake } from '../components.jsx'
 import { useApp, useLoad, useOnce } from '../hooks.js'
 import { useTypedLinks } from '../TypedLinks.jsx'
 import { PictureChips, pictureUse, TurnPictures, unusableAlone, useFileDrop, usePictureUploads } from '../pictures.jsx'
@@ -136,6 +136,7 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
           <div className="aha-row" style={{ gap: 6 }}>{MODES.map(([value, label, emoji]) => <button key={value} type="button" className="aha-chip" data-active={mode === value} onClick={() => setMode(value)}>{emoji} {t(label)}</button>)}</div>
           <textarea value={request} readOnly={links.busy} placeholder={session ? t('followUp') : t('assistPlaceholder')} onChange={event => setRequest(event.currentTarget.value)} onPaste={drop.paste} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) ask() }} />
           <PictureChips uploads={pictures} />
+          <AttachedMaterials ids={materialIds} onChange={setMaterialIds} onMore={() => setPicking(true)} />
           <div className="aha-spread">
             <button type="button" className="aha-btn" data-size="sm" onClick={() => setPicking(true)}>{materialIds.length ? t('attached', { count: materialIds.length }) : t('attach')}</button>
             <div className="aha-row">

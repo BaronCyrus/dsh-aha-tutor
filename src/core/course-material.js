@@ -34,24 +34,40 @@ export function taughtLessons(course, progress, written) {
 // lesson before them is taught, so an entry has a `key`, the id of what it is
 // in the course, and what is bound to it is found again by that (see
 // placedSource in contents.js). note: how far a unit is, for prompts.
-export function courseOutline(course, spans) {
+// picked: the ids of the lessons to list, and no others, when the learner
+// picked them (course-cut.js). Those not taught yet are listed as well, with
+// the ideas they are on (about), since that is all there is of them.
+export function courseOutline(course, spans, { picked = null } = {}) {
   const over = lessons => {
     const own = lessons.map(lesson => spans.get(lesson.id)).filter(Boolean)
     return own.length ? { first: Math.min(...own.map(span => span.first)), last: Math.max(...own.map(span => span.last)) } : {}
   }
+  const listed = lesson => (picked ? picked.has(lesson.id) : spans.has(lesson.id))
+  const entryOf = lesson => {
+    const entry = { title: lesson.title, level: 3, key: lesson.id, ...spans.get(lesson.id) }
+    return spans.has(lesson.id) ? entry : { ...entry, note: 'not taught yet', about: ideasOf(lesson).slice(0, 4).join('; ') }
+  }
   const entries = (course?.units ?? []).flatMap(unit => {
-    const lessons = unit.lectures.flatMap(lecture => lecture.lessons)
+    const lessons = unit.lectures.flatMap(lecture => lecture.lessons).filter(lesson => !picked || picked.has(lesson.id))
+    if (!lessons.length) return []
     const taught = lessons.filter(lesson => spans.has(lesson.id)).length
     return [
-      { title: unit.title, level: 1, key: unit.id, ...over(lessons), ...(taught === lessons.length ? {} : { note: taught ? `${taught} of its ${lessons.length} lessons taught so far` : 'not taught yet' }) },
-      ...unit.lectures.filter(lecture => lecture.lessons.some(lesson => spans.has(lesson.id))).flatMap(lecture => [
+      { title: unit.title, level: 1, key: unit.id, ...over(lessons), ...(taught === lessons.length ? {} : { note: taught ? `${taught} of ${picked ? 'the' : 'its'} ${lessons.length} lessons ${picked ? 'picked ' : ''}taught so far` : 'not taught yet' }) },
+      ...unit.lectures.filter(lecture => lecture.lessons.some(listed)).flatMap(lecture => [
         { title: lecture.title, level: 2, key: lecture.id, ...over(lecture.lessons) },
-        ...lecture.lessons.filter(lesson => spans.has(lesson.id)).map(lesson => ({ title: lesson.title, level: 3, key: lesson.id, ...spans.get(lesson.id) })),
+        ...lecture.lessons.filter(listed).map(entryOf),
       ]),
     ]
   })
   return { source: 'course', entries }
 }
+
+const ideasOf = lesson => (lesson.concepts ?? []).map(concept => concept.name).filter(Boolean)
+
+// The lessons of such a material the learner has not been taught yet, for a
+// teacher who is asked something (aheadText in host/context.js). rows: all of
+// its lessons, as flattenLessons gives them; spans: as above.
+export const lessonsAhead = (rows, spans) => rows.filter(({ lesson }) => !spans.has(lesson.id)).map(({ unit, lesson }) => ({ key: lesson.id, unit: unit.title, title: lesson.title, summary: lesson.summary ?? '', ideas: ideasOf(lesson) }))
 
 // What is known of a course as a material without reading its boards.
 export function courseMaterial(course, { taught = 0, total = flattenLessons(course).length } = {}) {

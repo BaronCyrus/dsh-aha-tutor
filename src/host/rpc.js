@@ -284,6 +284,19 @@ function folderOf(payload, key = 'folderId') {
   return payload?.[key] === null || payload?.[key] === undefined ? null : need(payload, key, 'fld')
 }
 
+// What was picked of some courses: [{ courseId, keys }], keys being ids of its
+// units and lessons, or null for all of it. Refused whole when anything in it
+// is something else.
+function pickList(value, max = LIMITS.materials) {
+  if (!Array.isArray(value) || !value.length || value.length > max) throw new TutorError('invalid', 'Invalid picks')
+  return value.map(pick => {
+    const courseId = need(pick, 'courseId', 'crs')
+    const keys = pick.keys ?? null
+    if (keys && (!Array.isArray(keys) || !keys.length || keys.length > LIMITS.units + LIMITS.lessons || !keys.every(key => typeof key === 'string' && (IDS.unt.test(key) || IDS.les.test(key))))) throw new TutorError('invalid', 'Invalid picks')
+    return { courseId, keys }
+  })
+}
+
 // Courses to join: the whole list is refused when anything in it is not a
 // course id, so that none is left out unsaid.
 function courseList(value) {
@@ -342,6 +355,8 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
     'job/cancel': payload => jobs.cancel(need(payload, 'id', 'job')),
 
     'course/list': () => courses.list(),
+    // All of them, lesson by lesson, for 总导图 (core/overview.js).
+    'course/map': () => courses.map(),
     'course/get': payload => courses.get({ courseId: need(payload, 'courseId', 'crs') }),
     'course/start': payload => ({ job: courses.startCraft({ goal: payload.goal, materialIds: idList(payload.materialIds, 'mat'), quick: payload.quick === true, web: payload.web === true, language: typeof payload.language === 'string' ? payload.language.slice(0, 12) : undefined }) }),
     'course/proposal-apply': payload => courses.applyProposal({ courseId: need(payload, 'courseId', 'crs') }),
@@ -453,7 +468,7 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
       if (!from.deckId && !from.examId) need(payload, 'courseId', 'crs')
       return exporter.anki({ ...from, cards: payload.cards !== false, missed: ['open', 'all'].includes(payload.missed) ? payload.missed : 'none' })
     },
-    'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), examId: optional(payload, 'examId', 'exm'), before: optional(payload, 'before', 'les'), mistakes: payload.mistakes === true, today: payload.today }),
+    'review/session': payload => learner.reviewSession({ courseId: optional(payload, 'courseId', 'crs'), examId: optional(payload, 'examId', 'exm'), before: optional(payload, 'before', 'les'), ...(payload.picks === undefined ? {} : { picks: pickList(payload.picks, 200) }), mistakes: payload.mistakes === true, today: payload.today }),
 
     // Exam prep: an exam's requirements and paper structure, its mock
     // papers, the learner's attempt at each and its marking.
@@ -520,6 +535,9 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
     'material/usage': () => courses.materialUsage(),
     // The learner's courses, to be used as materials (core/course-material.js).
     'library/courses': () => courses.asMaterials(),
+    // Parts of them, picked by their units and lessons, as materials too
+    // (core/course-cut.js).
+    'library/cut': payload => courses.pickParts({ picks: pickList(payload.picks) }),
     // Looking at the pages of a material (see host/originals.js): the books
     // to look in, the page a lesson names, what there is to turn to, the
     // text of a place, and the file itself, given back or deleted. base64

@@ -3,7 +3,7 @@
 // so it can be tested without a browser.
 
 import { conceptIndex, nextLesson } from '../core/course-model.js'
-import { MASTERED_PERCENT, masteryPercent, masteryStage, stageForPercent } from '../core/mastery.js'
+import { masteryStage } from '../core/mastery.js'
 import { addDays, parseDay, toDay } from '../core/planner.js'
 
 // The i18n key of each mastery stage.
@@ -55,17 +55,6 @@ export function needsText(t, needs) {
   }
   const rules = [needs.laterDay && 'masteryRuleDay', needs.written && 'masteryRuleWritten', 'masteryRuleOnce'].filter(Boolean)
   return t('masteryMore', { count: needs.answers, rules: rules.map(key => t(key)).join(t('clauseJoin')) })
-}
-
-// A lesson's stage: "none" until any of its concepts has evidence, then the
-// mean over its concepts (an untouched one at its starting estimate), below
-// "mastered" until every one of them is.
-export function lessonStage(lesson, progress) {
-  const states = (lesson.concepts ?? []).map(concept => progress?.concepts?.[concept.id])
-  if (!states.some(state => masteryStage(state) !== 'none')) return { stage: 'none', percent: 0 }
-  const mean = Math.round(states.reduce((sum, state) => sum + masteryPercent(state ?? { pKnown: 0.2 }), 0) / states.length)
-  const percent = states.every(state => masteryStage(state) === 'mastered') ? mean : Math.min(mean, MASTERED_PERCENT - 1)
-  return { stage: stageForPercent(percent), percent }
 }
 
 // The one thing a course page suggests: reviews that are due (mistakes:

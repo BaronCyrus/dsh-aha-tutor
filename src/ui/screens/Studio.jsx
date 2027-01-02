@@ -72,6 +72,6 @@ export function StudioScreen() {
     </section>
     {section(`${t('sheets')} · ${t('notes')}`, sheets, 'sheets')}
     {section(`${t('decks')} · ${t('quizzes')}`, decks, 'decks')}
-    {picking ? <MaterialPicker selected={materialIds} onChange={setMaterialIds} onClose={() => setPicking(false)} /> : null}
+    {picking ? <MaterialPicker selected={materialIds} taughtOnly onChange={setMaterialIds} onClose={() => setPicking(false)} /> : null}
   </div>
 }

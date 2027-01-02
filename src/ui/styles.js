@@ -373,15 +373,18 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-micNote[data-error=true]{border-color:color-mix(in srgb,var(--aha-bad) 60%,var(--aha-border))}
 .aha-micClose{position:absolute;top:4px;right:6px;border:0;background:transparent;color:var(--aha-muted);cursor:pointer;font-size:${px(16)};line-height:1;padding:2px}
 .aha-buildLog{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
-/* The blueprint as a mind map (BlueprintMap.jsx). Paddings, fonts and line
-   heights match MAP_LEVELS in mindmap.js, which sizes the boxes. */
+/* The canvas of a map (MapCanvas.jsx), and the blueprint as one
+   (BlueprintMap.jsx). Paddings, fonts and line heights match MAP_LEVELS in
+   mindmap.js, which sizes the boxes. Only while it is being written do they
+   grow in: later they come and go as the view moves. */
 .aha-map{position:relative;min-width:0}
-.aha-mapView{position:relative;overflow:hidden;height:clamp(320px,58vh,680px);border:1px solid var(--aha-border);border-radius:var(--aha-radius);background:var(--aha-soft);background-image:radial-gradient(color-mix(in srgb,var(--aha-muted) 30%,transparent) 1px,transparent 1.2px);background-size:22px 22px;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.aha-mapView{position:relative;overflow:hidden;overflow:clip;height:clamp(320px,58vh,680px);border:1px solid var(--aha-border);border-radius:var(--aha-radius);background:var(--aha-soft);background-image:radial-gradient(color-mix(in srgb,var(--aha-muted) 30%,transparent) 1px,transparent 1.2px);background-size:22px 22px;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .aha-mapView:active{cursor:grabbing}
 .aha-mapWorld{position:absolute;left:0;top:0;transform-origin:0 0}
 .aha-mapLinks{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
-.aha-mapLinks path{fill:none;stroke:color-mix(in srgb,var(--aha-muted) 60%,transparent);stroke-width:1.6;animation:aha-mapIn .5s ease both}
-.aha-mapNode{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:7px 12px;border:1px solid var(--aha-border);border-radius:12px;background:var(--aha-surface);color:var(--aha-text);font-size:13.5px;line-height:19px;overflow-wrap:anywhere;box-shadow:0 1px 2px rgba(0,0,0,.06);animation:aha-mapIn .45s ease both}
+.aha-mapLinks path{fill:none;stroke:color-mix(in srgb,var(--aha-muted) 60%,transparent);stroke-width:1.6}
+.aha-mapNode{position:absolute;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:7px 12px;border:1px solid var(--aha-border);border-radius:12px;background:var(--aha-surface);color:var(--aha-text);font-size:13.5px;line-height:19px;overflow-wrap:anywhere;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.aha-map[data-live=true] :is(.aha-mapNode,.aha-mapLinks path){animation:aha-mapIn .45s ease both}
 .aha-mapNode[data-level="0"]{padding:11px 16px;border:0;background:var(--aha-primary-bg);color:var(--aha-primary-fg);font-size:16px;line-height:22px;font-weight:700}
 .aha-mapNode[data-level="1"]{padding:9px 14px;border:1.5px solid var(--aha-brand);font-size:14.5px;line-height:20px;font-weight:650}
 .aha-mapNode[data-level="2"]{padding:8px 12px;background:var(--aha-soft);font-weight:600}
@@ -390,7 +393,7 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-mapMeta{display:flex;gap:6px;align-items:center;height:18px;font-size:11.5px;line-height:16px;color:var(--aha-muted)}
 .aha-mapMeta .aha-depth{font-size:11px;line-height:15px;padding:0 6px}
 @keyframes aha-mapIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.aha-mapNode,.aha-mapLinks path{animation:none}}
+@media (prefers-reduced-motion:reduce){.aha-map[data-live=true] :is(.aha-mapNode,.aha-mapLinks path){animation:none}}
 .aha-mapBar{position:absolute;right:10px;top:10px;display:flex;gap:4px;align-items:center;z-index:2}
 .aha-mapBar button{min-width:28px;height:28px;padding:0 8px;border-radius:7px;border:1px solid var(--aha-border);background:var(--aha-surface);color:var(--aha-text);cursor:pointer;font:inherit;font-size:12.5px;line-height:1}
 .aha-mapBar button:hover{border-color:var(--aha-muted)}
@@ -400,6 +403,112 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-viewToggle button{padding:3px 12px;border:0;border-radius:7px;background:transparent;color:var(--aha-muted);font:inherit;font-size:${px(14)};cursor:pointer}
 .aha-viewToggle button[aria-pressed=true]{background:var(--aha-surface);color:var(--aha-text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .aha-lesson[data-flash=true],.aha-card[data-flash=true]{animation:aha-flash 1.6s ease}
+/* 总导图 (Overview.jsx). On the map, paddings, fonts and line heights match
+   BOXES in overview.js, which sizes its boxes; the list is text of the page. */
+.aha-overview{display:flex;flex-direction:column;gap:10px;min-width:0}
+.aha-page[data-map=true]{max-width:none;padding-bottom:20px}
+/* The map has what the page leaves it. */
+.aha-page[data-map=true]:has(.aha-overMap){height:100%;min-height:600px}
+.aha-page[data-map=true]:has(.aha-overMap)>.aha-overview,.aha-overMap{flex:1 1 auto;min-height:0}
+.aha-overMap{position:relative}
+.aha-overMap .aha-map,.aha-overMap .aha-mapView{height:100%}
+.aha-overFoot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 16px}
+.aha-overFoot>.aha-hint{flex:1 1 300px}
+.aha-overNode{justify-content:center;gap:0;padding:6px 10px;cursor:pointer}
+.aha-overNode[data-kind=subject]{padding:9px 14px;border:0;background:var(--aha-primary-bg);color:var(--aha-primary-fg);font-size:16px;line-height:22px;font-weight:700}
+.aha-overNode[data-kind=course]{padding:8px 12px;border:1.5px solid color-mix(in srgb,var(--aha-brand) 60%,var(--aha-border));font-size:14.5px;line-height:20px;font-weight:650}
+.aha-overNode[data-kind=unit]{padding:7px 12px;font-weight:600}
+.aha-overNode[data-kind=group]{padding:7px 12px;border:1px dashed color-mix(in srgb,var(--aha-muted) 65%,transparent);background:var(--aha-soft);font-weight:600}
+.aha-overNode:hover{border-color:var(--aha-brand)}
+.aha-overNode[data-pick=some]{border-color:color-mix(in srgb,var(--aha-brand) 55%,var(--aha-border))}
+.aha-overNode[data-pick=all]{border-color:var(--aha-brand);background:color-mix(in srgb,var(--aha-brand) 9%,var(--aha-surface))}
+.aha-overNode[data-kind=subject][data-pick=all]{background:var(--aha-primary-bg);box-shadow:0 0 0 2.5px var(--aha-brand)}
+.aha-overNode[data-active=true]{box-shadow:0 0 0 2.5px var(--aha-brand)}
+:is(.aha-overNode,.aha-overRow)[data-hit=true] .aha-overName>span{background:color-mix(in srgb,#f2b705 38%,transparent);border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+:is(.aha-overNode,.aha-overRow)[data-off=true]{opacity:.55}
+.aha-overLine{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.aha-overLine>.aha-dot{margin-top:calc((1lh - 9px)/2)}
+.aha-overLine>.aha-meter{flex:none;margin-top:calc((1lh - 10px)/2)}
+/* Drawn here, so that it looks the same on every node and can be told from a
+   ticked one on a white or a black one. */
+.aha-check.aha-tick{appearance:none;display:inline-grid;place-content:center;width:15px;height:15px;font:inherit;border:1.5px solid color-mix(in srgb,currentColor 48%,transparent);border-radius:4px;background:transparent;color:inherit}
+.aha-check.aha-tick:is(:checked,:indeterminate){border-color:var(--aha-brand);background:var(--aha-brand)}
+.aha-tick:checked::before{content:"";width:8px;height:4.5px;border:solid #fff;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+.aha-tick:indeterminate::before{content:"";width:8px;height:2px;border-radius:1px;background:#fff}
+.aha-tick:focus-visible{outline:2px solid var(--aha-brand);outline-offset:1.5px}
+.aha-tick:disabled{opacity:.45}
+.aha-overLine>.aha-tick{margin-top:calc((1lh - 15px)/2)}
+.aha-overIcon{flex:none;font-weight:400}
+.aha-overName{flex:1;min-width:0;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.aha-overGo{flex:none;width:20px;height:1lh;padding:0;border:0;border-radius:5px;background:none;color:var(--aha-muted);line-height:1;cursor:pointer}
+.aha-overGo:hover{background:var(--aha-hover);color:var(--aha-text)}
+.aha-overMeta{display:block;height:18px;margin-top:2px;overflow:hidden;color:var(--aha-muted);font-size:12px;line-height:18px;font-weight:400;text-overflow:ellipsis;white-space:nowrap}
+.aha-overMeta .aha-tag{font-size:11.5px;line-height:18px}
+.aha-overNode[data-kind=subject] .aha-overMeta{color:inherit;opacity:.78}
+.aha-overDue{color:#c2700f;font-weight:600}
+.aha-overNode[data-kind=subject] .aha-overDue{color:inherit}
+.aha-overStrip{display:flex;gap:1px;height:4px;margin-top:4px;border-radius:2px;overflow:hidden}
+.aha-overStrip i{flex:1 1 0;min-width:2px}
+.aha-overNode[data-kind=subject] .aha-overStrip i[data-stage=none]{background:color-mix(in srgb,currentColor 28%,transparent)}
+.aha-overview i[data-stage=mastered],.aha-overview .aha-meter[data-stage=mastered] i[data-on=true]{background:var(--aha-ok)}
+.aha-overview i[data-stage=proficient],.aha-overview .aha-meter[data-stage=proficient] i[data-on=true]{background:var(--aha-brand)}
+.aha-overview i[data-stage=learning],.aha-overview .aha-meter[data-stage=learning] i[data-on=true]{background:#e0a21e}
+.aha-overview i[data-stage=weak],.aha-overview .aha-meter[data-stage=weak] i[data-on=true]{background:var(--aha-bad)}
+.aha-overview i[data-stage=none]{background:color-mix(in srgb,var(--aha-muted) 32%,transparent)}
+.aha-overKnob{position:absolute;right:-12px;top:calc(50% - 11px);min-width:22px;height:22px;padding:0 5px;border:1px solid var(--aha-border);border-radius:11px;background:var(--aha-surface);color:var(--aha-text);font-size:11.5px;line-height:20px;font-weight:500;text-align:center}
+.aha-overKnob[data-open=true]{color:var(--aha-muted)}
+/* From afar: the colours fill the boxes, and a folded one has a thick end. */
+.aha-overNode[data-far=true]{padding:0;border-width:5px;overflow:hidden}
+.aha-overNode[data-far=true][data-folded=true]{border-right-width:26px}
+.aha-overNode[data-far=true] .aha-overStrip{position:absolute;inset:0;height:auto;margin:0;border-radius:0}
+.aha-overNode[data-stage=mastered]{background:var(--aha-ok)}
+.aha-overNode[data-stage=proficient]{background:var(--aha-brand)}
+.aha-overNode[data-stage=learning]{background:#e0a21e}
+.aha-overNode[data-stage=weak]{background:var(--aha-bad)}
+.aha-overNode[data-stage=none]{background:color-mix(in srgb,var(--aha-muted) 32%,var(--aha-surface))}
+.aha-overLegend{display:flex;flex-wrap:wrap;gap:2px 10px;margin:0;padding:0;list-style:none;color:var(--aha-muted);font-size:${px(12.5)};line-height:${px(19)}}
+.aha-overLegend li{display:inline-flex;align-items:center;gap:4px}
+.aha-overLegend i{width:10px;height:4px;border-radius:2px}
+.aha-overCard{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--aha-border);border-radius:var(--aha-radius);background:var(--aha-surface)}
+.aha-overMap>.aha-overCard{position:absolute;right:10px;bottom:10px;z-index:3;width:min(340px,calc(100% - 20px));max-height:calc(100% - 58px);overflow:auto;box-shadow:0 10px 30px -12px rgba(0,0,0,.45)}
+.aha-overList .aha-overCard{margin:4px 0 8px}
+.aha-overCardHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.aha-overCardHead b{padding-top:2px}
+.aha-overIdeas,.aha-overLike ul{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+.aha-overIdeas li{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.aha-overLike{display:flex;flex-direction:column;gap:4px;padding-top:8px;border-top:1px solid var(--aha-border)}
+.aha-overLike li{display:flex;align-items:center;gap:6px}
+.aha-overLike li>.aha-textLink{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+.aha-overCard .aha-level{flex:none}
+.aha-overTools{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.aha-overTools button{flex:none;padding:2px 10px;border:1px solid var(--aha-border);border-radius:7px;background:var(--aha-surface);color:var(--aha-text);font-size:${px(13)};cursor:pointer}
+.aha-overList{display:flex;flex-direction:column;min-width:0}
+.aha-overRow{display:flex;align-items:flex-start;gap:2px;padding:6px;border-radius:8px;cursor:pointer}
+.aha-overRow:hover{background:var(--aha-hover)}
+.aha-overRow[data-pick=all]{background:color-mix(in srgb,var(--aha-brand) 9%,transparent)}
+.aha-overRow[data-active=true]{box-shadow:inset 0 0 0 1.5px var(--aha-brand)}
+.aha-overRow[data-kind=subject]{font-size:${px(16.5)};font-weight:700}
+.aha-overRow[data-kind=course]{font-weight:650}
+.aha-overRow:is([data-kind=unit],[data-kind=group]){font-weight:600}
+.aha-overRow:is([data-kind=lesson],[data-kind=material],[data-kind=paper],[data-kind=method]){font-size:${px(14)}}
+.aha-overRow .aha-overMeta{height:auto;font-size:${px(13)};line-height:${px(19)};white-space:normal}
+.aha-overFold{flex:0 0 16px;color:var(--aha-muted);font-weight:400;text-align:center}
+.aha-overBody{display:flex;flex-direction:column;flex:1;min-width:0}
+.aha-pickBar{position:sticky;bottom:0;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;border:1px solid color-mix(in srgb,var(--aha-brand) 55%,var(--aha-border));border-radius:var(--aha-radius);background:var(--aha-surface);box-shadow:0 8px 26px -14px rgba(0,0,0,.5)}
+.aha-overview[data-list=true] .aha-pickBar{gap:6px;padding:8px 10px}
+.aha-overview[data-list=true] .aha-pickBar .aha-hint{font-size:${px(12.5)};line-height:${px(18)}}
+.aha-overview[data-list=true] .aha-pickBar .aha-btn{padding:4px 10px;font-size:${px(14)}}
+.aha-pickCourse{cursor:default;gap:4px}
+.aha-pickHead{display:flex;align-items:center;gap:8px}
+.aha-pickHead>.aha-pickRow{display:flex;flex:1;min-width:0;cursor:inherit}
+.aha-pickCourse:not([data-off=true]) .aha-pickRow{cursor:pointer}
+.aha-pickHead>.aha-btn{flex:none}
+.aha-pickParts,.aha-pickParts ul{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 0 0 25px;list-style:none}
+.aha-pickPart{display:flex;align-items:flex-start;gap:8px;padding:2px 0}
+.aha-pickPart>.aha-tick{margin-top:calc((1lh - 15px)/2)}
+.aha-pickPart>.aha-dot{margin-top:calc((1lh - 9px)/2)}
+label.aha-pickPart{font-size:${px(14)};cursor:pointer}
+.aha-pickName{flex:1;min-width:0;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .aha-librarySearch .aha-input{flex:1;min-width:0}
 .aha-folderBar{gap:6px}
 .aha-folderBar .aha-chip{padding:4px 10px}

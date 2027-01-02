@@ -8,10 +8,10 @@ import { createElement as h } from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
 import { build } from 'tsdown'
 
-import { applyEvidence, createConceptState, MASTERED_ANSWERS, masteryNeeds, masteryPercent } from '../src/core/mastery.js'
+import { applyEvidence, createConceptState, lessonStage, MASTERED_ANSWERS, masteryNeeds, masteryPercent } from '../src/core/mastery.js'
 import { itemSig } from '../src/core/mistakes.js'
 import { en, format, zh } from '../src/ui/i18n.js'
-import { lessonStage, needsText } from '../src/ui/practice.js'
+import { needsText } from '../src/ui/practice.js'
 
 // The pages that show how well a concept is known: what a concept close to
 // 掌握 still needs is written under it (see core/mastery.js masteryNeeds).

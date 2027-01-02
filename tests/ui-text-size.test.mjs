@@ -30,7 +30,7 @@ test('the page\'s text grows with DSH\'s font size and with the plugin\'s text s
 })
 
 test('text in the plugin\'s pages has no fixed size; the board, the mind map, exports and printouts keep theirs', () => {
-  const ownSizes = /^(?:\.aha-map|\.aha-board|\.aha-op|\.aha-figCaption|\.aha-plotSlider|\.aha-fixed|\.aha-pager|\.aha-canvasBar|\.aha-exportFoot|@media print)/u
+  const ownSizes = /^(?:\.aha-map|\.aha-over(?:Node|Meta|Knob)|\.aha-board|\.aha-op|\.aha-figCaption|\.aha-plotSlider|\.aha-fixed|\.aha-pager|\.aha-canvasBar|\.aha-exportFoot|@media print)/u
   const fixed = STYLE.split('\n').filter(line => /(?:font-size|line-height):[\d.]+px/u.test(line) && !ownSizes.test(line))
   assert.deepEqual(fixed.map(line => line.slice(0, 40)), [])
   assert.match(STYLE, /@media print\{\.aha-handout\{[^}]*font-size:12\.5px;line-height:19px;[^}]*\}\.aha-handout h2\{font-size:22px;line-height:30px\}/u, 'a printed handout looks as before')

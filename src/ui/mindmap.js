@@ -34,13 +34,67 @@ function box(title, level, hasMeta) {
   }
 }
 
+// Places a forest that grows to the right. Each level has a column as wide as
+// its widest box; what hangs from nothing else stacks downwards, and a node
+// stands at the middle of what hangs from it, never over the one above it in
+// its column. roots: nodes { key, children }; sizeOf(node, level): { w, h };
+// room(level): what sets a node of that level apart from the one before it,
+// besides the gap. Returns places, in reading order ({ node, level, x, y, w,
+// h }), links ({ from, to }, by key) and the size of it all.
+export function placeForest(roots, { sizeOf, gap = MAP_GAP, room = () => 0 }) {
+  const sizes = new Map()
+  const columns = []
+  const measure = (node, level) => {
+    const size = sizeOf(node, level)
+    sizes.set(node, size)
+    columns[level] = Math.max(columns[level] ?? 0, size.w)
+    for (const child of node.children) measure(child, level + 1)
+  }
+  for (const root of roots) measure(root, 0)
+  const columnX = [0]
+  for (let level = 1; level < columns.length; level += 1) columnX[level] = columnX[level - 1] + columns[level - 1] + gap.x
+
+  let cursor = 0
+  const bottoms = columns.map(() => -Infinity)
+  const places = []
+  const links = []
+  const place = (node, level) => {
+    const { w, h } = sizes.get(node)
+    // Listed before what hangs from it, which is placed first.
+    const spot = { node, level, x: columnX[level], y: 0, w, h }
+    places.push(spot)
+    let centre
+    if (!node.children.length) {
+      centre = cursor + h / 2
+      cursor += h + gap.y
+    } else {
+      const centres = node.children.map((child, index) => {
+        if (index > 0) cursor += room(level + 1)
+        return place(child, level + 1)
+      })
+      centre = (centres[0] + centres.at(-1)) / 2
+      for (const child of node.children) links.push({ from: node.key, to: child.key })
+    }
+    spot.y = Math.max(centre - h / 2, bottoms[level] + gap.y)
+    bottoms[level] = spot.y + h
+    cursor = Math.max(cursor, spot.y + h + gap.y)
+    return spot.y + h / 2
+  }
+  roots.forEach((root, index) => {
+    if (index > 0) cursor += room(0)
+    place(root, 0)
+  })
+  // A box taller than the only one that hangs from it begins above it.
+  const top = Math.min(0, ...places.map(({ y }) => y))
+  for (const spot of places) spot.y -= top
+  return { places, links, width: Math.max(0, ...places.map(({ x, w }) => x + w)), height: Math.max(0, ...places.map(({ y, h }) => y + h)) }
+}
+
 // tree: { title, units: [{ key, title, lectures: [{ key, title, lessons:
 // [{ key, title, meta? }] }] }] }. Returns nodes ({ key, level, x, y, w, h,
 // title, meta }), links ({ from, to }), the map's size, and `last`: the key
 // of the node written last (the newest while the outline grows).
 export function layoutMindMap(tree) {
-  const nodes = []
-  const links = []
   const root = { key: 'root', title: tree?.title ?? '', children: (tree?.units ?? []).map(unit => ({
     key: unit.key,
     title: unit.title,
@@ -50,60 +104,9 @@ export function layoutMindMap(tree) {
       children: (lecture.lessons ?? []).map(lesson => ({ key: lesson.key, title: lesson.title, meta: lesson.meta ?? null, children: [] })),
     })),
   })) }
-
-  // Column widths: the widest box at each level.
-  const sizes = new Map()
-  const columns = [0, 0, 0, 0]
-  const measure = (node, level) => {
-    const size = box(node.title, level, Boolean(node.meta))
-    sizes.set(node, size)
-    columns[level] = Math.max(columns[level], size.w)
-    for (const child of node.children) measure(child, level + 1)
-  }
-  measure(root, 0)
-  const columnX = [0]
-  for (let level = 1; level < 4; level += 1) columnX[level] = columnX[level - 1] + columns[level - 1] + MAP_GAP.x
-
-  // Leaves stack downwards; a parent sits at the middle of its children,
-  // never overlapping the box above it in its own column.
-  let cursor = 0
-  const columnBottom = [-Infinity, -Infinity, -Infinity, -Infinity]
-  let last = 'root'
-  const place = (node, level) => {
-    const { w, h } = sizes.get(node)
-    let centre
-    if (!node.children.length) {
-      centre = cursor + h / 2
-      cursor += h + MAP_GAP.y
-    } else {
-      const children = node.children.map((child, index) => {
-        if (level === 0 && index > 0) cursor += MAP_GAP.unit
-        return place(child, level + 1)
-      })
-      centre = (children[0].centre + children[children.length - 1].centre) / 2
-      for (const child of node.children) links.push({ from: node.key, to: child.key })
-    }
-    let y = centre - h / 2
-    if (y < columnBottom[level] + MAP_GAP.y) y = columnBottom[level] + MAP_GAP.y
-    columnBottom[level] = y + h
-    cursor = Math.max(cursor, y + h + MAP_GAP.y)
-    nodes.push({ key: node.key, level, x: columnX[level], y, w, h, title: node.title, meta: node.meta ?? null })
-    if (node.key !== 'root' || !node.children.length) last = lastKey(node)
-    return { centre: y + h / 2 }
-  }
-  place(root, 0)
-  const width = Math.max(...nodes.map(node => node.x + node.w))
-  const height = Math.max(...nodes.map(node => node.y + node.h))
-  // Parents are placed after their children; drawing order follows the tree.
-  const order = new Map()
-  let index = 0
-  const walk = node => {
-    order.set(node.key, index++)
-    node.children.forEach(walk)
-  }
-  walk(root)
-  nodes.sort((a, b) => order.get(a.key) - order.get(b.key))
-  return { nodes, links, width, height, last }
+  // Units are set apart.
+  const { places, ...map } = placeForest([root], { sizeOf: (node, level) => box(node.title, level, Boolean(node.meta)), room: level => (level === 1 ? MAP_GAP.unit : 0) })
+  return { ...map, nodes: places.map(({ node, ...spot }) => ({ key: node.key, ...spot, title: node.title, meta: node.meta ?? null })), last: lastKey(root) }
 }
 
 function lastKey(node) {

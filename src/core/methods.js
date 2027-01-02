@@ -308,7 +308,7 @@ function placeOfPassage(document, { nth, page }) {
   known.set(document, places)
   const place = places.unit === 'page' ? page : placeOf(places, { chunk: nth })
   if (!place) return null
-  const lesson = courseOfMaterial(meta?.id) ? meta.outline?.entries?.find(entry => entry.level === 3 && nth >= entry.first && nth <= entry.last) : null
+  const lesson = meta?.kind === 'course' ? meta.outline?.entries?.find(entry => entry.level === 3 && nth >= entry.first && nth <= entry.last) : null
   return { ...placeName(places, place), ...(lesson ? { key: lesson.key, title: lesson.title } : {}) }
 }
 

@@ -11,6 +11,7 @@
 // remembered, so it does not come back.
 
 import { CALENDAR_WEEKS, calendarMarks, calendarState, isClock } from '../core/calendar-file.js'
+import { pickedLessons } from '../core/course-cut.js'
 import { conceptIndex, findLesson, flattenLessons, takeEvenly, text } from '../core/course-model.js'
 import { itemKey } from '../core/evidence-log.js'
 import { mockRef, mockSlots } from '../core/exam.js'
@@ -18,6 +19,7 @@ import { countsSince, examScope, roundState } from '../core/exam-round.js'
 import { isId, newId } from '../core/ids.js'
 import { isWrittenKind, lacksWritten, masteryNeeds, masteryPercent } from '../core/mastery.js'
 import { dueMistakes, itemSig, MISTAKE_ROUND, mistakeState } from '../core/mistakes.js'
+import { dueIn } from '../core/overview.js'
 import { addDays, buildPlan, daysBetween, inOrder, mergeAgenda, planCalendar, REVIEW_MINUTES, ROUND_EARLIEST, roundStarts, toDay, WEEKLY_CHOICES } from '../core/planner.js'
 import { WARM_UP } from '../core/prerequisites.js'
 import { cleanProfile, COURSE_NOTES, emptyProfile, entryList, LIST_ITEMS, MY_NOTES, NOTE_CHARS, PROFILE_FIELDS, PROFILE_LISTS } from '../core/profile.js'
@@ -569,10 +571,12 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
   // the ones not in the book as open mistakes. mistakes: a round of due
   // mistakes alone. examId: what an exam's review round has left, whatever
   // day the plan has for it. more: how many more of either there are.
-  // before: a lesson of the course, to warm up for (see warmUp).
-  async function reviewSession({ limit = 8, courseId, examId, before, mistakes: only = false, today } = {}) {
+  // before: a lesson of the course, to warm up for (see warmUp). picks: parts
+  // of courses picked on the map, to go over now (see pickedSession).
+  async function reviewSession({ limit = 8, courseId, examId, before, picks, mistakes: only = false, today } = {}) {
     const at = now().getTime()
     if (before) return warmUpSession({ courseId, lessonId: before })
+    if (picks) return pickedSession({ limit, picks, at })
     if (examId) return roundSession({ limit, examId, today, at })
     const active = (await activeCourses()).filter(({ course }) => !courseId || course.id === courseId)
     const books = new Map()
@@ -645,6 +649,53 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       if (!asked) continue
       items.push({ ...asked, exam: { id, title } })
       for (const covers of [concept.id, ...(asked.item.conceptIds ?? [])]) covered.add(covers)
+    }
+    return { items, more }
+  }
+
+  // 复习这一块: a round on what the learner picked of some courses ([{ courseId,
+  // keys }], see core/course-cut.js), whether it is due or not. What is due
+  // comes first, mistakes before concepts; then, of the lessons they have
+  // begun, the concepts they know least. The questions are those the courses
+  // have, the one answered longest ago first, so that the next round asks
+  // others. more: how many concepts this one had no room for.
+  async function pickedSession({ limit, picks, at }) {
+    const wanted = new Map(picks.map(({ courseId, keys }) => [courseId, keys]))
+    const due = []
+    const others = []
+    const askers = new Map()
+    for (const { course, progress } of (await activeCourses()).filter(({ course }) => wanted.has(course.id))) {
+      const rows = pickedLessons(course, wanted.get(course.id))
+      const own = new Set(rows.map(({ lesson }) => lesson.id))
+      // What is of no lesson goes with its unit, or its course, picked whole.
+      for (const unit of course.units) if (unit.lectures.every(lecture => lecture.lessons.every(lesson => own.has(lesson.id)))) own.add(unit.id)
+      if (course.units.every(unit => own.has(unit.id))) own.add(course.id)
+      const book = await mistakes.entries(course)
+      askers.set(course.id, asker(course, progress, book, at))
+      due.push(...dueIn(course, progress, book, at).filter(({ place }) => own.has(place)).map(row => ({ ...row, course })))
+      for (const { lesson } of rows) {
+        for (const { id } of lesson.concepts ?? []) {
+          const state = progress.concepts?.[id]
+          if (state || (progress.lessons?.[lesson.id]?.status ?? 'new') !== 'new') others.push({ course, conceptId: id, known: state ? masteryPercent(state) : 0 })
+        }
+      }
+    }
+    const byTime = (a, b) => a.dueAt - b.dueAt
+    const line = [...due.filter(({ entry }) => entry).sort(byTime), ...due.filter(({ conceptId }) => conceptId).sort(byTime), ...others.sort((a, b) => a.known - b.known)]
+    const items = []
+    const covered = new Set()
+    let more = 0
+    for (const { course, entry, conceptId } of line) {
+      if (conceptId && covered.has(`${course.id}:${conceptId}`)) continue
+      if (items.length >= limit) {
+        more += 1
+        if (conceptId) covered.add(`${course.id}:${conceptId}`)
+        continue
+      }
+      const asked = entry ? mistakeItem(course, entry) : await askers.get(course.id)(conceptId)
+      if (!asked) continue
+      items.push(asked)
+      for (const id of [conceptId, ...(asked.item.conceptIds ?? [])]) covered.add(`${course.id}:${id}`)
     }
     return { items, more }
   }

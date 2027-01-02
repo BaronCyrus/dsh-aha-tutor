@@ -54,7 +54,7 @@ function Distill({ chosen: given, onStart, onClose }) {
       {cost?.calls ? <span className="aha-hint">{t('filingCalls', { count: cost.calls })}</span> : null}
     </div>
     <ErrorLine error={error} />
-    {picking ? <MaterialPicker selected={chosen} max={METHOD_LIMITS.materials} onChange={value => { setChosen(value); reload() }} onClose={() => setPicking(false)} /> : null}
+    {picking ? <MaterialPicker selected={chosen} max={METHOD_LIMITS.materials} taughtOnly onChange={value => { setChosen(value); reload() }} onClose={() => setPicking(false)} /> : null}
   </section>
 }
 

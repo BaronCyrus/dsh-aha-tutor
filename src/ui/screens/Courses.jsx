@@ -1,20 +1,24 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { Confirm, courseName, Empty, ErrorLine, MoreMenu, Spinner } from '../components.jsx'
 import { CourseCard, CourseStatus } from '../CourseCard.jsx'
 import { FilingLine, SubjectTag, useFiling } from '../Filing.jsx'
 import { useApp, useLoad, usePersistentState } from '../hooks.js'
 import { canMerge, MergeCourses } from '../MergeCourses.jsx'
+import { Overview } from '../Overview.jsx'
 import { SubjectBar } from '../SubjectBar.jsx'
 import { ANY, inSubject, knownGroup, subjectGroups } from '../subjects.js'
 
 const FILTERS = [['all', 'filterAll'], ['active', 'filterActive'], ['done', 'filterDone'], ['archived', 'filterArchived']]
 
+// The learner's courses, as cards or as 总导图 (Overview.jsx). What is chosen
+// above, by how far they are, by subject or by words, goes for both.
 export function CoursesScreen() {
   const { api, t, navigate, toast } = useApp()
   const courses = useLoad(() => api.call('course/list'), [])
   const [filter, setFilter] = useState('all')
   const [savedSubject, setSubject] = usePersistentState('courses-subject', ANY)
+  const [view, setView] = usePersistentState('courses-view', 'list')
   const filing = useFiling(() => courses.reload())
   const [query, setQuery] = useState('')
   const [error, setError] = useState(null)
@@ -23,15 +27,18 @@ export function CoursesScreen() {
   const [merging, setMerging] = useState(false)
   const input = useRef(null)
 
-  const inFilter = (courses.value ?? []).filter(course => {
+  const inFilter = useMemo(() => (courses.value ?? []).filter(course => {
     if (filter === 'archived') return course.archived
     if (course.archived) return false
     if (filter === 'active') return course.status !== 'ready' || course.progress.percent < 100
     if (filter === 'done') return course.status === 'ready' && course.progress.percent >= 100
     return true
-  })
+  }), [courses.value, filter])
   const subject = knownGroup(savedSubject, subjectGroups(inFilter))
-  const rows = inSubject(inFilter, subject).filter(course => !query.trim() || `${course.title} ${course.subtitle}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const ofSubject = useMemo(() => inSubject(inFilter, subject), [inFilter, subject])
+  const ids = useMemo(() => new Set(ofSubject.map(course => course.id)), [ofSubject])
+  const rows = ofSubject.filter(course => !query.trim() || `${course.title} ${course.subtitle}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const onMap = view === 'map'
 
   async function importPack(file) {
     setError(null)
@@ -58,7 +65,7 @@ export function CoursesScreen() {
     courses.reload()
   }
 
-  return <div className="aha-page">
+  return <div className="aha-page" data-map={onMap ? 'true' : undefined}>
     <div className="aha-spread">
       <h2 className="aha-title">{t('coursesTitle')}</h2>
       <div className="aha-row">
@@ -70,12 +77,18 @@ export function CoursesScreen() {
     </div>
     <div className="aha-spread">
       <div className="aha-row" style={{ gap: 6 }}>{FILTERS.map(([value, label]) => <button key={value} type="button" className="aha-chip" data-active={filter === value} onClick={() => setFilter(value)}>{t(label)}</button>)}</div>
-      <input className="aha-input" style={{ maxWidth: 260 }} value={query} placeholder={t('searchCourses')} onChange={event => setQuery(event.currentTarget.value)} />
+      <div className="aha-row" style={{ gap: 8 }}>
+        <div className="aha-viewToggle" role="group" aria-label={t('coursesView')}>
+          <button type="button" aria-pressed={!onMap} onClick={() => setView('list')}>{t('viewList')}</button>
+          <button type="button" aria-pressed={onMap} onClick={() => setView('map')}>{t('viewMap')}</button>
+        </div>
+        <input className="aha-input" style={{ width: 260, maxWidth: '100%' }} value={query} placeholder={t(onMap ? 'overSearch' : 'searchCourses')} aria-label={t(onMap ? 'overSearch' : 'searchCourses')} onChange={event => setQuery(event.currentTarget.value)} />
+      </div>
     </div>
     <SubjectBar items={inFilter} view={subject} onChange={setSubject} />
     <FilingLine filing={filing} />
     <ErrorLine error={error ?? courses.error} />
-    {courses.loading && !courses.value ? <Spinner label={t('loading')} /> : rows.length ? <div className="aha-grid">
+    {courses.loading && !courses.value ? <Spinner label={t('loading')} /> : onMap && courses.value ? <Overview list={courses.value} ids={ids} whole={filter === 'all'} subject={subject} query={query} onWiden={() => { setFilter('all'); setSubject(ANY); setQuery('') }} /> : rows.length ? <div className="aha-grid">
       {rows.map(course => <CourseCard key={course.id} emoji={course.emoji} title={course.title} subtitle={course.subtitle}
         menu={course.status !== 'ready' ? <MoreMenu items={[{ label: t('deleteCourse'), danger: true, onSelect: () => setRemoving(course) }]} /> : null}
         onOpen={() => navigate(course.status === 'ready' ? 'course' : 'craft', { courseId: course.id })}>

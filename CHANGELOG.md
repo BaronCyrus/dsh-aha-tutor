@@ -2,6 +2,20 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **导图** (Map) on **我的课程**: all courses on one map that folds, by subject, course, unit and lesson. It shows how many lessons are done, how well each is known and how much is due for review, with the materials, papers and methods on a subject beside its courses. A click on a lesson shows its ideas, how well each is known and which lessons of other courses are on the same ones. The map opens unfolded down to the courses, the one being learned one level further, and remembers what was folded. Courses, lessons, ideas and materials are found on it by words. On a narrow page it is an indented list.
+- Units, lessons and materials can be ticked on the map, across courses, and used at once: **建新课** (Build a course) and **提问** (Ask) take along only these, and **复习这一块** (Review these) asks the questions the lessons have already, without the model: what is due first, then what is known least.
+- Lessons that were not taught yet can be ticked as well. Their titles and key points go along; the teacher is told that the learner has not had them, teaches them from the start in a new course and explains what an answer uses of them.
+- **选单元** (Pick units) in the box for materials: single units and lessons of a course, instead of all of it. For a new course or a question a course not begun yet can be picked too.
+- What goes along with a request is named in its box on the home page and in instant help, and can be taken off there.
+
+### Changed
+
+- The mind map of an outline draws only what is in view, so that one with hundreds of lessons moves as easily as a small one.
+
 ## 2.6.0 - 2027-01-02
 
 ### Added

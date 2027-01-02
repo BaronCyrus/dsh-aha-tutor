@@ -1,13 +1,16 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError, fileToBase64 } from './api.js'
+import { CoursePick } from './CoursePick.jsx'
 import { useApp, useLoad } from './hooks.js'
 import { ALL, FOLDER_FILE_LIMIT, foldersFromInput, inView, knownView, planFolder, readDrop, shortList, UNFILED, UPLOAD_ACCEPT, viewCounts } from './folders.js'
 import { Icon } from './icons.jsx'
+import { leavesOf } from './overview.js'
 import { PageLink } from './page-links.jsx'
 import { needsText } from './practice.js'
 import { SubjectBar } from './SubjectBar.jsx'
 import { ANY, genreGroups, inGenre, inSubject, knownGroup, subjectGroups } from './subjects.js'
+import { isCut, pickOf } from '../core/course-cut.js'
 import { LIMITS, shortCourseTitle } from '../core/course-model.js'
 import { pageStretches } from '../core/lesson-sources.js'
 import { linksIn, planLinks } from '../core/links.js'
@@ -552,36 +555,43 @@ export function FolderBar({ folders, materials, view, onChange, onCreate }) {
 }
 
 // The titles of materials by id: those of the library, and of the learner's
-// courses, which can be picked as materials too.
+// courses and the parts of them, which can be picked as materials too.
 const NO_MATERIALS = []
 export function useMaterialTitles(known = NO_MATERIALS) {
   const { api } = useApp()
   const library = useLoad(() => api.call('material/list'), [])
   const courses = useLoad(() => api.call('library/courses'), [])
-  const titles = useMemo(() => new Map([...known, ...(library.value ?? []), ...(courses.value?.courses ?? [])].map(item => [item.id, item.title])), [known, library.value, courses.value])
-  return { titles, reload: library.reload }
+  const titles = useMemo(() => new Map([...known, ...(library.value ?? []), ...(courses.value?.courses ?? []), ...(courses.value?.cuts ?? [])].map(item => [item.id, item.title])), [known, library.value, courses.value])
+  const reload = useCallback(() => {
+    library.reload()
+    courses.reload()
+  }, [library.reload, courses.reload])
+  return { titles, reload, loading: library.loading || courses.loading }
 }
 
-// The learner's courses to pick as materials: what was taught in them so far
-// goes along. One without a lesson taught has nothing to give yet.
-function CoursePick({ courses, selected, full, onToggle }) {
+// What goes along with a request, by name, each to be taken off again. Of many
+// only the first are named; the others are in the box they are picked in.
+const NAMED = 6
+export function AttachedMaterials({ ids, onChange, onMore }) {
+  return ids.length ? <AttachedNames ids={ids} onChange={onChange} onMore={onMore} /> : null
+}
+
+function AttachedNames({ ids, onChange, onMore }) {
   const { t } = useApp()
-  const [chosen, setSubject] = useState(ANY)
-  const subject = knownGroup(chosen, subjectGroups(courses))
-  return <>
-    <p className="aha-hint">{t('libraryCoursesHint')}</p>
-    <SubjectBar items={courses} view={subject} onChange={setSubject} />
-    <div className="aha-col aha-pickList">
-      {inSubject(courses, subject).map(course => {
-        const picked = selected.includes(course.id)
-        const off = !picked && (full || !course.taught)
-        return <label key={course.id} className="aha-option aha-pickRow" data-off={off ? 'true' : undefined}>
-          <input type="checkbox" checked={picked} disabled={off} onChange={() => onToggle(course.id)} />
-          <span className="aha-col" style={{ gap: 0 }}><b>{course.emoji ? `${course.emoji} ` : ''}{course.title}</b><small>{course.taught ? t('courseTaught', course) : t('courseUntaught')}</small></span>
-        </label>
-      })}
-    </div>
-  </>
+  const { titles, reload, loading } = useMaterialTitles()
+  // One that was made since the list was read.
+  const unknown = !loading && ids.some(id => !titles.has(id)) ? ids.join() : ''
+  const asked = useRef('')
+  useEffect(() => {
+    if (!unknown || asked.current === unknown) return
+    asked.current = unknown
+    reload()
+  }, [unknown, reload])
+  const shown = ids.slice(0, NAMED)
+  return <div className="aha-row aha-attached" style={{ gap: 6 }}>
+    {shown.map(id => <span key={id} className="aha-tag" data-clip title={titles.get(id) ?? ''}>{titles.get(id) ?? '…'} <button type="button" className="aha-tagX" title={t('remove')} aria-label={`${t('remove')} ${titles.get(id) ?? ''}`} onClick={() => onChange(ids.filter(value => value !== id))}>✕</button></span>)}
+    {ids.length > shown.length ? <button type="button" className="aha-textLink" onClick={onMore}>{t('attachedMore', { count: ids.length - shown.length })}</button> : null}
+  </div>
 }
 
 // exclude: materials not to offer (those a course already uses). max: how
@@ -591,15 +601,29 @@ function CoursePick({ courses, selected, full, onToggle }) {
 // a row of folder chips picks the view, and a folder can be picked whole
 // (as much of it as there is room for); files uploaded here go into the
 // folder shown. The learner's courses are on a page of their own beside the
-// materials, unless `courses` is false. onConfirm: what the button does, when
-// it is more than closing.
-export function MaterialPicker({ selected, onChange, onClose, onConfirm = onClose, exclude = [], max = LIMITS.materials, courses: withCourses = true }) {
+// materials, unless `courses` is false; some of the units and lessons of one
+// can be picked as well (core/course-cut.js), and taughtOnly says that what
+// was not taught yet is no use here. onConfirm: what the button does, when it
+// is more than closing.
+export function MaterialPicker({ selected, onChange, onClose, onConfirm = onClose, exclude = [], max = LIMITS.materials, courses: withCourses = true, taughtOnly = false }) {
   const { api, t } = useApp()
   const materials = useLoad(() => api.call('material/list'), [])
   const taken = useLoad(() => (withCourses ? api.call('library/courses') : null), [withCourses])
   const courses = (taken.value?.courses ?? []).filter(course => !exclude.includes(course.id))
   const [page, setPage] = useState('materials')
   const onCourses = page === 'courses' && courses.length > 0
+  // Parts of courses, by the course, as they are picked here: each becomes a
+  // material once the learner is done (finish), not one at every tick.
+  const cuts = (taken.value?.cuts ?? []).filter(cut => selected.includes(cut.id))
+  const before = {}
+  for (const { courseId, keys } of cuts) before[courseId] = [...(before[courseId] ?? []), ...keys]
+  const [changed, setChanged] = useState({})
+  const parts = { ...before, ...changed }
+  const outline = useLoad(() => (onCourses ? api.call('course/map') : null), [onCourses])
+  const outlines = useMemo(() => new Map((outline.value?.courses ?? []).filter(row => row.units.length).map(row => [row.id, row])), [outline.value])
+  const keysOf = course => (selected.includes(course.id) ? null : parts[course.courseId] ?? [])
+  const [finishing, setFinishing] = useState(null)
+  const [failed, setFailed] = useState(null)
   const folderList = useLoad(() => api.call('folder/list'), [])
   const folders = folderList.value?.folders ?? []
   const [chosenView, setView] = useState(ALL)
@@ -615,17 +639,52 @@ export function MaterialPicker({ selected, onChange, onClose, onConfirm = onClos
   const ofSubject = inSubject(inFolderView, subject)
   const genre = knownGroup(chosenGenre, genreGroups(ofSubject))
   const shown = inGenre(ofSubject, genre)
-  const full = selected.length >= max
+  const count = selected.length - cuts.length + Object.values(parts).filter(keys => keys.length).length
+  const full = count >= max
   const toggle = id => {
     if (selected.includes(id)) onChange(selected.filter(value => value !== id))
     else if (!full) onChange([...selected, id])
   }
+  const toggleCourse = course => {
+    const some = keysOf(course)
+    setChanged(was => ({ ...was, [course.courseId]: [] }))
+    if (!some) onChange(selected.filter(id => id !== course.id))
+    else if (some.length || !full) onChange([...selected, course.id])
+  }
+  // A unit or a lesson, by the lessons in it (leaves, see overview.js).
+  const togglePart = (course, row, leaves) => {
+    const was = new Set(leavesOf(row, keysOf(course)))
+    const all = leaves.every(leaf => was.has(leaf))
+    for (const leaf of leaves) if (all) was.delete(leaf); else was.add(leaf)
+    const keys = pickOf(row, [...was].map(leaf => leaf.slice(row.id.length + 1)))
+    setChanged(others => ({ ...others, [course.courseId]: keys ?? [] }))
+    if (!keys) onChange([...selected, course.id])
+    else if (selected.includes(course.id)) onChange(selected.filter(id => id !== course.id))
+  }
+  async function finish(how) {
+    const news = Object.entries(changed).filter(([courseId, keys]) => JSON.stringify(keys) !== JSON.stringify(before[courseId] ?? []))
+    if (!news.length) return setFinishing({ how })
+    setFinishing({})
+    setFailed(null)
+    try {
+      const picks = news.filter(([, keys]) => keys.length).map(([courseId, keys]) => ({ courseId, keys }))
+      const made = picks.length ? (await api.call('library/cut', { picks })).materials.map(({ id }) => id) : []
+      const gone = cuts.filter(cut => news.some(([courseId]) => courseId === cut.courseId)).map(({ id }) => id)
+      onChange([...new Set([...selected.filter(id => !gone.includes(id)), ...made.filter(id => !exclude.includes(id))])])
+      setFinishing({ how })
+    } catch (failure) {
+      setFailed(failure)
+      setFinishing(null)
+    }
+  }
+  // What was picked is with whoever asked for it by then.
+  useEffect(() => { if (finishing?.how) (finishing.how === 'confirm' ? onConfirm : onClose)() }, [finishing])
   const uploaded = (added, { folders: into = [] } = {}) => {
     materials.reload()
     folderList.reload()
     if (into[0]) setView(into[0].id)
     const fresh = added.map(item => item.id).filter(id => !selected.includes(id) && !exclude.includes(id))
-    const room = Math.max(0, max - selected.length)
+    const room = Math.max(0, max - count)
     onChange([...selected, ...fresh.slice(0, room)])
     setLeftOut(Math.max(0, fresh.length - room))
   }
@@ -641,17 +700,18 @@ export function MaterialPicker({ selected, onChange, onClose, onConfirm = onClos
       return
     }
     const fresh = inFolder.filter(id => !selected.includes(id))
-    const room = Math.max(0, max - selected.length)
+    const room = Math.max(0, max - count)
     onChange([...selected, ...fresh.slice(0, room)])
     setFolderLeftOut(Math.max(0, fresh.length - room))
   }
-  return <Modal title={t('pickMaterials')} onClose={onClose} width={640} footer={<>
-    <span className="aha-hint aha-pickCount" aria-live="polite">{t('pickedCount', { count: selected.length, max })}</span>
-    <button type="button" className="aha-btn" data-kind="primary" onClick={onConfirm}>{t('confirm')}</button>
+  return <Modal title={t('pickMaterials')} onClose={finishing ? undefined : () => finish('close')} width={640} footer={<>
+    <span className="aha-hint aha-pickCount" aria-live="polite">{t('pickedCount', { count, max })}</span>
+    <ErrorLine error={failed} />
+    <button type="button" className="aha-btn" data-kind="primary" disabled={Boolean(finishing)} onClick={() => finish('confirm')}>{t('confirm')}</button>
   </>}>
     {courses.length ? <LibraryTabs page={onCourses ? 'courses' : 'materials'} onChange={setPage} materials={offered.length} courses={courses.length} /> : null}
     {full ? <p className="aha-hint" role="status">{t('pickFull', { max })}</p> : null}
-    {onCourses ? <CoursePick courses={courses} selected={selected} full={full} onToggle={toggle} /> : <>
+    {onCourses ? <CoursePick courses={courses} outlines={outlines} keysOf={keysOf} full={full} taughtOnly={taughtOnly} onWhole={toggleCourse} onPart={togglePart} /> : <>
     <UploadZone compact folderId={folder?.id ?? null} folderName={folder?.name ?? ''} onAdded={uploaded} />
     {leftOut ? <p className="aha-hint" role="status">{t('pickLeftOut', { count: leftOut, max })}</p> : null}
     {folders.length ? <FolderBar folders={folders} materials={offered} view={view} onChange={next => { setView(next); setFolderLeftOut(0) }} /> : null}

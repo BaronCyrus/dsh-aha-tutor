@@ -3,7 +3,7 @@
 // instant-help sessions on the board, and two-minute explainer shorts.
 
 import { orderOptions } from '../core/choice-order.js'
-import { courseOfMaterial } from '../core/course-material.js'
+import { isCourseMaterial } from '../core/course-cut.js'
 import { LIMITS, materialQuizRange, materialsTitle, normalizeCards, normalizeCheatsheet, normalizePractice, partCardRange, shareRange, takeEvenly, text, thinEvenly, uniqueCards } from '../core/course-model.js'
 import { assertId, isId, newId } from '../core/ids.js'
 import { linkKey } from '../core/links.js'
@@ -13,7 +13,7 @@ import { fileAs, genreOf, saidFiling, subjectOf, titleSubject } from '../core/su
 import { checkRange, checkSheet, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownBoard, shownSheet } from '../core/citations.js'
 import { buildIndex, documentParts, formatPassages, materialParts, passageRange, search, snippetOf, spreadPassages } from '../core/retrieval.js'
 import { introOnly, isVideoUrl } from '../core/video.js'
-import { allChunks, materialImages, materialPassages, materialTopics, outlineText, readMaterials, readTeaching } from './context.js'
+import { aheadText, allChunks, materialImages, materialPassages, materialTopics, outlineText, readMaterials, readTeaching } from './context.js'
 import { fieldCounter, generateJson, generateSteps, generateText, PART_FAILURES, TutorError } from './generate.js'
 import { createFiling } from './filing.js'
 import { createFolders } from './folders.js'
@@ -311,7 +311,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
   // part (two parts at a time) and then combined from the notes.
   function digest({ id }) {
     // A digest is kept with its material; a course has cheat sheets instead.
-    if (courseOfMaterial(id)) throw new TutorError('invalid', 'A course has no digest')
+    if (isCourseMaterial(id)) throw new TutorError('invalid', 'A course has no digest')
     return jobs.start('material/digest', async api => {
       const [material] = await readMaterials(store, [assertId(id, 'mat')])
       if (!material?.chunks.length) throw new TutorError('material-no-text', 'This material has no text to digest')
@@ -664,7 +664,8 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
       const images = [...pictureImages, ...await assistImages(ids)].slice(0, QUESTION_PICTURES)
       const texts = views.map((view, index) => (view.seen === 'text' ? `Picture ${index + 1} (${index < own.length ? 'this question' : 'earlier in this session'}):\n${view.text}` : null)).filter(Boolean)
       const seenEarlier = views.slice(own.length).filter(view => view.seen === 'image').length
-      const found = materialPassages(materials, { query: [typed, ...views.map(view => view.text)].filter(Boolean).join('\n') || ask, maxChars: 8000 })
+      const query = [typed, ...views.map(view => view.text)].filter(Boolean).join('\n') || ask
+      const found = materialPassages(materials, { query, maxChars: 8000 })
       const allowed = readPages(found.passages)
       const written = await generateSteps(llm, {
         purpose: 'teach',
@@ -673,7 +674,7 @@ export function createStudio({ store, llm, jobs, now = () => new Date(), uiLangu
           mode: chosen,
           request: ask,
           language,
-          passages: found.text,
+          passages: [found.text, aheadText(materials, query)].filter(Boolean).join('\n\n'),
           history,
           learner,
           pictures: views.length ? { shown: pictureImages.length, earlier: Math.min(seenEarlier, pictureImages.length), texts, unseen: ownViews.filter(view => view.seen === 'none').length } : undefined,

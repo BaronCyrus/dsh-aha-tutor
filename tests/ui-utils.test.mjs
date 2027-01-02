@@ -4,11 +4,12 @@ import { test } from 'node:test'
 import { DOMParser } from 'linkedom'
 
 import { estimateSpeechMs, stepTiming } from '../src/core/board-script.js'
+import { lessonStage } from '../src/core/mastery.js'
 
 import { boardScope, createApi } from '../src/ui/api.js'
 import { chartSvg, escapeXml, niceTicks } from '../src/ui/charts.js'
 import { en, format, zh } from '../src/ui/i18n.js'
-import { courseNextStep, lessonStage, nextStepFor, sessionStats } from '../src/ui/practice.js'
+import { courseNextStep, nextStepFor, sessionStats } from '../src/ui/practice.js'
 import { PREP_DELAY_MS, prepStages } from '../src/ui/prep.js'
 import { keepInside, keepInsideWhileShown, revealTop } from '../src/ui/scroll.js'
 import { STYLE } from '../src/ui/styles.js'

@@ -7,16 +7,18 @@
 
 import { applyFixes, boardForCheck, describeFixes, normalizeVerdict, sanitizeStep, stepJson } from '../core/board-fix.js'
 import { boardToPlainText } from '../core/board-script.js'
-import { courseFor, isBrought, partOf } from '../core/course-parts.js'
+import { courseFor, courseSubjects, isBrought, partOf } from '../core/course-parts.js'
 import { orderOptions } from '../core/choice-order.js'
 import { checkSheet, mentionedPages, readPages, scrubCard, scrubDeep, scrubItem, scrubPages, scrubStep, shownAside, shownBoard, shownSheet } from '../core/citations.js'
 import { conceptIndex, courseSpan, findLesson, inferConcepts, insertLesson, intakeSummary, lessonAfter, lessonBefore, lessonContext, lessonMark, LIMITS, normalizeCards, normalizeCheatsheet, normalizeHandout, normalizePractice, outlineForPrompt, text, thinEvenly, thinKeeping, unitCardRange, unitConcepts, unitQuizRange } from '../core/course-model.js'
 import { answersTo, correctEvidence, itemKey, logEvidence, stateBefore, takeEvidence, withdrawEvidence } from '../core/evidence-log.js'
 import { OBJECTIVE_KINDS } from '../core/grading.js'
 import { assertId, isId, newId } from '../core/ids.js'
-import { cleanResponse, earlierGrade, fixItem, itemForCheck, normalizeGrade, normalizeItemVerdict, regrade, responseText } from '../core/item-fix.js'
+import { cleanResponse, earlierGrade, fixItem, itemForCheck, normalizeGrade, normalizeItemVerdict, questionWords, regrade, responseText } from '../core/item-fix.js'
 import { lessonQuery, sourcesOf } from '../core/lesson-sources.js'
 import { createConceptState, isWrittenKind, masteryNeeds, masteryPercent, masteryStage, recommendNext, weakConcepts } from '../core/mastery.js'
+import { marksHold, marksIn, marksThen } from '../core/method-names.js'
+import { methodMark, methodsOf } from '../core/methods.js'
 import { itemSig, mistakeState } from '../core/mistakes.js'
 import { materialPlaces, placeName } from '../core/pages.js'
 import { shakyLessons, untriedBefore } from '../core/prerequisites.js'
@@ -24,7 +26,7 @@ import { quotedQuestion } from '../core/quote.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
 import { openingFor, styleFor, styleMark } from '../core/teaching-style.js'
-import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readMaterials, readProfile, readProgress, readTeaching } from './context.js'
+import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readMaterials, readMethods, readProfile, readProgress, readTeaching } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { publicCode, publicMessage } from './jobs.js'
 import { createMistakes } from './mistakes.js'
@@ -66,6 +68,12 @@ const THREAD_TURNS = 20
 
 export function createLessons({ store, llm, jobs, courses, learner, mistakes = createMistakes({ store }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), papers = createPapers({ store }), uiLanguage = () => 'zh-CN' }) {
   const stamp = () => now().toISOString()
+  // The methods each board being written may go by, as they were when it was
+  // begun: { [method id]: mark }, by the key of its job.
+  const begunWith = new Map()
+  // The marks of the methods a board or a practice set of a unit goes by. What
+  // came with an imported course goes by nobody's.
+  const marksOf = (made, course, unit, methods) => made.methodMarks ?? (isBrought(course, unit) ? {} : marksThen(made, methodsOf(methods, courseSubjects(courseFor(course, unit)))))
 
   // course: as the lesson is written from it (see courseFor); saved: as it
   // is kept, the one to save.
@@ -197,28 +205,31 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       minSteps: 3,
       clean: step => scrubStep(step, allowed),
     })
-    return { ...board, pagesChecked: true, styleMark: styleMark(wanted), lessonMark: lessonMark(row.lesson), ...(taught ? { directive: taught } : {}) }
+    return { ...board, pagesChecked: true, styleMark: styleMark(wanted), lessonMark: lessonMark(row.lesson), ...marksIn(board, learner.methods.list), ...(taught ? { directive: taught } : {}) }
   }
 
   // What there is of a lesson's board for someone who opens it now: the job
   // that is writing it, else the saved one. What is in another style than the
-  // learner wants now, or was written before the outline changed what the
-  // lesson teaches, is no good for a lesson they have not begun (gone past its
-  // first step, or asked something there): a saved board is then `old`, and a
-  // job is stopped, or it would end up in place of one that is good.
+  // learner wants now, goes by a method that is another one now, or was
+  // written before the outline changed what the lesson teaches, is no good for
+  // a lesson they have not begun (gone past its first step, or asked something
+  // there): a saved board is then `old`, and a job is stopped, or it would end
+  // up in place of one that is good. Nobody can tell yet which methods a job
+  // goes by: it is stopped when any it may have been given has changed.
   async function boardNow(course, row) {
     const key = boardKey(course.id, row.lesson.id)
-    const [progress, asides, profile] = await Promise.all([
+    const [progress, asides, profile, methods] = await Promise.all([
       readProgress(store, course.id),
       store.readJson(store.paths.asides(course.id, row.lesson.id), null),
       readProfile(store),
+      readMethods(store),
     ])
     const wanted = styleFor(courseFor(course, row.unit), profile)
     const mark = styleMark(wanted)
     const begun = ['learning', 'done'].includes(progress.lessons?.[row.lesson.id]?.status) || asides?.items?.length > 0
-    const suits = (style, lesson) => begun || (style === mark && lesson === lessonMark(row.lesson))
+    const suits = (style, lesson, marks) => style === mark && lesson === lessonMark(row.lesson) && marksHold(marks, methods)
     const running = jobs.running(key)
-    if (running && !suits(running.meta.styleMark, running.meta.lessonMark)) jobs.cancelKey(key)
+    if (running && !begun && !suits(running.meta.styleMark, running.meta.lessonMark, begunWith.get(key))) jobs.cancelKey(key)
     // Looked up before the board: a job that ends meanwhile has all its steps.
     const writing = jobs.running(key)
     // The job just stopped may still be removing the board.
@@ -226,8 +237,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     // A board without a mark is from before boards kept one, and taken for one
     // in no style, of the lesson as it is (it gets that mark when the outline
     // changes the lesson); that of an imported course is taught as it came.
-    const good = saved && suits(saved.styleMark ?? (isBrought(course, row.unit) ? mark : ''), saved.lessonMark ?? lessonMark(row.lesson))
-    return { writing, board: good ? saved : null, old: good ? null : saved, wanted, progress, asides }
+    const good = saved && (begun || suits(saved.styleMark ?? (isBrought(course, row.unit) ? mark : ''), saved.lessonMark ?? lessonMark(row.lesson), marksOf(saved, course, row.unit, methods)))
+    return { writing, board: good ? saved : null, old: good ? null : saved, wanted, methods, progress, asides }
   }
 
   // Starts writing a lesson's board, or follows the job that is. now: from
@@ -237,7 +248,10 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   // however long its model writes on.
   function writeBoard(kind, { course, row, now, directive, style, meta }) {
     const path = store.paths.board(course.id, row.lesson.id)
+    const key = boardKey(course.id, row.lesson.id)
     return jobs.start(kind, async api => {
+      const given = Object.fromEntries(methodsOf(now.methods, courseSubjects(course)).filter(method => method.on).map(method => [method.id, methodMark(method)]))
+      begunWith.set(key, given)
       api.progress(0, 1, 'writing')
       let gone = null
       const onStep = step => {
@@ -253,13 +267,15 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
         if (!old?.steps?.length || gone || api.signal.aborted) throw error
         old.steps.forEach(step => api.push(step))
         return { board: old, failed: { code: publicCode(error), message: publicMessage(error) } }
+      } finally {
+        if (begunWith.get(key) === given) begunWith.delete(key)
       }
       api.signal.throwIfAborted()
       const saved = { ...board, title: board.title || row.lesson.title, lessonId: row.lesson.id, createdAt: stamp() }
       await store.writeJson(path, saved)
       api.progress(1, 1, 'done')
       return { board: saved }
-    }, { key: boardKey(course.id, row.lesson.id), meta: { courseId: course.id, lessonId: row.lesson.id, styleMark: styleMark(now.wanted), lessonMark: lessonMark(row.lesson), ...meta } })
+    }, { key, meta: { courseId: course.id, lessonId: row.lesson.id, styleMark: styleMark(now.wanted), lessonMark: lessonMark(row.lesson), ...meta } })
   }
 
   // The board a lesson is opened with: the saved one, or the job that writes
@@ -920,6 +936,22 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     })
   }
 
+  // Where the learner stands with a question of a mistake book, its last wrong
+  // answer among it (see core/mistakes.js mistakeState); null for one that is
+  // in none.
+  async function lastWrong(source, sig, { course, item }) {
+    const book = course ? await mistakes.read(course.id) : source.kind === 'paper' ? await papers.bookRead(source.examId) : []
+    const entry = book.find(row => row.key === itemKey(source) && row.sig === (sig ?? itemSig(item)))
+    return entry ? mistakeState(entry) : null
+  }
+
+  // A mistake in words, with its key and what was answered: for one of the
+  // learner's methods to be tried on it.
+  async function mistakeWords({ source, sig = null }) {
+    const place = await itemPlace(source, sig)
+    return questionWords(place.item, { given: (await lastWrong(source, sig, place))?.response })
+  }
+
   // 「讲这题」: the teacher explains one question at the board from the
   // learner's answer (what they probably thought, where it breaks, the
   // right way) and ends with a similar question to try. source and sig name
@@ -937,9 +969,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       let answer = cleanResponse(item, response)
       let photos = pictureIds
       let graded = shown
-      if (book && (course || source.kind === 'paper')) {
-        const entry = (course ? await mistakes.read(course.id) : await papers.bookRead(source.examId)).find(row => row.key === itemKey(source) && row.sig === (sig ?? itemSig(item)))
-        const state = entry ? mistakeState(entry) : null
+      if (book) {
+        const state = await lastWrong(source, sig, place)
         if (state) {
           answer = cleanResponse(item, state.response)
           photos = state.pictures?.map(ref => ref.id)
@@ -1219,14 +1250,19 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     return { job: lecturePractice(course, row) }
   }
 
-  // The practice a lesson has; null when it has none, or only what was written
-  // before the outline changed what the lesson teaches and nothing of it has
-  // been answered on.
+  // The practice a lesson has; null when it has none, or only what is no good
+  // any more while nothing of the lesson has been answered on: what was written
+  // before the outline changed what the lesson teaches, or, for a lesson not
+  // begun, what goes by a method that is another one now.
   async function practiceSet(course, lesson) {
     const set = await store.readJson(store.paths.practice(course.id, lesson.id), null)
-    if (!set || (set.lessonMark ?? lessonMark(lesson)) === lessonMark(lesson)) return set
-    const { concepts } = await readProgress(store, course.id)
-    return lesson.concepts.some(concept => concepts?.[concept.id]?.attempts > 0) ? set : null
+    if (!set) return null
+    const same = (set.lessonMark ?? lessonMark(lesson)) === lessonMark(lesson)
+    const methods = same ? await readMethods(store) : []
+    if (same && marksHold(marksOf(set, course, findLesson(course, lesson.id).unit, methods), methods)) return set
+    const { concepts, lessons } = await readProgress(store, course.id)
+    const begun = ['learning', 'done'].includes(lessons?.[lesson.id]?.status)
+    return (same && begun) || lesson.concepts.some(concept => concepts?.[concept.id]?.attempts > 0) ? set : null
   }
 
   // Follows the job that writes a lecture's practice, or starts one; one that
@@ -1540,7 +1576,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
     }).catch(() => undefined)
   }
 
-  return Object.freeze({ get, startAnyway, prepare, ask, reexplain, challenge, challengeItem, explainItem, explainQuote, handout, record, takeBack, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
+  return Object.freeze({ get, startAnyway, prepare, ask, reexplain, challenge, challengeItem, mistakeWords, explainItem, explainQuote, handout, record, takeBack, grade, correct, savePosition, complete, practice, conceptDrill, unitSheet, saveSheetLayout, unitQuiz, unitCards, cardSession, reviewCard })
 }
 
 // How the concepts of an answer stand after it: their mastery, what each

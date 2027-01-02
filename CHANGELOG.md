@@ -2,6 +2,26 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- Where a method of the learner's is at work, a tag names it and says where they have it from: by the caption and in the transcript in class and in instant help, and below the explanation of a question or the comment on an answer that goes by it. The teacher says so once as well. A click opens the method, and from there the page, the lesson or the minute it was distilled from. Methods distilled from now on know that; earlier ones name their material.
+- **用一道题改进** (Improve with a question): the teacher works a question out, goes by the method step by step and says where it leads astray or what it lacks. The change is shown word by word and kept only when the learner agrees; a method that holds, or a question that is not of its kind, changes nothing. From an answered question, a mistake, the report on a mock paper, the tag in class, or a question pasted or photographed in the library.
+- When the learner brings a question and a method alone would not have led to the right answer, the tag says so at the end, with what is missing.
+- **改动记录** (History) of a method: what it was before each change, by hand, by distilling or by a question, the last 20 of them, and the way back to any. Going back can be undone as well.
+
+### Changed
+
+- A lesson prepared ahead that goes by a method which was changed, switched off or deleted since is prepared again when it is opened, with its practice, unless it was begun; also one that an earlier version prepared. Lessons that do not go by it stay as they are.
+- A step or a phrase rewritten in a method is shown as one change, with what was taken out and put in.
+- Skill files say where each method is from.
+
+### Fixed
+
+- A board whose every line closed one bracket too many could not be read at all, and the lesson or the answer failed.
+- On a narrow screen a long button below an answered question stuck out of its card, and a long dialog title pushed the button that closes it onto a line of its own.
+
 ## 2.4.0 - 2027-01-01
 
 ### Added

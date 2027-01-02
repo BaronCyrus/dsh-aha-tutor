@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { asNew, cleanMethods, foldMethods, foundMethods, METHOD_LIMITS, methodDiff, methodIndex, methodParts, methodsText, methodText, normalizeMethod, pickMethods, startingWith, suggestions } from '../src/core/methods.js'
+import { asNew, cleanMethods, foldMethods, foundMethods, lineDiff, METHOD_LIMITS, methodDiff, methodIndex, methodParts, methodsText, methodText, normalizeMethod, pickMethods, startingWith, suggestions } from '../src/core/methods.js'
 
 const method = (title, more = {}) => ({ id: `mth_${title.length}aaaaaa`, title, when: `${title}适用的题`, steps: ['看时间', '圈关键词'], phrases: [], pitfalls: [], subject: 'history', on: true, sources: [], createdAt: '2026-12-01', updatedAt: '2026-12-01', ...more })
 const chunksOf = (chars, size = 1000) => Array.from({ length: Math.ceil(chars / size) }, (_, index) => ({ id: `c${index + 1}`, text: '方'.repeat(Math.min(size, chars - index * size)) }))
@@ -38,11 +38,29 @@ test('what is in the file is brought into shape, and what is no method is left o
 
 test('what changed in a method is told line by line', () => {
   const before = normalizeMethod({ title: '四步法', when: '单选', steps: ['看时间', '圈词'], phrases: ['a', 'b'], pitfalls: ['x'] })
-  assert.deepEqual(methodDiff(before, before), { title: null, when: null, steps: { added: [], removed: [], moved: false }, phrases: { added: [], removed: [], moved: false }, pitfalls: { added: [], removed: [], moved: false } })
+  const same = { added: [], removed: [], changed: [], moved: false }
+  assert.deepEqual(methodDiff(before, before), { title: null, when: null, steps: same, phrases: same, pitfalls: same })
   assert.deepEqual(methodDiff(before, { ...before, title: '五步法', steps: ['看时间', '排除', '圈词'], phrases: ['b', 'a'], pitfalls: [] }), {
     title: { from: '四步法', to: '五步法' }, when: null,
-    steps: { added: ['排除'], removed: [], moved: false }, phrases: { added: [], removed: [], moved: true }, pitfalls: { added: [], removed: ['x'], moved: false },
+    steps: { ...same, added: ['排除'] }, phrases: { ...same, moved: true }, pitfalls: { ...same, removed: ['x'] },
   })
+  // A line written another way is one change, whatever else came and went.
+  const steps = list => methodDiff({ ...before, steps: ['圈出材料的时间和地点', '看材料在说谁', '回扣'] }, { ...before, steps: list }).steps
+  assert.deepEqual(steps(['圈出材料的时间和地点，有几个都圈', '看清材料在说谁', '最后检查']), { added: ['最后检查'], removed: ['回扣'], changed: [{ from: '圈出材料的时间和地点', to: '圈出材料的时间和地点，有几个都圈' }, { from: '看材料在说谁', to: '看清材料在说谁' }], moved: false })
+  assert.deepEqual(steps(['看材料在说谁', '圈出材料的时间', '回扣']).changed, [{ from: '圈出材料的时间和地点', to: '圈出材料的时间' }])
+  assert.deepEqual(steps([]), { ...same, removed: ['圈出材料的时间和地点', '看材料在说谁', '回扣'] })
+})
+
+test('a line written another way shows what was taken out and put in', () => {
+  assert.deepEqual(lineDiff('圈出时间', '圈出时间，有几个都圈'), { start: '圈出时间', was: '', is: '，有几个都圈', end: '' })
+  assert.deepEqual(lineDiff('先看时间再看地点', '先看主语再看地点'), { start: '先看', was: '时间', is: '主语', end: '再看地点' })
+  assert.deepEqual(lineDiff('read the source twice', 'read the sources twice'), { start: 'read the ', was: 'source', is: 'sources', end: ' twice' }, 'words are not cut')
+  assert.deepEqual(lineDiff('', '单选题'), { start: '', was: '', is: '单选题', end: '' })
+  assert.deepEqual(lineDiff('啊啊', '啊啊啊'), { start: '啊啊', was: '', is: '啊', end: '' })
+  for (const [from, to] of [['甲乙丙', '丙乙甲'], ['aXa', 'aa'], ['𠮷一', '𠮷二一'], ['a', '']]) {
+    const { start, was, is, end } = lineDiff(from, to)
+    assert.deepEqual([start + was + end, start + is + end], [from, to])
+  }
 })
 
 // ── in a prompt ─────────────────────────────────────────────────────────────
@@ -80,7 +98,8 @@ test('short materials are read together, long ones in parts, never more than the
   const parts = methodParts(videos)
   assert.equal(parts.length, 5, 'four videos of 6,000 characters to a part')
   assert.deepEqual(parts[1].documents.map(document => document.title), ['视频4', '视频5', '视频6', '视频7'])
-  assert.deepEqual([parts[1].passages[0].source, parts[1].passages.at(-1).source], ['[1] 视频4', '[4] 视频7'])
+  // Passages are numbered through the part, and know what they are.
+  assert.deepEqual(parts[1].passages.map(({ source, of, nth }) => `${source} ${of} ${nth}`).filter((line, index) => index % 6 === 0 || index === 23), ['[1] 视频4 0 1', '[7] 视频5 1 1', '[13] 视频6 2 1', '[19] 视频7 3 1', '[24] 视频7 3 6'])
   const mixed = methodParts([{ title: '教材', chunks: chunksOf(100_000) }, { title: '讲义', chunks: chunksOf(3000) }, { title: '空的', chunks: [] }])
   assert.equal(mixed.reduce((sum, part) => sum + part.chars, 0), 103_000, 'all of it is read')
   assert.ok(mixed.every(part => part.chars <= 24_000))
@@ -93,13 +112,23 @@ test('short materials are read together, long ones in parts, never more than the
   assert.deepEqual(methodParts([]), [])
 })
 
-test('a found method says which materials it is from', () => {
-  const part = { documents: [{ id: 'mat_aaaaaa1', title: '讲义' }, { id: 'mat_bbbbbb2', title: '视频' }] }
-  const found = foundMethods({ methods: [
-    { title: '甲', steps: ['一'], in: [2] }, { title: '乙', steps: ['一'], in: 1 }, { title: '丙', steps: ['一'], in: ['x', 9] }, { title: '没有步骤' },
-  ] }, part, { most: 12, subjectOf: (entry, from) => (from.length === 2 ? null : 'history') })
-  assert.deepEqual(found.map(entry => [entry.title, entry.sources.map(source => source.materialId), entry.subject]), [['甲', ['mat_bbbbbb2'], 'history'], ['乙', ['mat_aaaaaa1'], 'history'], ['丙', ['mat_aaaaaa1', 'mat_bbbbbb2'], null]])
-  assert.equal(foundMethods([{ title: '甲', steps: ['一'] }], part, { most: 12, subjectOf: () => null }).length, 1, 'a bare list will do')
+test('a found method says which materials it is from, and where in them', () => {
+  const book = { id: 'mat_aaaaaa1', title: '讲义', meta: { id: 'mat_aaaaaa1', kind: 'pdf', pages: 30 }, chunks: [{ text: '封面', page: 1 }, { text: '一', page: 12, label: '10' }, { text: '二', page: 12, label: '10' }, { text: '三', page: 13, label: '11' }] }
+  const video = { id: 'mat_bbbbbb2', title: '视频', meta: { id: 'mat_bbbbbb2', kind: 'subtitles' }, chunks: [{ text: '开场', section: '0:00–2:00', part: 1 }, { text: '讲方法', section: '2:00–4:10', part: 1 }] }
+  const course = { id: 'mat_crshistory1', title: '先秦史', meta: { id: 'mat_crshistory1', kind: 'course', outline: { entries: [{ title: '西周', level: 1, key: 'unt_a00001', first: 1, last: 3 }, { title: '分封制', level: 3, key: 'les_a00001', first: 1, last: 2 }, { title: '宗法制', level: 3, key: 'les_a00002', first: 3, last: 3 }] } }, chunks: [{ text: '一', section: '分封制', part: 1 }, { text: '二', section: '分封制', part: 2 }, { text: '三', section: '宗法制', part: 1 }] }
+  const plain = { id: 'mat_cccccc3', title: '笔记', meta: { id: 'mat_cccccc3', kind: 'text' }, chunks: [{ text: '一' }, { text: '二' }] }
+  const [part] = methodParts([book, video, course, plain])
+  const found = (raw, options = {}) => foundMethods({ methods: raw }, part, { most: 12, subjectOf: (entry, from) => from.map(document => document.title).join('+'), ...options })
+  const said = { title: '甲', steps: ['一'] }
+  const sources = where => found([{ ...said, in: where }])[0].sources
+  assert.deepEqual(sources([2, 3, 4]), [{ materialId: 'mat_aaaaaa1', title: '讲义', places: [{ unit: 'page', place: 12, label: '10' }, { unit: 'page', place: 13, label: '11' }] }], 'pages as they are printed, each once')
+  assert.deepEqual(sources('[6]'), [{ materialId: 'mat_bbbbbb2', title: '视频', places: [{ unit: 'section', place: 2, title: '2:00–4:10' }] }], 'a stretch of a video')
+  assert.deepEqual(sources([8, 9]), [{ materialId: 'mat_crshistory1', title: '先秦史', places: [{ unit: 'section', place: 1, title: '分封制', key: 'les_a00001' }, { unit: 'section', place: 2, title: '宗法制', key: 'les_a00002' }] }], 'the lessons of a course, by their ids')
+  assert.deepEqual(sources([11, 2]).map(({ materialId, places }) => [materialId, places[0].place]), [['mat_cccccc3', 2], ['mat_aaaaaa1', 12]], 'two materials, in the order the model names them')
+  // Nowhere that is there: all it was read from, and no place.
+  for (const nowhere of [['x', 99], undefined, null, [], 0]) assert.deepEqual(sources(nowhere), [book, video, course, plain].map(({ id, title }) => ({ materialId: id, title })), JSON.stringify(nowhere))
+  assert.deepEqual(found([{ ...said, in: [1] }, { ...said, title: '乙', in: [1, 6] }, { title: '没有步骤' }]).map(entry => [entry.title, entry.subject]), [['甲', '讲义'], ['乙', '讲义+视频']])
+  assert.equal(foundMethods([said], part, { most: 12, subjectOf: () => null }).length, 1, 'a bare list will do')
   assert.equal(foundMethods({ nothing: true }, part, { most: 12, subjectOf: () => null }), null)
   assert.deepEqual(foundMethods({ methods: [] }, part, { most: 12, subjectOf: () => null }), [])
 })

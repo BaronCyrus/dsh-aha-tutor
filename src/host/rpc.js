@@ -271,6 +271,14 @@ function methodOf(value) {
   return { title: words(value.title), when: words(value.when), steps: list(value.steps), phrases: list(value.phrases), pitfalls: list(value.pitfalls), subject }
 }
 
+// What a change to a method that a question led to was made from: the version
+// of the method, what the teacher said of it, and the question.
+function triedOf({ id, tried }) {
+  if (!id || !tried || typeof tried !== 'object' || typeof tried.mark !== 'string' || !/^[a-z0-9]{1,16}$/u.test(tried.mark)) throw new TutorError('invalid', 'Invalid change')
+  const words = key => (typeof tried[key] === 'string' ? tried[key].slice(0, 4000) : '')
+  return { mark: tried.mark, why: words('why'), question: words('question') }
+}
+
 // Suggestions of a distilling, by their keys.
 const suggestionKey = value => {
   if (typeof value !== 'string' || !/^s\d{1,3}$/u.test(value)) throw new TutorError('invalid', 'Invalid suggestion')
@@ -461,9 +469,23 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
     // The learner's own methods (see host/methods.js): distilled from
     // materials, looked over, kept, and written or changed by hand.
     'method/list': () => methods.list(),
-    'method/save': payload => methods.save({ id: optional(payload, 'id', 'mth'), method: methodOf(payload.method) }),
+    'method/get': payload => methods.get({ id: need(payload, 'id', 'mth') }),
+    'method/used': payload => methods.usedIn({ courseId: optional(payload, 'courseId', 'crs'), lessonId: optional(payload, 'lessonId', 'les'), unitId: optional(payload, 'unitId', 'unt') }),
+    'method/save': payload => methods.save({ id: optional(payload, 'id', 'mth'), method: methodOf(payload.method), ...(payload.tried === undefined ? {} : { tried: triedOf(payload) }) }),
     'method/on': payload => methods.setOn({ id: need(payload, 'id', 'mth'), on: payload.on === true }),
     'method/remove': payload => methods.remove({ id: need(payload, 'id', 'mth') }),
+    'method/back': payload => {
+      if (!Number.isInteger(payload.n) || payload.n < 1) throw new TutorError('invalid', 'Invalid change')
+      return methods.goBack({ id: need(payload, 'id', 'mth'), n: payload.n })
+    },
+    // source, sig: a question of a mistake book, of which the browser has only
+    // the beginning.
+    'method/try': async payload => {
+      const id = need(payload, 'id', 'mth')
+      const words = key => (typeof payload[key] === 'string' ? payload[key] : '')
+      const said = { question: words('question'), answer: words('answer'), response: words('response'), board: words('board'), note: words('note'), pictureIds: idList(payload.pictureIds, 'pic', QUESTION_PICTURES) }
+      return { job: methods.tryOn({ id, ...said, ...(payload.source === undefined ? {} : await lessons.mistakeWords({ source: itemSource(payload), ...sigOf(payload) })) }) }
+    },
     'method/estimate': payload => methods.estimate({ materialIds: idList(payload.materialIds, 'mat', METHOD_LIMITS.materials) }),
     'method/distill': payload => ({ job: methods.distill({ materialIds: idList(payload.materialIds, 'mat', METHOD_LIMITS.materials), focus: payload.focus }) }),
     'method/found-edit': payload => methods.editFound({ key: suggestionKey(payload.key), method: methodOf(payload.method) }),

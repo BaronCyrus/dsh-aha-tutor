@@ -75,7 +75,7 @@ export function apply(ctx) {
   const folders = createFolders({ store })
   const originals = createOriginals({ store, jobs })
   const studio = createStudio({ store, llm, jobs, uiLanguage: () => uiLanguage, folders, filing, pictures, originals })
-  const methods = createMethods({ store, llm, jobs, filing, uiLanguage: () => uiLanguage })
+  const methods = createMethods({ store, llm, jobs, filing, pictures, uiLanguage: () => uiLanguage })
   const projects = createProjects({ store, llm, jobs, courses })
   const samples = createSamples({ dirUrl: new URL('../samples/', import.meta.url), courses })
   const tts = createTts({ cacheDir: store.paths.ttsCache(), getSecret: provider => keys.read(provider) })

@@ -185,6 +185,7 @@ export function AskProvider({ scope = null, screen, children }) {
       setLayer({
         key: layers.current,
         title: quotedQuestion(quote, question),
+        about: { question: [quote.text, question].filter(Boolean).join('\n\n') },
         books: scopeOfBooks({ ...scope, ...info.scope }),
         page: info.page ? { materialId: info.page.materialId, place: info.page.place } : null,
         request: async () => {
@@ -221,7 +222,7 @@ export function AskProvider({ scope = null, screen, children }) {
         <button type="button" onClick={() => send()}>💡 {t('askExplain')}</button>
         <button type="button" onClick={write}>✋ {t('askWrite')}</button>
       </div> : null}
-    {layer ? <ExplainLayer key={layer.key} front endpoint="quote/explain" request={layer.request} name={t('askLayer')} title={layer.title} books={layer.books} page={layer.page} onClose={() => setLayer(null)} /> : null}
+    {layer ? <ExplainLayer key={layer.key} front endpoint="quote/explain" request={layer.request} name={t('askLayer')} title={layer.title} about={layer.about} books={layer.books} page={layer.page} onClose={() => setLayer(null)} /> : null}
   </AskContext.Provider>
 }
 

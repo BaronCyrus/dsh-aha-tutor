@@ -88,7 +88,13 @@ test('a backslash left single, and two steps on one line, cost no step', () => {
   const both = '{"say":"先做一道题。","ops":[]}{"say":"还缺一套顺序，{\\"a\\":1} 不算。","ops":[]}'
   assert.deepEqual(parseJsonLines(`${both}\n{"say":"再看。"}`).items.map(step => step.say), ['先做一道题。', '还缺一套顺序，{"a":1} 不算。', '再看。'])
   assert.deepEqual(parseJsonLines('{"say":"a"} , {"say":"b",}').items, [{ say: 'a' }, { say: 'b' }])
-  for (const line of ['{"say":"a"} and {"say":"b"}', '{"say":"a"}{"say":', '{"say":"a"}]']) assert.equal(parseJsonLines(line).items.length, 0, line)
+  for (const line of ['{"say":"a"} and {"say":"b"}', '{"say":"a"}{"say":', '{"say":"a"}] and', '{"say":"a","x":{b}}]}']) assert.equal(parseJsonLines(line).items.length, 0, line)
+  // Brackets closed once too often, as at the end of every step of a board.
+  const step = '{"say":"a }","ops":[{"t":"p","text":"x]"}],"check":{"kind":"blank","answer":["y"],"conceptIds":["c"]}}'
+  for (const line of [`${step}]}`, `${step}}`, `${step} ] `, `${step},`]) assert.deepEqual(parseJsonLines(line).items, [JSON.parse(step)], line)
+  assert.deepEqual(parseJsonLines(`${step}]}\n${step}]}{"say":"b"}]`).items.map(item => item.say), ['a }', 'a }', 'b'])
+  // An array written over several lines: what stands on a line of its own.
+  assert.deepEqual(parseJsonLines('[\n{"say":"a"},\n{"say":"b"}]').items.map(item => item.say), ['a', 'b'])
 
   // An escape JSON knows, which was meant as LaTeX, is read as it was meant.
   assert.deepEqual(extractJson(String.raw`{"text":"$\frac{1}{2}\theta \times \nu$，$\beta \neq \rho$","tex":"\nabla f \to 0"}`), { text: String.raw`$\frac{1}{2}\theta \times \nu$，$\beta \neq \rho$`, tex: String.raw`\nabla f \to 0` })

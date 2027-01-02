@@ -16,6 +16,7 @@ import { TeX } from '../math.jsx'
 import { selectingIn } from '../selection.js'
 import { counted, nextStepFor, sessionStats, STAGE_LABELS } from '../practice.js'
 import { conceptIndex, flattenLessons, lessonAfter, nextLesson } from '../../core/course-model.js'
+import { questionWords } from '../../core/item-fix.js'
 import { masteryStage, stageForPercent } from '../../core/mastery.js'
 import { itemSig } from '../../core/mistakes.js'
 import { toDay } from '../../core/planner.js'
@@ -316,10 +317,13 @@ export function PracticeScreen({ courseId, lessonId, unitId, review, mistakes, d
       <p className="aha-hint">{t('keysHint')}</p>
     </> : <PracticeSummary set={set} stats={stats} context={context} after={after} needs={needs} recommendation={recommendation} courseId={courseId} lessonId={lessonId} unitId={unitId} conceptId={conceptId}
       onRetry={mistakes || examId ? undefined : startOver} onNewSet={(unitId || conceptId) && !review && !deckId ? newSet : undefined} onNextRound={(mistakes || examId) && set.more ? nextRound : undefined} backTab={mistakes ? 'practice' : undefined} examId={review ? examId : undefined} onward={onward} />}
-    {explainingNow ? <ExplainLayer key={`${round.current}:${explaining}`} request={explainingNow.request} record={explainingNow.record} title={shownItem(explaining).prompt.slice(0, 80)} language={set.language}
+    {explainingNow ? <ExplainLayer key={`${round.current}:${explaining}`} request={explainingNow.request} about={aboutAnswer(shownItem(explaining), results.find(result => result.index === explaining))} record={explainingNow.record} title={shownItem(explaining).prompt.slice(0, 80)} language={set.language}
       explained={explained.current.get(explaining) ?? null} onStarted={value => explained.current.set(explaining, value)} onClose={() => setExplaining(null)} /> : null}
   </div>
 }
+
+// A question of the round and the answer given to it, in words.
+const aboutAnswer = (item, result) => questionWords(item, { given: result?.given, told: result?.feedback })
 
 // Where the pages a question names are: a review's questions come from
 // several courses, each with its own books.

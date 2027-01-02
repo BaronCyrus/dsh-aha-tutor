@@ -101,7 +101,7 @@ test('methods are distilled from what was picked, looked over, changed and kept'
   assert.deepEqual([result.count, result.leftOut, result.missing], [2, [], []])
   assert.equal(of('merge').length, 0, 'one part and nothing kept: nothing to fold')
   const [{ user, system }] = of('distill')
-  assert.match(user, /<materials>\n\[1\] 历史选择题技巧\n<\/materials>/u)
+  assert.match(user, /<materials>\n- 历史选择题技巧\n<\/materials>/u)
   assert.match(user, /<<\[1\] 历史选择题技巧>>\n选择题分四步/u)
   assert.match(user, /<focus>\n选择题\n<\/focus>/u)
   assert.doesNotMatch(user, /"subject"/u, 'the material says what it is of')
@@ -121,7 +121,7 @@ test('methods are distilled from what was picked, looked over, changed and kept'
   assert.deepEqual(await methods.apply({ keys: ['s1'] }), { added: 1, changed: 0 })
   const kept = await methods.list()
   assert.equal(kept.found, null)
-  assert.deepEqual(kept.methods.map(method => [method.title, method.subject, method.on, method.sources]), [['我的四步法', 'politics', true, [{ materialId: 'mat_aaaaaa1', title: '历史选择题技巧' }]]])
+  assert.deepEqual(kept.methods.map(method => [method.title, method.subject, method.on, method.sources, method.past]), [['我的四步法', 'politics', true, [{ materialId: 'mat_aaaaaa1', title: '历史选择题技巧', places: [{ unit: 'section', place: 1 }] }], undefined]])
   await assert.rejects(methods.apply({ keys: ['s1'] }), { code: 'not-found' })
 })
 
@@ -148,6 +148,7 @@ test('distilling more of a subject says what is new and what would change, by na
   const { methods: kept } = await methods.list()
   assert.deepEqual(kept.map(entry => [entry.title, entry.on, entry.steps.length, entry.sources.length]), [['选择题四步法', false, 3, 1], ['政治主体法', true, 2, 0], ['大题模板', true, 2, 1]])
   assert.equal(kept[0].createdAt, method.createdAt)
+  assert.deepEqual(kept[0].past.map(({ n, how, why, was }) => [n, how, why, was.steps.length]), [[1, 'distill', '多了一步：排除绝对化', 2]], 'what it was before is kept, with why')
 
   // All of it known already: nothing waits to be looked over.
   merged = { methods: [], covered: ['F1', 'F2'] }
@@ -228,7 +229,7 @@ test('a course the learner takes is distilled from what was taught in it', async
   await store.writeJson(store.paths.progress(COURSE.id), { courseId: COURSE.id, lessons: { les_fenfeng: { status: 'done' } } })
   await finish(jobs, methods.distill({ materialIds: [courseMaterialId(COURSE.id)] }))
   assert.match(of('distill')[0].user, /\[1\] 先秦史 · 分封制>>[\s\S]*做选择题先看时间/u)
-  assert.deepEqual((await methods.list()).found.items[0].sources, [{ materialId: courseMaterialId(COURSE.id), title: '先秦史' }])
+  assert.deepEqual((await methods.list()).found.items[0].sources, [{ materialId: courseMaterialId(COURSE.id), title: '先秦史', places: [{ unit: 'section', place: 1, title: '分封制', key: 'les_fenfeng' }] }])
 })
 
 // ── written by hand ─────────────────────────────────────────────────────────
@@ -270,8 +271,12 @@ test('methods and the learner\'s style reach what teaches, asks and marks, each 
   await learner.saveProfile({ preferences: { style: '直接进正题，别绕弯。' } })
   const last = () => calls.at(-1).user
   const teaches = { teach: /work it by that method/u, ask: /its explanation and hints go by that method/u, mark: /They never change the score/u }
-  const check = (label, use, { politics = false, style = true, manner = use === 'teach' ? 'teach' : 'mark' } = {}) => {
+  // brought: the learner brought the question, so the teacher looks back at the
+  // method it went by, last of all.
+  const check = (label, use, { politics = false, style = true, manner = use === 'teach' ? 'teach' : 'mark', brought = false } = {}) => {
     const user = last()
+    assert.equal(/\{"look_back":\{"method"[^\n]*$/u.test(user), brought, `${label}: looks back`)
+    assert.equal(/\nFrom: they wrote it themselves\n/u.test(user), use === 'teach', `${label}: says where it is from`)
     if (use) {
       assert.match(user, /<methods>\n\[1\] 历史四步法/u, label)
       assert.match(user, teaches[use], label)
@@ -286,7 +291,7 @@ test('methods and the learner\'s style reach what teaches, asks and marks, each 
   await finish(jobs, (await lessons.prepare(at)).job)
   for (const call of calls.filter(entry => entry.system.includes('JSON Lines'))) assert.match(call.user, /<methods>[\s\S]*work it by that method[\s\S]*<teaching_style>/u, 'the board')
   await finish(jobs, lessons.ask({ scope, question: '为什么？' }))
-  check('a raised hand', 'teach')
+  check('a raised hand', 'teach', { brought: true })
   await finish(jobs, lessons.reexplain({ scope, style: 'analogy' }))
   check('explained again', 'teach')
   const item = { kind: 'short', prompt: '分封制的目的？', answer: '拱卫王室', rubric: ['拱卫'] }
@@ -304,9 +309,9 @@ test('methods and the learner\'s style reach what teaches, asks and marks, each 
   check('a set on one concept', 'ask')
   const source = { kind: 'quiz', courseId: COURSE.id, unitId: 'unt_xizhou1', itemId: 'i1' }
   await finish(jobs, lessons.explainItem({ source, response: 'x' }))
-  check('one question explained', 'teach')
+  check('one question explained', 'teach', { brought: true })
   await finish(jobs, lessons.explainQuote({ quote: { text: '拱卫王室', from: 'question', before: '', after: '' }, scope: at }))
-  check('something selected', 'teach')
+  check('something selected', 'teach', { brought: true })
   // A part of a method is explained for itself, not worked by the methods.
   await finish(jobs, lessons.explainQuote({ quote: { text: '圈出主语', from: 'method', title: '历史四步法', before: '看时间', after: '' } }))
   check('a part of a method selected', null, { manner: 'teach' })
@@ -320,9 +325,9 @@ test('methods and the learner\'s style reach what teaches, asks and marks, each 
   await finish(jobs, studio.makeQuiz({ materialIds: ['mat_aaaaaa1'] }))
   check('a quiz on a material', 'ask')
   await finish(jobs, studio.assist({ request: '这道历史题怎么做' }))
-  check('instant help on a history question', 'teach')
+  check('instant help on a history question', 'teach', { brought: true })
   await finish(jobs, studio.assist({ request: `${'材料一：历史唯物主义认为，'.repeat(6)}问：主体是谁？` }))
-  check('a whole question pasted in, which only mentions 历史', 'teach', { politics: true })
+  check('a whole question pasted in, which only mentions 历史', 'teach', { politics: true, brought: true })
 
   // Switched off and cleared, neither is spoken of.
   for (const method of (await methods.list()).methods) await methods.setOn({ id: method.id, on: false })

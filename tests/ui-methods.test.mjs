@@ -178,7 +178,7 @@ test('a method is written, changed, filed, switched off and deleted', async () =
   const { state, answers } = host({ methods: [method('kept001', '材料三段式'), method('kept002', '审题法', { subject: null, on: false, sources: [] })] })
   const { home, sent } = await render('MaterialsScreen', answers, { page: 'methods' })
   assert.deepEqual(all(home, node => node.props.role === 'toolbar').flatMap(bar => all(bar, node => node.type === 'button').map(textOf)), ['全部学科2', '历史1', '通用1'])
-  assert.match(textOf(home), /来自「选择题技巧」/u)
+  assert.match(textOf(home), /出自「选择题技巧」/u)
   assert.match(textOf(home), /自己写的/u)
   assert.match(textOf(home), /得分术语根本原因/u)
   await tick(boxes(home)[0], false)
@@ -270,6 +270,8 @@ ${zh.skillUse}
 **易错点**
 
 - 因果倒置
+
+**出处** 「选择题技巧」
 `)
   assert.equal(skillArchive(inEnglish, methods.slice(0, 1)).name, 'Aha methods History.zip')
 })

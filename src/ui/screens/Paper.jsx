@@ -2,9 +2,11 @@
 // paper with the answers entered afterwards; marked once handed in; its
 // report; and the paper and its marking scheme as printouts.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { askedItem, findPaperItem, isOpenItem, paperQuestions } from '../../core/exam.js'
+import { questionWords } from '../../core/item-fix.js'
+import { itemWords, namedMethods } from '../../core/method-names.js'
 import { itemSig } from '../../core/mistakes.js'
 import { isPictureFile, QUESTION_PICTURES } from '../../core/pictures.js'
 import { toDay } from '../../core/planner.js'
@@ -17,6 +19,7 @@ import { Icon } from '../icons.jsx'
 import { ITEM_VERDICT_KEYS, spelledAnswer, verdictOf } from '../item-check.js'
 import { ItemFigure } from '../ItemCard.jsx'
 import { RichText } from '../markdown.jsx'
+import { MethodsContext, MethodTags, useMethods } from '../methods.jsx'
 import { PictureChips, TurnPictures, useFileDrop, usePictureUploads } from '../pictures.jsx'
 
 const SAVE_AFTER_MS = 1200
@@ -473,10 +476,17 @@ function Report({ data, back, onPrint, onChanged }) {
     </div>
     {shown.map(found => <ReviewQuestion key={found.item.id} found={found} grade={attempt.grades[found.item.id]} given={attempt.answers?.[found.item.id] ?? {}} pictures={pictures}
       request={() => request(found)} evidenceId={attempt.grades[found.item.id]?.evidenceId} asks={{ from: 'paper', title: exam.title, ...(course ? { scope: { courseId: course.id } } : {}) }} onExplain={() => setExplaining(found.item.id)} onChanged={onChanged} />)}
-    {explainingNow ? <ExplainLayer key={explaining} request={request(explainingNow)} record={course ? { courseId: course.id, lessonId: null, conceptIds: explainingNow.item.conceptIds ?? [] } : null}
+    {explainingNow ? <ExplainLayer key={explaining} request={request(explainingNow)} about={aboutPaper(explainingNow, attempt.grades[explaining], attempt.answers?.[explaining])} record={course ? { courseId: course.id, lessonId: null, conceptIds: explainingNow.item.conceptIds ?? [] } : null}
       title={`${explainingNow.item.number}. ${explainingNow.item.prompt.slice(0, 70)}`} language={paper.language}
       explained={explained.current.get(explaining) ?? null} onStarted={value => explained.current.set(explaining, value)} onClose={() => setExplaining(null)} /> : null}
   </div>
+}
+
+// A question of the paper in words, with the passage it is on, for a method to
+// be tried on it.
+function aboutPaper({ item, group }, grade, given) {
+  const words = questionWords(item, { given: given?.response ?? undefined, told: grade?.feedback })
+  return group?.stem ? { ...words, question: `${group.stem}\n\n${words.question}` } : words
 }
 
 // A marked question: the answer given and its points, the key (and for an
@@ -488,6 +498,11 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, as
   const open = isOpenItem(item)
   const [doubt, setDoubt] = useState(null)
   const [check, setCheck] = useState(null)
+  // The learner's methods its explanation or the note goes by.
+  const methods = useMethods(asks.scope)
+  const named = useMemo(() => namedMethods([itemWords(item), grade?.feedback, grade?.why].filter(Boolean).join('\n'), methods), [item, grade, methods])
+  const card = useContext(MethodsContext)
+  const about = () => aboutPaper(found, grade, given)
   const state = grade?.unreadable || grade?.failed || grade?.unsure ? 'pending' : grade?.correct ? 'right' : grade?.partial ? 'partial' : 'wrong'
   async function challenge() {
     const note = doubt ?? ''
@@ -536,6 +551,7 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, as
       {grade.fix ? <><span className="aha-hint">{t('fixedStep')}</span><RichText text={grade.fix} compact /></> : null}
     </div> : null}
     {item.explanation ? <details><summary className="aha-hint">{t('reportExplanation')}</summary><RichText text={item.explanation} compact /></details> : null}
+    {named.length ? <div className="aha-methodTags"><MethodTags methods={named} scope={asks.scope} about={about} /></div> : null}
     {check?.status === 'checking' ? <Spinner label={t('itemChecking')} /> : null}
     {check?.status === 'done' ? <div className="aha-itemCheck"><b>{t(ITEM_VERDICT_KEYS[check.verdict] ?? 'itemCheck_right')}</b>{check.summary ? <RichText text={check.summary} compact /> : null}{check.explanation ? <RichText text={check.explanation} compact className="aha-hint" /> : null}</div> : null}
     {check?.status === 'failed' ? <p className="aha-error">{errorText(t, check.error)}</p> : null}
@@ -546,6 +562,7 @@ function ReviewQuestion({ found, grade, given, pictures, request, evidenceId, as
     <div className="aha-row">
       <button type="button" className="aha-btn" data-size="sm" data-kind={state === 'right' ? 'ghost' : undefined} onClick={onExplain}>{t('explainThis')}</button>
       {doubt === null && check?.status !== 'checking' && !grade?.unreadable && !grade?.failed ? <button type="button" className="aha-btn" data-size="sm" data-kind={grade?.unsure ? 'primary' : 'ghost'} onClick={() => setDoubt('')}>🧐 {t(grade?.unsure ? 'unsureCheck' : 'itemChallenge')}</button> : null}
+      {card && methods.some(method => method.on) ? <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" title={t('methodImproveHint')} onClick={() => card.open({ id: named.find(method => method.on)?.id ?? null, scope: asks.scope, about, view: 'try' })}>📐 {t('methodImprove')}</button> : null}
     </div>
   </Askable>
 }

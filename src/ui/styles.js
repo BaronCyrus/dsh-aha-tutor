@@ -209,6 +209,8 @@ a.aha-btn{text-decoration:none}
 @keyframes aha-spin{to{transform:rotate(360deg)}}
 .aha-modalBack{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:1000;padding:20px}
 .aha-modal{width:min(560px,100%);max-height:86vh;overflow:auto;border-radius:16px;background:var(--aha-surface);border:1px solid var(--aha-border);padding:18px 20px;display:flex;flex-direction:column;gap:12px;box-shadow:0 18px 50px rgba(0,0,0,.25)}
+/* A long title wraps beside the button that closes it. */
+.aha-modal>.aha-spread:first-child{flex-wrap:nowrap;align-items:flex-start}
 /* The buttons stay in sight however long the dialog is. */
 .aha-modalFoot{justify-content:flex-end;position:sticky;bottom:-18px;z-index:1;margin:-6px -20px -18px;padding:6px 20px 18px;background:var(--aha-surface)}
 .aha-toast{position:fixed;right:20px;bottom:20px;z-index:1001;padding:10px 14px;border-radius:10px;background:var(--aha-primary-bg);color:var(--aha-primary-fg);font-size:${px(14)};max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
@@ -330,7 +332,7 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-pagesLayer{display:flex;flex-direction:column;width:min(860px,100%);height:min(1000px,100%);padding:12px 14px 14px;border-radius:16px;border:1px solid var(--aha-border);background:var(--aha-bg);box-shadow:0 18px 50px rgba(0,0,0,.25);outline:none}
 @container aha (max-width:640px){.aha-pagesLayer{height:100%;border-radius:0;border:0;padding:10px 12px}}
 /* The pages a line of the transcript is about, and the one that goes with a question. */
-.aha-linePages{flex-basis:100%;display:flex;flex-wrap:wrap;gap:2px 10px;padding:0 8px 6px;font-size:${px(13)};line-height:${px(20)};color:var(--aha-muted)}
+.aha-linePages{flex:1 1 100%;min-width:0;max-width:100%;display:flex;flex-wrap:wrap;gap:2px 10px;padding:0 8px 6px;font-size:${px(13)};line-height:${px(20)};color:var(--aha-muted)}
 .aha-lineRow:has(>.aha-linePages){flex-wrap:wrap}
 .aha-askPage{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;padding:1px 4px 1px 8px;border-radius:999px;background:var(--aha-soft);color:var(--aha-muted);font-size:${px(13)};line-height:${px(20.5)};max-width:100%;min-width:0}
 .aha-askPage button{flex:none;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:0 5px}
@@ -420,6 +422,33 @@ select.aha-pagesBook{font-weight:600;padding-block:3px}
 .aha-methodPart>b{flex:none;color:var(--aha-muted);font-size:${px(13.5)};font-weight:600}
 .aha-methodPart>.aha-markdown,.aha-methodPart>ul,.aha-methodPart>.aha-row{flex:1 1 16em;min-width:0}
 .aha-methodDiff{flex:1 1 12em;min-width:0;overflow-wrap:anywhere}
+.aha-methodFrom{display:inline}
+.aha-methodFrom .aha-pageLink{white-space:normal;text-align:start}
+/* The tag a method is named by where it is at work (methods.jsx), and the card
+   it opens as (MethodCard.jsx), which lies over an explanation and has the
+   pages it opens over itself. */
+.aha-methodTags{display:flex;flex-wrap:wrap;gap:4px 6px;min-width:0}
+.aha-feedback>.aha-methodTags{margin-top:6px}
+.aha-methodTag{display:inline-flex;align-items:baseline;gap:5px;max-width:100%;min-width:0;overflow:hidden;padding:1px 10px;border:1px solid color-mix(in srgb,var(--aha-brand) 32%,transparent);border-radius:999px;background:color-mix(in srgb,var(--aha-brand) 9%,transparent);color:var(--aha-text);font:inherit;font-size:${px(13.5)};line-height:${px(22)};text-align:start}
+button.aha-methodTag{cursor:pointer}
+button.aha-methodTag:hover{border-color:var(--aha-brand)}
+/* Short of room, where it is from goes before its name does. */
+.aha-methodTag>b{flex:none;max-width:calc(100% - 22px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.aha-methodTagFrom{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--aha-muted)}
+.aha-methodTag[data-misfit]{border-radius:13px;border-color:color-mix(in srgb,#b7791f 50%,transparent);background:color-mix(in srgb,#b7791f 12%,transparent)}
+.aha-methodTag[data-misfit]>b{flex:0 1 auto;white-space:normal}
+.aha-methodTag[data-misfit]>.aha-methodTagFrom{flex:none;color:#b7791f;text-decoration:underline;text-underline-offset:3px}
+.aha-captionRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 4px;min-height:44px}
+.aha-captionRow>.aha-methodTags{flex:0 1 auto;max-width:100%;padding-left:8px}
+.aha-captionRow>.aha-caption{flex:1 1 auto;max-width:100%}
+.aha-captionRow>.aha-methodTags+.aha-caption{flex:0 1 auto;min-height:0;padding:4px 12px}
+.aha-methodLayer{position:relative;z-index:1160;outline:none}
+.aha-methodAbout{display:flex;flex-direction:column;gap:2px;max-height:11em;overflow:auto;padding:8px 12px;border-radius:10px;background:var(--aha-soft)}
+.aha-methodFresh{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.aha-methodHistory{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px}
+.aha-methodHistory>li{display:flex;flex-direction:column;gap:4px;padding-left:12px;border-left:2px solid var(--aha-border)}
+.aha-methodDiff del{color:var(--aha-bad);text-decoration:line-through;opacity:.85}
+.aha-methodDiff ins{text-decoration:none;border-radius:3px;background:color-mix(in srgb,var(--aha-ok) 22%,transparent)}
 .aha-methodOn{gap:6px;flex:none;cursor:pointer;font-size:${px(14)};color:var(--aha-muted)}
 .aha-card[data-off=true]>:not(.aha-spread){opacity:.6}
 .aha-found{gap:12px;border-color:color-mix(in srgb,var(--aha-brand) 45%,var(--aha-border))}
@@ -616,10 +645,10 @@ button[data-page-link]:not(.aha-btn):hover{text-decoration-style:solid;color:var
 .aha-itemFlag:disabled{opacity:.55;cursor:default}
 /* 「讲这题」 beside it: stronger when the answer was not right. */
 .aha-feedbackActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:6px}
-.aha-feedbackActions .aha-itemFlag{margin:0}
+.aha-feedbackActions .aha-itemFlag{margin:0;max-width:100%;border-radius:13px;white-space:normal}
 .aha-explainFlag[data-strong=true]{border-color:var(--aha-primary-bg);background:var(--aha-primary-bg);color:var(--aha-primary-fg)}
 .aha-explainFlag[data-strong=true]:hover{color:var(--aha-primary-fg);border-color:var(--aha-primary-bg);opacity:.88}
-.aha-mistakeMeta .aha-mistakeExplain{margin:0 0 0 auto;line-height:${px(22)}}
+.aha-mistakeActs{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 6px;margin-left:auto}.aha-mistakeActs>.aha-itemFlag{margin:0;line-height:${px(22)}}
 /* The board of 「讲这题」, over the page it was opened from. */
 .aha-explainBack{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.35)}
 .aha-explainBack[data-front=true]{z-index:1150}

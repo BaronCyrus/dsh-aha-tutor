@@ -226,14 +226,17 @@ export function extractJson(raw, { allowTruncated = true } = {}) {
   throw new JsonExtractError('model output did not contain valid JSON', { cause: lastError, text })
 }
 
-// The objects of a line that holds several, one right behind the other, as
-// their texts; null when anything else is between them or behind the last.
+// The objects of a line that holds more than one, as their texts: others right
+// behind the first, or brackets closed once too often, which a model did at the
+// end of every step and so lost the whole board (DeepSeek-V4.1-Flash,
+// 2027-01-02). null when anything else is between them or behind the last.
+const BETWEEN = /^[\s,\]}]*$/u
 function objectsIn(line) {
   const found = []
   let at = 0
-  while (line.slice(at).trim()) {
+  while (!BETWEEN.test(line.slice(at))) {
     const slice = balancedSlice(line, at)
-    if (!slice || slice.truncated || !/^[\s,]*$/u.test(line.slice(at, slice.begin))) return null
+    if (!slice || slice.truncated || !BETWEEN.test(line.slice(at, slice.begin))) return null
     found.push(slice.text)
     at = slice.end
   }
@@ -249,9 +252,9 @@ function parseLine(line) {
       first ??= error
     }
   }
-  // Two steps on one line (DeepSeek-V4.1-Flash, 2026-12-31).
-  const several = objectsIn(line)
-  if (several?.length > 1) return several.flatMap(parseLine)
+  // Two steps on one line (DeepSeek-V4.1-Flash, 2026-12-31), or one and more.
+  const within = objectsIn(line)
+  if (within?.length && within[0] !== line) return within.flatMap(parseLine)
   throw first
 }
 

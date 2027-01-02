@@ -193,8 +193,17 @@ function sentenceIndex(value) {
   return value !== null && value !== '' && Number.isInteger(number) && number >= 0 ? Math.min(19, number) : null
 }
 
+// Having worked a question by one of the learner's methods, the teacher looks
+// back, in a line the learner does not see: { look_back: { method,
+// word_for_word, lacks } } (host/prompts.js). Where the method lacks something
+// the last step says so, which stays on screen once all is said: misfit, its
+// name, and lacks, what.
+const misfitOf = ({ misfit, lacks } = {}) => (typeof misfit === 'string' && misfit.trim() ? { misfit: text(misfit, 60), ...(typeof lacks === 'string' && lacks.trim() ? { lacks: text(lacks, 400) } : {}) } : {})
+const lookedBack = ({ method, lacks } = {}) => (typeof lacks === 'string' && lacks.trim() ? misfitOf({ misfit: method, lacks }) : {})
+
 // Ops get globally unique ids ("o1".."oN") so marks can point at earlier ops.
-// A step's "goal" names the lesson objective it serves (0-based).
+// A step's "goal" names the lesson objective it serves (0-based); "misfit", one
+// of the learner's methods that is not enough for its question (lookedBack).
 // problems, when given, collects each picture with something wrong with it:
 // { op (its id on the board), kind, reasons, say (its step's narration),
 // raw (the op as the model wrote it) }.
@@ -204,7 +213,13 @@ export function normalizeBoard(raw, { conceptIds = [], problems } = {}) {
   let opCounter = 0
   let worked = false
   const idMap = new Map()
-  for (const rawStep of sourceSteps.slice(0, BOARD_LIMITS.steps)) {
+  let review = {}
+  for (const rawStep of sourceSteps.slice(0, BOARD_LIMITS.steps + 1)) {
+    if (rawStep?.look_back) {
+      review = lookedBack(rawStep.look_back)
+      continue
+    }
+    if (steps.length === BOARD_LIMITS.steps) break
     const say = text(rawStep?.say ?? rawStep?.narration ?? rawStep?.speech, BOARD_LIMITS.say)
     const ops = []
     const ats = []
@@ -228,7 +243,7 @@ export function normalizeBoard(raw, { conceptIds = [], problems } = {}) {
     }
     if (!say && !ops.length && !check) continue
     const goal = sentenceIndex(rawStep?.goal)
-    steps.push({ id: `s${steps.length + 1}`, say, ops, ...(goal !== null && goal < 12 ? { goal } : {}), ...(check && check.kind !== 'order' ? { check: { ...check, id: `k${steps.length + 1}` } } : {}) })
+    steps.push({ id: `s${steps.length + 1}`, say, ops, ...(goal !== null && goal < 12 ? { goal } : {}), ...misfitOf(rawStep), ...(check && check.kind !== 'order' ? { check: { ...check, id: `k${steps.length + 1}` } } : {}) })
   }
   // Point marks at the renumbered ops; drop marks that point nowhere.
   const known = new Set(steps.flatMap(step => step.ops.map(op => op.id)))
@@ -240,6 +255,7 @@ export function normalizeBoard(raw, { conceptIds = [], problems } = {}) {
     })
   }
   if (!steps.length) throw new Error('lesson script has no steps')
+  Object.assign(steps.at(-1), review)
   return { title: text(raw?.title, 160), steps }
 }
 

@@ -8,7 +8,7 @@ import { conceptIndex, findLesson, LIMITS } from '../core/course-model.js'
 import { courseSubjects } from '../core/course-parts.js'
 import { boundChunks, sourceIndex } from '../core/lesson-sources.js'
 import { summarizeForPrompt } from '../core/mastery.js'
-import { cleanMethods, methodsText, pickMethods } from '../core/methods.js'
+import { cleanMethods, pickMethods } from '../core/methods.js'
 import { chunksAt } from '../core/pages.js'
 import { cleanProfile, profileForCourse } from '../core/profile.js'
 import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages, spreadPassages } from '../core/retrieval.js'
@@ -29,6 +29,8 @@ export async function readLearner(store, courseId = null) {
   return profileForCourse(await readProfile(store), courseId)
 }
 
+export const readMethods = async store => cleanMethods(await store.readJson(store.paths.methods(), null)).methods
+
 // Words longer than a title or a short request (a whole question pasted in)
 // may name a subject they are not of: politics speaks of 历史唯物主义.
 const TITLE_CHARS = 40
@@ -36,20 +38,20 @@ const TITLE_CHARS = 40
 // What a prompt is told of the learner for what it is to teach, ask or mark:
 // who they are (profile, as readLearner), how they want to be taught (style,
 // core/teaching-style.js) and the methods they go by for what is at hand
-// (methods, core/methods.js), as text. course: the one it is in, as the unit
-// at hand is taught (courseFor). materials: the metas of what it is made
-// from, which name the subject where no course does, and said the words that
-// may, a title or a short request; without any, nobody can tell. query: what
-// to pick methods by. few: for one question to mark.
+// (methods, core/methods.js): { list, own }, own being the ids this course has
+// as the material of a method, its parts' among them. course: the one it is
+// in, as the unit at hand is taught (courseFor). materials: the metas of what
+// it is made from, which name the subject where no course does, and said the
+// words that may, a title or a short request; without any, nobody can tell.
+// query: what to pick methods by. few: for one question to mark.
 export async function readTeaching(store, { course = null, materials = [], said = '', query = said, few = false } = {}) {
-  const [profile, kept] = await Promise.all([readProfile(store), store.readJson(store.paths.methods(), null)])
+  const [profile, methods] = await Promise.all([readProfile(store), readMethods(store)])
   const filed = course ? courseSubjects(course) : []
   const named = filed.length ? filed : [...new Set([...materials.map(subjectOf), said.length > TITLE_CHARS ? null : titleSubject(said)].filter(Boolean))]
-  const { methods } = cleanMethods(kept)
   return {
     profile: profileForCourse(profile, course?.id ?? null),
     style: styleFor(course, profile),
-    methods: methodsText(pickMethods(methods, { subjects: course || named.length ? named : null, query, few })),
+    methods: { list: pickMethods(methods, { subjects: course || named.length ? named : null, query, few }), own: course ? [course.id, ...(course.parts ?? []).map(part => part.courseId)] : [] },
   }
 }
 

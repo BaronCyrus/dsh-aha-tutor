@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { gradeObjective, wrongLabel } from '../core/grading.js'
+import { questionWords } from '../core/item-fix.js'
+import { itemWords, namedMethods } from '../core/method-names.js'
 import { isPictureFile, QUESTION_PICTURES } from '../core/pictures.js'
 import { ErrorLine } from './components.jsx'
 import { useApp } from './hooks.js'
 import { Icon } from './icons.jsx'
 import { blankResponse, canTakeBack, fixedLines, ITEM_VERDICT_KEYS } from './item-check.js'
 import { RichText } from './markdown.jsx'
+import { MethodsContext, MethodTags, useMethods } from './methods.jsx'
 import { PictureChips, TurnPictures, unusableAlone, useFileDrop, usePictureUploads } from './pictures.jsx'
 import { plotSvg } from './plot.js'
 import { sanitizeSvg } from './sanitize.js'
@@ -42,7 +45,9 @@ const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'c
 // come back to the question.
 // from: the course, lesson or unit, or the materials it is from ({ courseId,
 // lessonId, unitId, materialIds }): the teacher's comment goes by how the
-// learner wants to be taught there, and by their methods for its subject.
+// learner wants to be taught there, and by their methods for its subject. Once
+// it is answered, the methods its explanation or that comment goes by are
+// named, and the learner can improve one of theirs with the question.
 export function ItemCard({ item: asked, language, from, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, onTakeBack, takenBack = false, comesBack = false, draft = null, check = null, allowPictures = false }) {
   const { api, t } = useApp()
   const item = check?.item ?? asked
@@ -258,6 +263,12 @@ export function ItemCard({ item: asked, language, from, onResult, onContinue, co
     takeBack: Boolean(onTakeBack) && canTakeBack(result) && doubt === null && !checking,
   }
 
+  const methods = useMethods(from, Boolean(result))
+  const named = useMemo(() => (result ? namedMethods([itemWords(item), result.feedback, result.why].filter(Boolean).join('\n'), methods) : []), [item, result, methods])
+  const card = useContext(MethodsContext)
+  const about = () => questionWords(item, { given: result.given, told: result.feedback })
+  const improve = card && methods.some(method => method.on) ? () => card.open({ id: named.find(method => method.on)?.id ?? null, scope: from, about, view: 'try' }) : null
+
   const fixed = item.fixed ? fixedLines(t, item) : []
   const fixedTitle = fixed.length ? `${t('fixedWasItem')}\n${fixed.join('\n')}` : ''
 
@@ -344,9 +355,11 @@ export function ItemCard({ item: asked, language, from, onResult, onContinue, co
         {result.fix ? <><span className="aha-hint">{t('fixedStep')}</span><RichText text={result.fix} compact /></> : null}
       </div> : null}
       {item.kind !== 'short' && item.kind !== 'work' && !result.correct ? <RichText text={answerLabel(item)} compact className="aha-hint" /> : null}
-      {flags.explain || flags.challenge || flags.takeBack ? <div className="aha-feedbackActions">
+      {named.length ? <div className="aha-methodTags"><MethodTags methods={named} scope={from} about={about} /></div> : null}
+      {flags.explain || flags.challenge || flags.takeBack || improve ? <div className="aha-feedbackActions">
         {flags.explain ? <button type="button" className="aha-itemFlag aha-explainFlag" data-strong={result.correct || result.unscored ? undefined : 'true'} onClick={() => onExplain()}>👩‍🏫 {t('explainThis')}</button> : null}
         {flags.challenge ? <button type="button" className="aha-itemFlag" data-strong={result.unscored ? 'true' : undefined} onClick={() => setDoubt('')}>🧐 {t(result.unscored ? 'unsureCheck' : 'itemChallenge')}</button> : null}
+        {improve ? <button type="button" className="aha-itemFlag" title={t('methodImproveHint')} onClick={improve}>📐 {t('methodImprove')}</button> : null}
         {flags.takeBack ? <button type="button" className="aha-itemFlag" title={t(comesBack ? 'takeBackTip' : 'takeBackTipPlain')} disabled={undoing} onClick={takeBack}>↩ {t('takeBack')}</button> : null}
       </div> : null}
     </div> : null}

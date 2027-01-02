@@ -40,6 +40,18 @@ export function responseText(item, response) {
   return String(response ?? '')
 }
 
+// A question in words, as the learner read it, with its key and why, for one of
+// their methods to be tried on it (host/methods.js tryOn). given: what they
+// answered; told: what was said of that.
+export function questionWords(item, { given, told = '' } = {}) {
+  const key = item.kind === 'blank' ? [item.answer].flat().join(' / ') : responseText(item, item.kind === 'multi' || item.kind === 'order' ? [item.answer].flat() : item.answer)
+  return {
+    question: [item.prompt, ...(item.options ?? []).map(option => `${option.id.toUpperCase()}. ${option.text}`)].filter(Boolean).join('\n'),
+    answer: [key, item.explanation].filter(Boolean).join('\n'),
+    response: [given === undefined ? '' : responseText(item, cleanResponse(item, given)), told].filter(Boolean).join('\n'),
+  }
+}
+
 // The question as the checking model sees it: everything a learner sees and
 // the key, without ids and bookkeeping. A figure keeps its drawing (a
 // question may be about it), within a budget.

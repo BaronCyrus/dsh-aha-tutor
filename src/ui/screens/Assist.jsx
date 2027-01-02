@@ -83,7 +83,7 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
     try {
       const { job } = await api.call('assist/ask', { mode, request: ask, materialIds: materials, pictureIds: shown.map(picture => picture.id), threadId: session?.threadId, newThreadId: session?.threadId ? undefined : threadId })
       const title = ask || pictureAsk(mode, language)
-      setSession(current => ({ threadId, turn: current ? current.turn + 1 : 0, stream: job, done: false, steps: [], title: title.slice(0, 80), language: undefined, key: `${threadId}:${Date.now()}`, pictures: shown.map(picture => ({ id: picture.id, seen: pictureUse(picture) })) }))
+      setSession(current => ({ threadId, turn: current ? current.turn + 1 : 0, stream: job, done: false, steps: [], title: title.slice(0, 80), request: title, language: undefined, key: `${threadId}:${Date.now()}`, pictures: shown.map(picture => ({ id: picture.id, seen: pictureUse(picture) })) }))
       setRequest('')
       pictures.clear()
     } catch (failure) {
@@ -101,7 +101,7 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
       const { item } = await api.call('items/get', { kind: 'assist', id })
       const turn = item.turns.length - 1
       // Opening the thread on screen again keeps its place and only brings it into view.
-      setSession({ threadId: item.id, turn, stream: null, steps: item.turns[turn]?.board?.steps ?? [], title: item.turns[turn]?.request ?? item.title, language: item.language, key: `${item.id}:${turn}:open`, opened: Date.now(), pictures: item.turns[turn]?.pictures ?? [] })
+      setSession({ threadId: item.id, turn, stream: null, steps: item.turns[turn]?.board?.steps ?? [], title: item.turns[turn]?.request ?? item.title, request: item.turns[turn]?.request ?? '', language: item.language, key: `${item.id}:${turn}:open`, opened: Date.now(), pictures: item.turns[turn]?.pictures ?? [] })
     } catch (failure) {
       setError(failure)
     }
@@ -124,7 +124,7 @@ export function AssistScreen({ draftMode, draftRequest, draftMaterials, draftPic
       <div className="aha-col" style={{ minHeight: 0 }}>
         {session ? <>
           {session.pictures?.length ? <TurnPictures key={session.key} pictures={session.pictures} /> : null}
-          <Classroom key={session.key} scope={{ kind: 'thread', id: session.threadId, turn: session.turn }} title={session.title ? <Inline text={session.title} /> : null} steps={session.steps} stream={session.stream} language={session.language} recordChecks={false} reveal={session.opened} onStreamDone={result => {
+          <Classroom key={session.key} scope={{ kind: 'thread', id: session.threadId, turn: session.turn }} title={session.title ? <Inline text={session.title} /> : null} steps={session.steps} stream={session.stream} language={session.language} recordChecks={false} about={{ question: session.request, pictureIds: (session.pictures ?? []).map(picture => picture.id) }} reveal={session.opened} onStreamDone={result => {
             setSession(current => (current?.stream?.id === session.stream?.id ? { ...current, done: true, turn: Number.isInteger(result?.turn) ? result.turn : current.turn, pictures: Array.isArray(result?.pictures) && result.pictures.length ? result.pictures : current.pictures } : current))
             history.reload()
           }} />

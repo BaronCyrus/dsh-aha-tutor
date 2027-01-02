@@ -4,6 +4,7 @@
 // nothing outside its own data.
 
 import { isOwnSubject } from '../core/subjects.js'
+import { sourcesText } from './method-words.js'
 import { sortSubjects, subjectName } from './subjects.js'
 import { buildZip } from './zip.js'
 
@@ -39,6 +40,7 @@ export function skillText(t, subject, methods) {
       ...(method.steps.length ? [`**${t('methodSteps')}**`, method.steps.map((step, index) => `${index + 1}. ${step}`).join('\n')] : []),
       ...list('methodPhrases', method.phrases),
       ...list('methodPitfalls', method.pitfalls),
+      ...(method.sources?.length ? [`**${t('methodSource')}** ${sourcesText(t, method.sources)}`] : []),
     ]),
   ].join('\n\n')}\n`
 }

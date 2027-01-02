@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useContext, useMemo, useRef, useState } from 'react'
 
 import { AnkiDialog } from '../AnkiExport.jsx'
 import { downloadText } from '../api.js'
@@ -16,6 +16,7 @@ import { courseMaterialId, taughtLessons } from '../../core/course-material.js'
 import { conceptIndex, courseProgress, findLesson, flattenLessons, nextLesson } from '../../core/course-model.js'
 import { masteryNeeds, masteryPercent, masteryStage } from '../../core/mastery.js'
 import { RichText } from '../markdown.jsx'
+import { MethodsContext, useMethods } from '../methods.jsx'
 import { TurnPictures } from '../pictures.jsx'
 import { courseNextStep, dayName, lessonStage, mistakesDue, mistakeWhen, reviewText, STAGE_LABELS } from '../practice.js'
 import { daysLeft, roundPhase } from '../exam.js'
@@ -279,6 +280,10 @@ function MistakeBook({ courseId, course, rows }) {
   // explanation started on the page, shown again when reopened.
   const [explaining, setExplaining] = useState(null)
   const explained = useRef(new Map())
+  // One of the learner's methods, improved with a mistake.
+  const methods = useMethods({ courseId }, rows.length > 0)
+  const card = useContext(MethodsContext)
+  const improve = card && methods.some(method => method.on) ? row => card.open({ scope: { courseId, ...(row.lessonId ? { lessonId: row.lessonId } : {}) }, about: aboutMistake(row, courseId), view: 'try' }) : null
   const now = Date.now()
   const open = rows.filter(row => !row.resolvedAt)
   const resolved = rows.filter(row => row.resolvedAt)
@@ -296,22 +301,26 @@ function MistakeBook({ courseId, course, rows }) {
         {due ? t('practiceMistakesDue', { count: due }) : t('mistakeDueOn', { day: dayName(t, later.dueAt, now) })}
       </button> : null}
     </div>
-    {open.length ? <ul className="aha-mistakeList">{(all ? open : open.slice(0, MISTAKES_SHOWN)).map(row => <MistakeRow key={`${row.key}~${row.sig}`} row={row} course={course} now={now} onExplain={() => setExplaining(row)} />)}</ul> : null}
+    {open.length ? <ul className="aha-mistakeList">{(all ? open : open.slice(0, MISTAKES_SHOWN)).map(row => <MistakeRow key={`${row.key}~${row.sig}`} row={row} course={course} now={now} onExplain={() => setExplaining(row)} onImprove={improve && (() => improve(row))} />)}</ul> : null}
     {open.length > MISTAKES_SHOWN ? <div><button type="button" className="aha-btn" data-kind="ghost" data-size="sm" onClick={() => setAll(value => !value)}>{all ? t('mistakeShowFewer') : t('mistakeShowAll', { count: open.length })}</button></div> : null}
     {resolved.length ? <details className="aha-mistakeResolved">
       <summary>{t('mistakeResolvedList', { count: resolved.length })}</summary>
-      <ul className="aha-mistakeList">{resolved.map(row => <MistakeRow key={`${row.key}~${row.sig}`} row={row} course={course} now={now} onExplain={() => setExplaining(row)} />)}</ul>
+      <ul className="aha-mistakeList">{resolved.map(row => <MistakeRow key={`${row.key}~${row.sig}`} row={row} course={course} now={now} onExplain={() => setExplaining(row)} onImprove={improve && (() => improve(row))} />)}</ul>
     </details> : null}
-    {explaining ? <ExplainLayer key={`${explaining.key}~${explaining.sig}`} request={{ source: { ...explaining.source, courseId }, sig: explaining.sig, book: true }}
+    {explaining ? <ExplainLayer key={`${explaining.key}~${explaining.sig}`} request={{ source: { ...explaining.source, courseId }, sig: explaining.sig, book: true }} about={aboutMistake(explaining, courseId)}
       record={{ courseId, lessonId: explaining.lessonId, conceptIds: [] }} title={explaining.prompt.slice(0, 80)} language={course.language}
       explained={explained.current.get(`${explaining.key}~${explaining.sig}`) ?? null} onStarted={value => explained.current.set(`${explaining.key}~${explaining.sig}`, value)} onClose={() => setExplaining(null)} /> : null}
   </section>
 }
 
+// A mistake, for a method to be tried on it: the row has the beginning of it,
+// the host the rest.
+const aboutMistake = (row, courseId) => ({ question: row.prompt, source: { ...row.source, courseId }, sig: row.sig })
+
 // One mistake: the question, where it was asked, the last wrong answer, how
-// often it went wrong and when it comes back (or when it was resolved), and
-// 「讲这题」 (onExplain).
-function MistakeRow({ row, course, now, onExplain }) {
+// often it went wrong and when it comes back (or when it was resolved),
+// 「讲这题」 (onExplain) and 「改进方法」 (onImprove).
+function MistakeRow({ row, course, now, onExplain, onImprove }) {
   const { t } = useApp()
   const unitIndex = row.source?.kind === 'quiz' ? course.units.findIndex(unit => unit.id === row.unitId) : -1
   const where = row.source?.kind === 'quiz'
@@ -331,7 +340,10 @@ function MistakeRow({ row, course, now, onExplain }) {
       {row.figure ? <span>{t('mistakeFigure')}</span> : null}
       <span>{t('mistakeWrongTimes', { count: row.wrong })}</span>
       <span className="aha-mistakeWhen" data-due={due ? 'true' : undefined}>{mistakeWhen(t, row, now)}</span>
-      {onExplain && row.source ? <button type="button" className="aha-itemFlag aha-explainFlag aha-mistakeExplain" onClick={onExplain}>👩‍🏫 {t('explainThis')}</button> : null}
+      {row.source ? <span className="aha-mistakeActs">
+        {onExplain ? <button type="button" className="aha-itemFlag aha-explainFlag" onClick={onExplain}>👩‍🏫 {t('explainThis')}</button> : null}
+        {onImprove ? <button type="button" className="aha-itemFlag" title={t('methodImproveHint')} onClick={onImprove}>📐 {t('methodImprove')}</button> : null}
+      </span> : null}
     </div>
   </Askable>
 }

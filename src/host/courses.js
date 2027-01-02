@@ -37,6 +37,7 @@ import { assertId, newId } from '../core/ids.js'
 import { learnedNote, learnedSummary, markLearned, readChange, settleOutline } from '../core/learned.js'
 import { extractJson } from '../core/json-extract.js'
 import { bindBlueprint, bindSkeleton, keepSources, lessonQuery, sourceIndex, sourceRefs, sourcesOf, stripSources } from '../core/lesson-sources.js'
+import { marksIn } from '../core/method-names.js'
 import { daysBetween, toDay } from '../core/planner.js'
 import { lacksRequires, namedRequires } from '../core/prerequisites.js'
 import { deckStatus } from '../core/srs.js'
@@ -957,7 +958,7 @@ export function createCourses({ store, llm, jobs, research, mistakes = createMis
       const set = normalizePractice(raw ?? { items: [] }, lesson.concepts)
       set.items = set.items.map(item => scrubItem(item, read))
       if (!set.items.length) continue
-      written[lesson.id] = { lessonId: lesson.id, items: set.items.map(orderOptions), lessonMark: lessonMark(lesson), createdAt: stamp() }
+      written[lesson.id] = { lessonId: lesson.id, items: set.items.map(orderOptions), lessonMark: lessonMark(lesson), ...marksIn(set, learner.methods.list), createdAt: stamp() }
       await store.writeJson(store.paths.practice(course.id, lesson.id), written[lesson.id])
     }
     return written

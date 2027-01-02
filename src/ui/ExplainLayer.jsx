@@ -21,8 +21,9 @@ import { newId } from '../core/ids.js'
 // ({ threadId, job }), shown again rather than written anew; onStarted
 // hands a new one to the page. The board is kept as an instant-help
 // thread, so the learner can also find it there. title: the question, its
-// formulas written as $…$.
-export function ExplainLayer({ endpoint = 'item/explain', request, name, record = null, books, page = null, title, language, explained = null, front = false, onStarted, onClose }) {
+// formulas written as $…$. about: the question in words, for one of the
+// learner's methods to be tried on it (see MethodCard.jsx).
+export function ExplainLayer({ endpoint = 'item/explain', request, name, record = null, about = null, books, page = null, title, language, explained = null, front = false, onStarted, onClose }) {
   const { api, t } = useApp()
   const [session, setSession] = useState(null)
   const [error, setError] = useState(null)
@@ -81,7 +82,7 @@ export function ExplainLayer({ endpoint = 'item/explain', request, name, record 
           <ErrorLine error={error} />
           <div><button type="button" className="aha-btn" onClick={() => setAttempt(value => value + 1)}>{t('retry')}</button></div>
         </div> : session ? <Classroom key={session.threadId} scope={{ kind: 'thread', id: session.threadId, turn: 0 }} title={title ? <Inline text={title} /> : null} steps={session.steps} stream={session.stream}
-          language={session.language ?? language} recordChecks={Boolean(record?.courseId)} checkRecord={record} tour={false} talkKey={false} firstPage={page}
+          language={session.language ?? language} recordChecks={Boolean(record?.courseId)} checkRecord={record} about={about} tour={false} talkKey={false} firstPage={page}
           booksOf={books !== undefined ? books : record?.courseId ? { kind: 'course', courseId: record.courseId, ...(record.lessonId ? { lessonId: record.lessonId } : {}) } : null} /> : <Spinner />}
       </div>
     </div>

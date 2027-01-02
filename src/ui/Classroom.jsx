@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { applyFixes, prefixFixes } from '../core/board-fix.js'
+import { boardToPlainText } from '../core/board-script.js'
 import { settled } from '../core/figure-fix.js'
+import { methodsOnBoard } from '../core/method-names.js'
 import { itemSig } from '../core/mistakes.js'
 import { namedParts } from '../core/pages.js'
 import { boardScope } from './api.js'
@@ -19,6 +21,7 @@ import { openMainScreen } from './context.js'
 import { useApp, useDarkMode, useLasting, useNarrow, usePersistentState } from './hooks.js'
 import { ItemCard } from './ItemCard.jsx'
 import { canTakeBack, givenAnswer } from './item-check.js'
+import { MethodTags, useMethods } from './methods.jsx'
 import { PageLink, PagesContext } from './page-links.jsx'
 import { PageView, placeWords } from './PageView.jsx'
 import { PREP_DELAY_MS } from './prep.js'
@@ -66,8 +69,9 @@ const opening = say => {
 // booksOf: whose textbooks open beside the board (see page-links.jsx), when
 // it is not the board's own scope: a question explained out of a course.
 // firstPage: the page they open at ({ materialId, place }), the one something
-// was selected on.
-export function Classroom({ scope, title, crumb, steps: initialSteps = [], stream = null, asides: savedAsides = [], objectives = [], language, startIndex = 0, autoplay = true, onPosition, onEnded, onStreamDone, header, stageClass, recordChecks = true, checkRecord = null, reveal, tour = true, talkKey = true, booksOf = null, firstPage = null }) {
+// was selected on. about: the question the board is on, in words, for one of
+// the learner's methods to be tried on it (see MethodCard.jsx).
+export function Classroom({ scope, title, crumb, steps: initialSteps = [], stream = null, asides: savedAsides = [], objectives = [], language, startIndex = 0, autoplay = true, onPosition, onEnded, onStreamDone, header, stageClass, recordChecks = true, checkRecord = null, reveal, tour = true, talkKey = true, booksOf = null, firstPage = null, about = null }) {
   const { api, t, speech, settings, dsh, toast } = useApp()
   const dark = useDarkMode()
   const boardTheme = settings.boardTheme === 'dark' || (settings.boardTheme !== 'light' && dark) ? 'dark' : 'light'
@@ -492,12 +496,15 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
     setChallenge({ index: Math.max(0, Math.min(stepIndex, steps.length - 1)), note: '' })
   }
 
+  // The answer a step is part of; nothing for one of the board's own.
+  const asideOf = step => (step?.aside ? asides.find(aside => step.id.startsWith(`${aside.id}_`)) : undefined)
+
   // What the host needs to find the step: its id on the board, or in an
   // answer it keeps; an answer it does not keep is sent whole.
   function challengeTarget(stepIndex) {
     const step = steps[stepIndex]
     if (!step?.aside) return step ? { stepId: step.id } : null
-    const owner = asides.find(aside => step.id.startsWith(`${aside.id}_`))
+    const owner = asideOf(step)
     if (!owner || owner.streaming) return null
     if (owner.serverId && scope.kind === 'lesson') return { stepId: step.id.slice(owner.id.length + 1), asideId: owner.serverId }
     return { step: { id: step.id, say: step.say, ops: step.ops.map(({ fixed, ...op }) => op) } }
@@ -547,6 +554,26 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
     setTimeout(() => askField.current?.focus(), 0)
   }
 
+  // The learner's methods each step goes by, and those that were not enough.
+  const methods = useMethods(scope.kind === 'lesson' ? scope : checkRecord, steps.length > 0)
+  const methodsAt = useMemo(() => methodsOnBoard(steps, methods, (a, b) => asideOf(a) === asideOf(b)), [steps, methods])
+  // What a step is about, for a method to be tried on: the question it answers
+  // and all there is on its board, from one fresh page to the next.
+  function aboutStep(stepIndex) {
+    const step = steps[stepIndex]
+    const turns = entry => entry.ops.some(op => op.t === 'page')
+    const answers = asideOf(step)
+    const together = other => Boolean(other) && asideOf(other) === answers
+    let [from, to] = [stepIndex, stepIndex]
+    while (!turns(steps[from]) && together(steps[from - 1])) from -= 1
+    while (together(steps[to + 1]) && !turns(steps[to + 1])) to += 1
+    return { ...(answers ? (answers.kind === 'question' ? { question: [answers.quote?.text, answers.label].filter(Boolean).join('\n\n') } : {}) : about), board: boardToPlainText({ steps: steps.slice(from, to + 1) }, { maxChars: 6000 }), ...(step.lacks ? { note: step.lacks } : {}) }
+  }
+  const tagsOf = stepIndex => {
+    const { methods: named, misfits } = methodsAt.get(steps[stepIndex]?.id) ?? {}
+    return named ? <MethodTags methods={named} misfits={misfits} lacks={steps[stepIndex].lacks} scope={scope.kind === 'lesson' ? scope : checkRecord} about={() => aboutStep(stepIndex)} onOpen={() => player.pause()} /> : null
+  }
+
   const mainIndex = mainIndexOf(index)
   const goals = useMemo(() => goalStates(main, mainIndex, objectives.length, snapshot?.status === 'ended' && complete), [main, mainIndex, objectives.length, snapshot?.status, complete])
   const entries = useMemo(() => transcriptEntries(steps, Math.max(reached, index), asides), [steps, reached, index, asides])
@@ -558,6 +585,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
   }, [entries.length, panelOpen, pageOpen])
 
   const current = snapshot?.step
+  const at = Math.min(index, steps.length - 1)
   const check = snapshot?.status === 'check' ? current?.check : null
   // How much of the board the check card hides, from its top to the board's
   // bottom: the board keeps what was just written (a plot and its sliders,
@@ -692,7 +720,11 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
               onTakeBack={countsFor?.courseId ? takeBackCheck : undefined} takenBack={takenChecks.includes(check.id)} comesBack={lesson && !current?.aside} />
           </div> : null}
         </div>
-        {captions && caption ? <Askable from="caption" around={240} className="aha-caption"><Inline text={caption} /></Askable> : <div className="aha-caption" />}
+        <div className="aha-captionRow">
+          {/* The last step's stay once all is said: it may ask for something. */}
+          {methodsAt.has(steps[at]?.id) ? <span className="aha-methodTags">{tagsOf(at)}</span> : null}
+          {captions && caption ? <Askable from="caption" around={240} className="aha-caption"><Inline text={caption} /></Askable> : <div className="aha-caption" />}
+        </div>
         <ErrorLine error={error} style={{ textAlign: 'center' }} />
         {challenge ? <form className="aha-challengeBox" onSubmit={sendChallenge}>
           <b>{challenge.index === index ? t('challengeTitle') : t('challengeTitleStep', { n: challenge.index + 1, text: opening(steps[challenge.index]?.say) })}</b>
@@ -770,7 +802,7 @@ export function Classroom({ scope, title, crumb, steps: initialSteps = [], strea
                 {entry.pending ? <Spinner /> : null}
               </TranscriptLine>
               {entry.kind === 'say' && entry.stepIndex >= 0 && !writingAside ? <button type="button" className="aha-lineFlag" title={t('challenge')} aria-label={t('challengeStep', { n: entry.stepIndex + 1 })} onClick={() => openChallenge(entry.stepIndex)}>{t('challengeLine')}</button> : null}
-              <LinePages entry={entry} linked={Boolean(pages.links.scope)} />
+              <LinePages entry={entry} linked={Boolean(pages.links.scope)}>{entry.kind === 'say' && methodsAt.get(entry.key) && !methodsAt.get(entry.key).on ? tagsOf(entry.stepIndex) : null}</LinePages>
             </div>)}
           </div>
         </>}
@@ -832,13 +864,14 @@ function TranscriptLine({ kind, current, onSeek, children }) {
 }
 
 // The pages a line of the transcript is about: the one a question was asked
-// at, and those the teacher named. The line itself is clicked to go back to
-// it, so they stand under it.
-function LinePages({ entry, linked }) {
+// at, and those the teacher named; children: the methods it goes by. The line
+// itself is clicked to go back to it, so they stand under it.
+function LinePages({ entry, linked, children }) {
   const { t } = useApp()
   const named = linked ? [...new Map((namedParts(entry.text) ?? []).filter(part => part.name).map(part => [part.name, part.text])).entries()] : []
-  if (!entry.page && !named.length) return null
+  if (!entry.page && !named.length && !children) return null
   return <span className="aha-linePages">
+    {children}
     {entry.page ? <PageLink target={{ materialId: entry.page.materialId, place: entry.page.place }} title={t('pageOpen')}>📖 {placeWords(t, entry.page)}</PageLink> : null}
     {named.map(([name, text]) => <PageLink key={name} target={{ name }} title={t('pageOpen')}>📖 {text}</PageLink>)}
   </span>

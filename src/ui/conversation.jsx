@@ -6,6 +6,7 @@ import { Classroom } from './Classroom.jsx'
 import { openMainScreen, useAppValue } from './context.js'
 import { AppContext, useApp } from './hooks.js'
 import { ItemCard, SlipLine } from './ItemCard.jsx'
+import { MethodsProvider } from './MethodCard.jsx'
 import { isAnswered, isBegun, lastSlip, quizReport, takenBackResults } from './item-check.js'
 import { sessionStats } from './practice.js'
 import { errorText, Spinner } from './components.jsx'
@@ -19,7 +20,7 @@ export function BoardTab({ useTabInfo, rpc, t, language, dsh }) {
   return <AppContext.Provider value={value}>
     <div className="aha aha-boardTab" data-text={textSize} style={{ height: '100%', overflow: 'auto', padding: '10px 12px' }}>
       {params?.threadId ? <ErrorBoundary key={`${params.threadId}:${tab.navigation.revision ?? 0}`} fallback={({ error, retry }) => <CrashNotice t={t} error={error} place="tab" onRetry={retry} />}>
-        <AskProvider><ThreadBoard threadId={params.threadId} jobId={params.jobId} /></AskProvider>
+        <AskProvider><MethodsProvider><ThreadBoard threadId={params.threadId} jobId={params.jobId} /></MethodsProvider></AskProvider>
       </ErrorBoundary> : <p className="aha-hint">{t('openBoard')}</p>}
     </div>
   </AppContext.Provider>
@@ -39,7 +40,7 @@ function ThreadBoard({ threadId, jobId }) {
       try {
         const { item } = await api.call('items/get', { kind: 'assist', id: threadId })
         const turn = item.turns.at(-1)
-        if (live) setState({ stream: null, steps: turn?.board?.steps ?? [], title: item.title, language: item.language, turn: item.turns.length - 1 })
+        if (live) setState({ stream: null, steps: turn?.board?.steps ?? [], title: item.title, about: { question: turn?.request ?? '' }, language: item.language, turn: item.turns.length - 1 })
       } catch (error) {
         if (live) setState({ error })
       }
@@ -49,7 +50,7 @@ function ThreadBoard({ threadId, jobId }) {
   }, [threadId, jobId])
   if (!state) return <Spinner label={t('loading')} />
   if (state.error) return <p className="aha-error">{errorText(t, state.error)}</p>
-  return <Classroom scope={{ kind: 'thread', id: threadId, turn: state.turn ?? 0 }} title={state.title || t('boardSession')} steps={state.steps} stream={state.stream} language={state.language} recordChecks={false} tour={false} talkKey={false} />
+  return <Classroom scope={{ kind: 'thread', id: threadId, turn: state.turn ?? 0 }} title={state.title || t('boardSession')} steps={state.steps} stream={state.stream} language={state.language} about={state.about} recordChecks={false} tour={false} talkKey={false} />
 }
 
 // ── tool cards in the conversation ──────────────────────────────────────────

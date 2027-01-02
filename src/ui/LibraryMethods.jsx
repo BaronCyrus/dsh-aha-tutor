@@ -1,93 +1,24 @@
 // The library's third page: the learner's own methods (core/methods.js),
 // distilled from what they pick, looked over before any is kept, written and
-// changed by hand, switched off, and taken along as Skill files.
+// changed by hand or by a question (MethodCard.jsx), switched off, and taken
+// along as Skill files.
 
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 
-import { METHOD_LIMITS, METHOD_LISTS, methodDiff } from '../core/methods.js'
+import { METHOD_LIMITS } from '../core/methods.js'
 import { ownSubjects } from '../core/subjects.js'
 import { downloadBlob } from './api.js'
 import { Askable } from './ask-about.jsx'
-import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Modal, Spinner, useMaterialTitles } from './components.jsx'
+import { Confirm, Empty, ErrorLine, JobProgress, MaterialPicker, Spinner, useMaterialTitles } from './components.jsx'
 import { SubjectTag } from './Filing.jsx'
 import { useApp, useJob, usePersistentState } from './hooks.js'
-import { RichText } from './markdown.jsx'
+import { MethodBody, MethodChanges, MethodForm, MethodSources } from './MethodParts.jsx'
+import { MethodsContext, methodsChanged, useMethodsChanged } from './methods.jsx'
 import { skillArchive } from './skill-file.js'
 import { SubjectBar } from './SubjectBar.jsx'
 import { ANY, inSubject, knownGroup, NONE, subjectGroups, subjectName } from './subjects.js'
 
-const LIST_LABELS = { steps: 'methodSteps', phrases: 'methodPhrases', pitfalls: 'methodPitfalls' }
-
 const titled = (t, titles) => titles.slice(0, 3).map(name => t('courseQuoted', { name })).join(t('listJoin')) + (titles.length > 3 ? t('methodsEtc', { count: titles.length }) : '')
-
-// What a method says.
-function MethodBody({ method }) {
-  const { t } = useApp()
-  return <div className="aha-method">
-    {method.when ? <div className="aha-methodPart"><b>{t('methodWhen')}</b><RichText text={method.when} /></div> : null}
-    {method.steps.length ? <ol>{method.steps.map((step, index) => <li key={index}><RichText text={step} /></li>)}</ol> : null}
-    {method.phrases.length ? <div className="aha-methodPart"><b>{t('methodPhrases')}</b><span className="aha-row" style={{ gap: 4 }}>{method.phrases.map(phrase => <span key={phrase} className="aha-tag" data-clip title={phrase}>{phrase}</span>)}</span></div> : null}
-    {method.pitfalls.length ? <div className="aha-methodPart"><b>{t('methodPitfalls')}</b><ul>{method.pitfalls.map((entry, index) => <li key={index}><RichText text={entry} /></li>)}</ul></div> : null}
-  </div>
-}
-
-// What a distilling would change in a method the learner has.
-function MethodChanges({ before, after }) {
-  const { t } = useApp()
-  const diff = methodDiff(before, after)
-  const line = (key, kind, tag, words) => <li key={key} data-kind={kind}><span className="aha-diffTag">{t(tag)}</span><span className="aha-methodDiff">{words}</span></li>
-  return <ul className="aha-diff">
-    {diff.title ? line('title', 'renamed', 'diffRenamed', `${diff.title.from} → ${diff.title.to}`) : null}
-    {diff.when ? line('when', 'changed', 'diffChanged', `${t('methodWhen')}：${diff.when.to}`) : null}
-    {METHOD_LISTS.flatMap(field => [
-      ...diff[field].added.map((entry, index) => line(`${field}+${index}`, 'added', 'diffAdded', <><span className="aha-hint">{t(LIST_LABELS[field])}</span> {entry}</>)),
-      ...diff[field].removed.map((entry, index) => line(`${field}-${index}`, 'removed', 'diffRemoved', <><span className="aha-hint">{t(LIST_LABELS[field])}</span> {entry}</>)),
-      ...(diff[field].moved ? [line(`${field}~`, 'changed', 'diffMoved', t(LIST_LABELS[field]))] : []),
-    ])}
-  </ul>
-}
-
-const lines = value => value.split('\n').map(line => line.trim()).filter(Boolean)
-
-// A method in a form: a new one, one the learner has, or a suggestion.
-// onSave(method) resolves once it is kept; what refuses it is said here.
-function MethodForm({ title, method, own, onSave, onClose }) {
-  const { t } = useApp()
-  const [draft, setDraft] = useState(() => ({ title: method?.title ?? '', when: method?.when ?? '', subject: method?.subject ?? null, ...Object.fromEntries(METHOD_LISTS.map(field => [field, (method?.[field] ?? []).join('\n')])) }))
-  const [error, setError] = useState(null)
-  const [saving, setSaving] = useState(false)
-  const set = (field, value) => setDraft(current => ({ ...current, [field]: value }))
-  const ready = draft.title.trim() && (draft.steps.trim() || draft.phrases.trim())
-  async function save(event) {
-    event?.preventDefault()
-    if (!ready || saving) return
-    setSaving(true)
-    setError(null)
-    try {
-      await onSave({ ...draft, ...Object.fromEntries(METHOD_LISTS.map(field => [field, lines(draft[field])])) })
-    } catch (failure) {
-      setError(failure)
-      setSaving(false)
-    }
-  }
-  const list = (field, rows, placeholder) => <label className="aha-label"><span>{t(LIST_LABELS[field])} <span className="aha-hint">（{t('onePerLine')}）</span></span>
-    <textarea className="aha-textarea" rows={rows} value={draft[field]} placeholder={t(placeholder)} onChange={event => set(field, event.currentTarget.value)} />
-  </label>
-  return <Modal title={title} onClose={onClose} width={640} footer={<>
-    <button type="button" className="aha-btn" onClick={onClose}>{t('cancel')}</button>
-    <button type="button" className="aha-btn" data-kind="primary" disabled={!ready || saving} onClick={save}>{t('save')}</button>
-  </>}>
-    <form className="aha-col" onSubmit={save}>
-      <label className="aha-label">{t('methodTitle')}<input className="aha-input" autoFocus value={draft.title} maxLength={METHOD_LIMITS.title} placeholder={t('methodTitlePlaceholder')} onChange={event => set('title', event.currentTarget.value)} /></label>
-      <div className="aha-row" style={{ gap: 8 }}><span className="aha-hint">{t('methodSubject')}</span><SubjectTag item={{ filing: { subject: draft.subject } }} own={own} none={t('methodGeneral')} onSet={({ subject }) => set('subject', subject)} /></div>
-      <label className="aha-label">{t('methodWhen')}<input className="aha-input" value={draft.when} maxLength={METHOD_LIMITS.when} placeholder={t('methodWhenPlaceholder')} onChange={event => set('when', event.currentTarget.value)} /></label>
-      {list('steps', 5, 'methodStepsPlaceholder')}
-      {list('phrases', 3, 'methodPhrasesPlaceholder')}
-      {list('pitfalls', 2, 'methodPitfallsPlaceholder')}
-    </form>
-    <ErrorLine error={error} />
-  </Modal>
-}
 
 // What to distill from, and which questions the learner wants methods for.
 // chosen: materials picked before it opened.
@@ -129,7 +60,7 @@ function Distill({ chosen: given, onStart, onClose }) {
 
 // The outcome of a distilling, to be looked over: what is new, and what
 // would change in the methods the learner has.
-function Found({ found, onEdit, onKeep, onDrop, busy }) {
+function Found({ found, gone, onEdit, onKeep, onDrop, busy }) {
   const { t } = useApp()
   const [left, setLeft] = useState([])
   const [open, setOpen] = useState([])
@@ -149,6 +80,7 @@ function Found({ found, onEdit, onKeep, onDrop, busy }) {
         <div><button type="button" className="aha-textLink" aria-expanded={open.includes(item.key)} onClick={() => flip(open, setOpen, item.key)}>{t(open.includes(item.key) ? 'methodHideWhole' : 'methodShowWhole')}</button></div>
         {open.includes(item.key) ? <MethodBody method={item.method} /> : null}
       </> : <MethodBody method={item.method} />}
+      <MethodSources sources={item.sources} gone={gone} />
     </div>)}
     <div className="aha-row">
       <button type="button" className="aha-btn" data-kind="primary" disabled={!picked.length || busy} onClick={() => onKeep(picked.map(item => item.key))}>{t('methodKeep', { count: picked.length })}</button>
@@ -162,7 +94,8 @@ function Found({ found, onEdit, onKeep, onDrop, busy }) {
 // the learner came here for that.
 export function LibraryMethods({ state, own, distill = null }) {
   const { api, t, toast } = useApp()
-  const { methods = [], found = null } = state.value ?? {}
+  const { methods = [], found = null, gone = [] } = state.value ?? {}
+  const card = useContext(MethodsContext)
   const [saved, setSubject] = usePersistentState('library-methods-subject', ANY)
   const job = useJob()
   const [starting, setStarting] = useState(distill)
@@ -195,6 +128,8 @@ export function LibraryMethods({ state, own, distill = null }) {
   const running = state.value?.job?.id
   useEffect(() => { if (running && !job.running) run(null, state.value.job) }, [running])
 
+  // Changed here or on the card, the page shows it as it is now.
+  useMethodsChanged(state.reload)
   async function act(endpoint, payload, done) {
     setError(null)
     setBusy(true)
@@ -205,14 +140,14 @@ export function LibraryMethods({ state, own, distill = null }) {
       setError(failure)
     } finally {
       setBusy(false)
-      state.reload()
+      methodsChanged(api)
     }
   }
   const save = async method => {
     if (editing.key) state.setValue({ ...state.value, ...await api.call('method/found-edit', { key: editing.key, method }) })
     else await api.call('method/save', { ...(editing.id ? { id: editing.id } : {}), method })
     setEditing(null)
-    state.reload()
+    methodsChanged(api)
   }
   const kept = ({ added, changed }) => toast(t('methodKept', { what: [added ? t('methodKeptAdded', { count: added }) : '', changed ? t('methodKeptChanged', { count: changed }) : ''].filter(Boolean).join(t('listJoin')) }))
   function takeAlong() {
@@ -235,7 +170,7 @@ export function LibraryMethods({ state, own, distill = null }) {
     {job.running ? <section className="aha-card"><JobProgress progress={progress} label={progress?.label === 'merging' ? t('methodMerging') : progress?.total > 2 ? t('methodReading', { done: progress.done, total: progress.total - 1 }) : t('methodReadingOne')} onCancel={() => { job.cancel(); state.reload() }} /></section> : null}
     {note ? <p className="aha-hint" role="status">{note}</p> : null}
     <ErrorLine error={error ?? state.error} reveal />
-    {found ? <Found key={found.at} found={found} busy={busy} onEdit={item => setEditing({ key: item.key, method: { ...item.method, subject: item.subject } })} onKeep={keys => act('method/found-apply', { keys }, kept)} onDrop={() => act('method/found-discard', {})} /> : null}
+    {found ? <Found key={found.at} found={found} gone={gone} busy={busy} onEdit={item => setEditing({ key: item.key, method: { ...item.method, subject: item.subject } })} onKeep={keys => act('method/found-apply', { keys }, kept)} onDrop={() => act('method/found-discard', {})} /> : null}
     <SubjectBar items={rows} view={subject} none={t('methodGeneralShort')} onChange={setSubject} />
     {shown.length ? <div className="aha-col">
       {shown.map(method => <div key={method.id} className="aha-card" data-off={method.on ? undefined : 'true'}>
@@ -245,11 +180,13 @@ export function LibraryMethods({ state, own, distill = null }) {
         </div>
         <div className="aha-row" style={{ gap: 6 }}>
           <SubjectTag item={method} own={mine} none={t('methodGeneral')} onSet={({ subject: next }) => act('method/save', { id: method.id, method: { ...method, subject: next } })} />
-          <span className="aha-hint">{method.sources.length ? t('methodFrom', { names: titled(t, method.sources.map(source => source.title)) }) : t('methodOwn')}</span>
+          <MethodSources sources={method.sources} gone={gone} />
         </div>
         <Askable from="method" title={method.title}><MethodBody method={method} /></Askable>
         <div className="aha-row" style={{ gap: 6 }}>
           <button type="button" className="aha-btn" data-size="sm" onClick={() => setEditing({ id: method.id, method })}>{t('methodEdit')}</button>
+          <button type="button" className="aha-btn" data-size="sm" title={t('methodTryHint')} onClick={() => card.open({ id: method.id, view: 'try' })}>{t('methodTryOne')}</button>
+          {method.past?.length ? <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => card.open({ id: method.id, view: 'history' })}>{t('methodHistory', { count: method.past.length })}</button> : null}
           <button type="button" className="aha-btn" data-size="sm" data-kind="ghost" onClick={() => setRemoving(method)}>{t('delete')}</button>
         </div>
       </div>)}

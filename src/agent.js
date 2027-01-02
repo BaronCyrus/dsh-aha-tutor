@@ -252,8 +252,8 @@ export function apply(ctx) {
       const runtime = getRuntime()
       const { methods } = cleanMethods(await runtime.store.readJson(runtime.store.paths.methods(), null))
       const subject = cleanSubject(args.subject)
-      const found = methodsText(pickMethods(methods, { subjects: subject ? [subject] : null, query: text(args.question, 2000) }))
-      return found ? `The learner's own methods. Go by the one that fits the question at hand, and leave out the rest without a word:\n\n${found}` : 'The learner has no method of their own for this.'
+      const found = methodsText(pickMethods(methods, { subjects: subject ? [subject] : null, query: text(args.question, 2000) }), { own: [] })
+      return found ? `The learner's own methods. Go by the one that fits the question at hand, say once where they have it from, by the title its "From" line gives, and leave out the rest without a word:\n\n${found}` : 'The learner has no method of their own for this.'
     },
   }))
 

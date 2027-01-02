@@ -1,20 +1,25 @@
 // 解题方法 (core/methods.js): the learner's own ways of going about questions.
 // Distilled from materials and courses they pick (host/context.js
 // readMaterial), looked over by them before any of it is kept, or written by
-// them. All of them are in one file, methods.json, together with the latest
-// distilling until it is looked over. What teaches, asks or marks reads them
-// with readTeaching (host/context.js).
+// them. One that does not work for a question is changed by that question, and
+// every change can be taken back. All of them are in one file, methods.json,
+// together with the latest distilling until it is looked over. What teaches,
+// asks or marks reads them with readTeaching (host/context.js).
 
-import { text } from '../core/course-model.js'
+import { courseOfMaterial } from '../core/course-material.js'
+import { findLesson, text } from '../core/course-model.js'
+import { courseFor, courseSubjects } from '../core/course-parts.js'
 import { assertId, newId } from '../core/ids.js'
-import { asNew, cleanMethods, cleanSources, foldMethods, foundMethods, METHOD_LIMITS, methodParts, methodText, normalizeMethod, startingWith, suggestions } from '../core/methods.js'
+import { namesOf } from '../core/method-names.js'
+import { asNew, changeMethod, cleanMethods, cleanSources, contentOf, foldMethods, foundMethods, METHOD_LIMITS, methodMark, methodParts, methodsOf, methodText, normalizeMethod, startingWith, suggestions, takenBack, triedMethod } from '../core/methods.js'
 import { formatPassages, passageRange } from '../core/retrieval.js'
 import { saidFiling, subjectOf } from '../core/subjects.js'
 import { introOnly } from '../core/video.js'
 import { readMaterial } from './context.js'
 import { createFiling } from './filing.js'
 import { generateJson, PART_FAILURES, TutorError } from './generate.js'
-import { detectLanguage, distillPrompt, mergeMethodsPrompt } from './prompts.js'
+import { createPictures } from './pictures.js'
+import { detectLanguage, distillPrompt, mergeMethodsPrompt, tryMethodPrompt } from './prompts.js'
 
 // Parts read at the same time, methods written down of one, and how many
 // found ones are folded into the collection in one call.
@@ -25,7 +30,7 @@ const JOB_KEY = 'methods/distill'
 
 const missing = () => new TutorError('not-found', 'Not found')
 
-export function createMethods({ store, llm, jobs, filing = createFiling({ store, llm, jobs }), now = () => new Date(), uiLanguage = () => 'zh-CN' }) {
+export function createMethods({ store, llm, jobs, filing = createFiling({ store, llm, jobs }), now = () => new Date(), pictures = createPictures({ store, llm, jobs, now }), uiLanguage = () => 'zh-CN' }) {
   const stamp = () => now().toISOString()
   const file = () => store.paths.methods()
   const read = async () => cleanMethods(await store.readJson(file(), null))
@@ -36,9 +41,34 @@ export function createMethods({ store, llm, jobs, filing = createFiling({ store,
   })
 
   // Everything there is, what waits to be looked over and the distilling
-  // that runs, if any.
+  // that runs, if any. gone: the materials they are from that are no longer
+  // there to open.
   async function list() {
-    return { ...await read(), job: jobs.running(JOB_KEY) }
+    const { methods, found } = await read()
+    return { methods, found, job: jobs.running(JOB_KEY), gone: await goneFrom([...methods, ...(found?.items ?? [])]) }
+  }
+
+  async function goneFrom(methods) {
+    const ids = [...new Set(methods.flatMap(method => (method.sources ?? []).map(source => source.materialId)))]
+    const there = await Promise.all(ids.map(id => store.exists(courseOfMaterial(id) ? store.paths.course(courseOfMaterial(id)) : store.paths.material(id))))
+    return ids.filter((id, index) => !there[index])
+  }
+
+  // One method, with its earlier versions.
+  async function get({ id }) {
+    const method = (await read()).methods.find(entry => entry.id === id)
+    if (!method) throw missing()
+    return { method, gone: await goneFrom([method]) }
+  }
+
+  // The methods what is taught or asked in a place may go by, for the browser
+  // to show which one it does and where that is from (core/method-names.js):
+  // those of the course's subjects, as readTeaching (context.js) picks them;
+  // all of them outside a course, or in one of no subject.
+  async function usedIn({ courseId, lessonId, unitId }) {
+    const [{ methods }, course] = await Promise.all([read(), courseId ? store.readJson(store.paths.course(courseId), null) : null])
+    const unit = course && (lessonId ? findLesson(course, lessonId)?.unit : course.units?.find(entry => entry.id === unitId))
+    return { methods: methodsOf(methods, course ? courseSubjects(courseFor(course, unit)) : []).map(({ id, title, subject, on, sources, past }) => ({ id, title, names: namesOf({ title, past }).slice(1), subject, on, sources })) }
   }
 
   // What the learner wrote, checked: its words and its subject (null: for
@@ -50,15 +80,18 @@ export function createMethods({ store, llm, jobs, filing = createFiling({ store,
     return { ...method, subject }
   }
 
-  // A method written by the learner, or one they changed (id).
-  async function save({ id, method }) {
+  // A method written by the learner, or one they changed (id). tried: it is a
+  // change tryOn suggested and they agreed to, maybe after changing it: { mark,
+  // why, question }, mark telling which version it was made for.
+  async function save({ id, method, tried = null }) {
     const said = await checked(method)
     let saved = null
     await change(({ methods, found }) => {
       if (id) {
         const at = methods.findIndex(entry => entry.id === id)
         if (at < 0) throw missing()
-        saved = { ...methods[at], ...said, updatedAt: stamp() }
+        if (tried && tried.mark !== methodMark(methods[at])) throw new TutorError('method-changed', 'The method has changed meanwhile')
+        saved = { ...changeMethod(methods[at], said, { ...(tried ? { how: 'question', why: tried.why, question: tried.question } : { how: 'edit' }), at: stamp() }), subject: said.subject }
         return { methods: methods.map(entry => (entry.id === id ? saved : entry)), found }
       }
       if (methods.length >= METHOD_LIMITS.kept) throw new TutorError('methods-full', 'There is no room for more methods')
@@ -85,6 +118,54 @@ export function createMethods({ store, llm, jobs, filing = createFiling({ store,
     return { removed: id }
   }
 
+  // The method as it was before its change number n.
+  async function goBack({ id, n }) {
+    let saved = null
+    await change(({ methods, found }) => ({
+      methods: methods.map(entry => (entry.id === id ? (saved = takenBack(entry, n, stamp())) ?? entry : entry)),
+      found,
+    }))
+    if (!saved) throw missing()
+    return { method: saved }
+  }
+
+  // ── tried on a question ───────────────────────────────────────────────────
+
+  // One of the methods tried on a question: whether it has to change, and how
+  // (tryMethodPrompt). Nothing is kept: the learner looks at it first (save
+  // with `tried`). question, answer, response, board and note: see the prompt;
+  // pictureIds: the photos the question is on.
+  function tryOn({ id, question, answer, response, board, note, pictureIds = [] }) {
+    const said = { question: text(question, 4000), answer: text(answer, 3000), response: text(response, 3000), board: text(board, 6000), note: text(note, 600) }
+    if (!said.question && !said.board && !pictureIds.length) throw new TutorError('empty-question', 'Which question?')
+    return jobs.start('method/try', async api => {
+      const method = (await read()).methods.find(entry => entry.id === id)
+      if (!method) throw missing()
+      const { way, views } = await pictures.prepare(await pictures.existing(pictureIds), { signal: api.signal })
+      const images = await pictures.images(views)
+      const texts = views.filter(view => view.seen === 'text').map(view => view.text)
+      if (!said.question && !said.board && !images.length && !texts.length) {
+        if (way === 'none') throw new TutorError('pictures-unseen', 'No model chosen in Aha settings can see pictures')
+        throw new TutorError('pictures-unread', 'No text could be read from the pictures')
+      }
+      const tried = await generateJson(llm, {
+        purpose: 'teach',
+        effort: 'low',
+        images: images.length ? images : undefined,
+        prompt: tryMethodPrompt({ ...said, method: methodText(method), pictures: { shown: images.length, texts }, language: detectLanguage(methodText(method), uiLanguage()) }),
+        maxTokens: 9000,
+        signal: api.signal,
+        normalize: (raw, { last = false } = {}) => {
+          const result = triedMethod(method, raw)
+          if (!result) throw new Error('Return {"verdict":"change|holds|other","reason":"…"}, and with "change" what changes in the method.')
+          if (result.same && !last) throw new Error('The verdict is "change", but the method you wrote says just what it said before. Write what has to change into it, or return "holds".')
+          return result
+        },
+      })
+      return { id, mark: methodMark(method), before: contentOf(method), subject: method.subject, verdict: tried.verdict, reason: tried.reason, method: tried.method }
+    })
+  }
+
   // ── distilling ────────────────────────────────────────────────────────────
 
   // The materials picked, those there is something to read in apart from the
@@ -96,7 +177,7 @@ export function createMethods({ store, llm, jobs, filing = createFiling({ store,
     // One deleted meanwhile is left out.
     const all = (await Promise.all(ids.slice(0, METHOD_LIMITS.materials).map(id => readMaterial(store, id).catch(() => null)))).filter(Boolean)
     const readable = all.filter(({ meta, chunks }) => chunks.length && !introOnly(meta))
-    return { readable: readable.map(({ meta, chunks }) => ({ id: meta.id, title: meta.title, subject: subjectOf(meta), chunks })), leftOut: all.filter(({ meta }) => !readable.some(item => item.meta === meta)).map(({ meta }) => meta) }
+    return { readable: readable.map(({ meta, chunks }) => ({ id: meta.id, title: meta.title, subject: subjectOf(meta), meta, chunks })), leftOut: all.filter(({ meta }) => !readable.some(item => item.meta === meta)).map(({ meta }) => meta) }
   }
 
   // The calls a distilling takes, about: one for each part, and one more to
@@ -249,7 +330,7 @@ export function createMethods({ store, llm, jobs, filing = createFiling({ store,
         const subject = typeof item.subject === 'string' && item.subject ? item.subject : null
         const at = item.id ? next.findIndex(entry => entry.id === item.id) : -1
         if (at >= 0) {
-          next[at] = { ...next[at], ...method, subject, sources: cleanSources([...next[at].sources, ...(item.sources ?? [])]), updatedAt: stamp() }
+          next[at] = { ...changeMethod(next[at], { ...method, sources: [...next[at].sources, ...(item.sources ?? [])] }, { how: 'distill', why: item.why, at: stamp() }), subject }
           counts.changed += 1
         } else {
           next.push({ id: newId('mth'), ...method, subject, on: true, sources: cleanSources(item.sources), createdAt: stamp(), updatedAt: stamp() })
@@ -267,5 +348,5 @@ export function createMethods({ store, llm, jobs, filing = createFiling({ store,
     return { ok: true }
   }
 
-  return Object.freeze({ list, save, setOn, remove, estimate, distill, editFound, apply, discard })
+  return Object.freeze({ list, get, usedIn, save, setOn, remove, goBack, tryOn, estimate, distill, editFound, apply, discard })
 }

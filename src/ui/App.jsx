@@ -6,6 +6,7 @@ import { UpdatedNotice } from './components.jsx'
 import { forgetRoute, ROUTE_EVENT, useAppValue, useRoute } from './context.js'
 import { AppContext, usePersistentState } from './hooks.js'
 import { Icon } from './icons.jsx'
+import { MethodsProvider } from './MethodCard.jsx'
 import { FOLDING_SCREENS, foldNav, NAV_NARROW, navState, tipPlace } from './nav.js'
 import { PagesProvider } from './PageLayer.jsx'
 import { AboutScreen } from './screens/About.jsx'
@@ -143,11 +144,13 @@ function Page({ rpc, t, language, dsh }) {
         {value.updatedTo && route.screen !== 'lesson' ? <UpdatedNotice className="aha-updated" version={value.updatedTo} /> : null}
         <main className="aha-main">
           <ErrorBoundary resetKey={route} onError={crashed} fallback={({ error }) => <CrashNotice t={t} error={error} onRetry={() => setRoute(current => ({ ...current }))} onHome={() => open('home')} />}>
-            <AskProvider scope={askedIn(route)} screen={route}>
-              <PagesProvider scope={pagesOf(route)} screen={route}>
-                <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
-              </PagesProvider>
-            </AskProvider>
+            <MethodsProvider screen={route}>
+              <AskProvider scope={askedIn(route)} screen={route}>
+                <PagesProvider scope={pagesOf(route)} screen={route}>
+                  <Screen key={`${route.screen}:${JSON.stringify(route.params)}`} {...route.params} />
+                </PagesProvider>
+              </AskProvider>
+            </MethodsProvider>
           </ErrorBoundary>
         </main>
       </div>

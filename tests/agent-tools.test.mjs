@@ -161,7 +161,7 @@ test('a conversation is told how the learner wants to be taught and what they ha
     assert.ok(second.text.startsWith(TOOL_GUIDE))
     assert.match(second.text, /<teaching_style>\n先给结论\n<\/teaching_style>[\s\S]*look it up with aha_methods before you answer[\s\S]*- 历史四步法 \(history\): 历史四步法的题\n- 政治主体法 \(politics\): 政治主体法的题$/u)
     const look = args => tools.get('aha_methods').execute(args)
-    assert.match(await look({ subject: '历史', question: '分封制' }), /Go by the one that fits[\s\S]*\[1\] 历史四步法\nFor: 历史四步法的题\nSteps: \(1\) 审题$/u)
+    assert.match(await look({ subject: '历史', question: '分封制' }), /Go by the one that fits[\s\S]*\[1\] 历史四步法\nFrom: they wrote it themselves\nFor: 历史四步法的题\nSteps: \(1\) 审题$/u)
     assert.match(await look({}), /\[1\] 历史四步法[\s\S]*\[2\] 政治主体法/u)
     assert.match(await look({ subject: '数学' }), /no method of their own/u)
     files['methods.json'] = new Error('EACCES')

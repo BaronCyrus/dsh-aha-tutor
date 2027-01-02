@@ -38,6 +38,7 @@ import { createStudio } from './host/studio.js'
 import { createPaperShelf } from './host/test-paper-shelf.js'
 import { createTestPapers } from './host/test-papers.js'
 import { createTts } from './host/tts.js'
+import { createUpgrades } from './host/upgrade.js'
 
 export const name = 'aha-tutor'
 export const inject = ['llm']
@@ -72,6 +73,7 @@ export function apply(ctx) {
   const merger = createMerger({ store, llm, jobs, courses, learner, pictures })
   const papers = createPapers({ store })
   const shelf = createPaperShelf({ store })
+  const upgrades = createUpgrades({ store, llm, jobs, courses, research, learner, pictures, testPapers: shelf })
   const lessons = createLessons({ store, llm, jobs, courses, learner, mistakes, pictures, papers, testPapers: shelf, uiLanguage: () => uiLanguage })
   const testPapers = createTestPapers({ store, llm, jobs, shelf, courses, filing, mistakes, uiLanguage: () => uiLanguage })
   exams = createExams({ store, llm, jobs, courses, lessons, pictures, research, mistakes, papers, uiLanguage: () => uiLanguage })
@@ -102,7 +104,7 @@ export function apply(ctx) {
   }
 
   const routes = {
-    ...createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter, testPapers }),
+    ...createRoutes({ courses, merger, upgrades, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts: { speak }, plugin, info, speechInput, exams, exporter, testPapers }),
     'app/info': payload => info(payload),
     'samples/list': () => samples.list(),
     'samples/import': payload => samples.importSample({ id: payload.id }),

@@ -162,6 +162,28 @@ test('a part goes on with its course once that was joined with another one', asy
   assert.deepEqual([meta.courseTitle, meta.taught, chunks.map(chunk => chunk.section)], [MATH.title, 1, ['复合函数求导']])
 })
 
+test('a course and a part of it go on with the 进阶版 once the course is archived, and not before', async t => {
+  const { store, teach, pick } = await setup(t)
+  const [whole, cut] = await pick([MATH], [MATH, ['unt_rules001']])
+  const advanced = { ...MATH, id: 'crs_advanced01', title: '函数与导数（考研）', units: [...MATH.units, unit('series01', '级数', ['级数', lesson('series001', '幂级数', ['幂级数'])])], origin: { kind: 'advanced', from: { id: MATH.id, title: MATH.title, emoji: '' } } }
+  await store.writeJson(store.paths.course(advanced.id), advanced)
+  await teach(advanced, 'les_chain001', '复合函数求导', '从外往里。')
+  await teach(advanced, 'les_series001', '幂级数', '先求收敛域。')
+  const sections = async () => (await readMaterials(store, [whole.id, cut.id])).map(({ meta, chunks }) => [meta.courseTitle ?? meta.title, chunks.map(chunk => chunk.section)])
+  await store.updateJson(store.paths.course(MATH.id), null, course => ({ ...course, continuedIn: advanced.id }))
+  assert.deepEqual(await sections(), [[MATH.title, []], [MATH.title, []]], 'kept in the list, it is what was taught in it')
+  await store.updateJson(store.paths.course(MATH.id), null, course => ({ ...course, archived: true }))
+  assert.deepEqual(await sections(), [[MATH.title, ['复合函数求导', '幂级数']], [MATH.title, ['复合函数求导']]])
+  // The 进阶版 joined with another course: what it has got since goes along, what the other one has does not.
+  const joined = { ...GEO, id: 'crs_joined0001', units: [...advanced.units, ...GEO.units], parts: [{ courseId: advanced.id, title: advanced.title, materialIds: [], units: advanced.units.map(({ id }) => id) }, { courseId: GEO.id, title: GEO.title, materialIds: [], units: GEO.units.map(({ id }) => id) }] }
+  await store.writeJson(store.paths.course(joined.id), joined)
+  await store.updateJson(store.paths.course(advanced.id), null, course => ({ ...course, archived: true, mergedInto: joined.id }))
+  await teach(joined, 'les_deriv001', '导数的定义', '取极限。')
+  await teach(joined, 'les_series001', '幂级数', '先求收敛域。')
+  await teach(joined, 'les_spread01', '人口的分布', '沿海多。')
+  assert.deepEqual(await sections(), [[MATH.title, ['导数的定义', '幂级数']], [MATH.title, []]])
+})
+
 test('a course designed from it is told what is known and what is to be taught here', async t => {
   const { store, teach, pick } = await setup(t)
   await teach(MATH, 'les_rate0001', '平均变化率', '先看两点连线的斜率。')

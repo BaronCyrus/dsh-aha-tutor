@@ -6,7 +6,7 @@ import { materialRoom } from '../../core/course-parts.js'
 import { courseProgress, LESSON_DEPTHS, LIMITS, outlineOverflow } from '../../core/course-model.js'
 import { insertInBook } from '../../core/coverage.js'
 import { BlueprintMap } from '../BlueprintMap.jsx'
-import { Confirm, DraftMenu, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, RowTools, SourceList, Spinner, useMaterialTitles } from '../components.jsx'
+import { Confirm, DraftMenu, ErrorLine, errorText, JobProgress, LessonSources, MaterialPicker, ResearchNote, RowTools, Spinner, useMaterialTitles } from '../components.jsx'
 import { CourseTime } from '../CourseTime.jsx'
 import { useApp, useJob, useLoad, useOnce } from '../hooks.js'
 import { outlineTree } from '../mindmap.js'
@@ -183,16 +183,6 @@ function Intake({ course, intake, job, starting, onDone }) {
   </div>
 }
 
-// What the web search before the questions found, or why there was none.
-function ResearchNote({ research }) {
-  const { t } = useApp()
-  if (research.skipped) return <p className="aha-hint">{t('researchSkipped', { reason: t(`researchSkipped_${research.skipped}`) })}</p>
-  return <details className="aha-sources">
-    <summary>{t('researchFound', { count: research.sources.length })}</summary>
-    <SourceList sources={research.sources} />
-  </details>
-}
-
 // While the blueprint is written: what the teacher is doing, and the outline
 // growing as a mind map that follows what is written last. A 系统课 (system)
 // reads syllabi first and plans its units only: the skeleton page follows.
@@ -332,8 +322,10 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
   // In a 系统课, lessons that build on what nothing before them taught.
   const gaps = useMemo(() => (isSystemCourse(course) ? prerequisiteGaps({ ...course, units }) : {}), [course, units])
   const stats = useMemo(() => courseProgress({ units }, progress), [units, progress])
-  // A change the teacher proposed waits for the learner.
+  // A change the teacher proposed waits for the learner; one for a new goal is
+  // looked over on a page of its own (Upgrade.jsx).
   const waiting = Boolean(proposal?.blueprint?.units)
+  const upgrading = waiting && Boolean(proposal.upgrade)
   const status = lesson => progress?.lessons?.[lesson.id]?.status ?? 'new'
   const begun = useMemo(() => units.some(unit => unit.lectures.some(lecture => lecture.lessons.some(lesson => status(lesson) !== 'new'))), [units, progress])
   // A lesson that has been started (or already has a board) has something to lose.
@@ -536,6 +528,11 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
     navigate('course', { courseId: course.id })
   }
 
+  async function toUpgrade() {
+    if (dirty && !(await save())) return
+    navigate('upgrade', { courseId: course.id })
+  }
+
   if (job.running) {
     const label = job.progress?.label === 'practice' || job.progress?.label === 'projects'
       ? t('confirming', { done: job.progress.done, total: job.progress.total })
@@ -571,20 +568,24 @@ function Blueprint({ course, proposal, progress, boards, job, onChange, adding: 
       <div className="aha-row">
         {dirty ? <button type="button" className="aha-btn" disabled={saving || locked || Boolean(over)} onClick={save}>{t('saveEdits')}</button> : null}
         {ready
-          ? <button type="button" className="aha-btn" data-kind="primary" disabled={saving || locked || (dirty && Boolean(over))} onClick={backToCourse}>{dirty ? t('saveAndBack') : t('backToCourse')}</button>
+          ? <button type="button" className="aha-btn" data-kind={upgrading ? undefined : 'primary'} disabled={saving || (locked && !upgrading) || (dirty && Boolean(over))} onClick={backToCourse}>{dirty ? t('saveAndBack') : t('backToCourse')}</button>
           : <button type="button" className="aha-btn" data-kind="primary" disabled={locked || Boolean(over)} onClick={confirm}>{t('confirmCourse')}</button>}
         <DraftMenu course={course} />
       </div>
     </div>
     {course.summary ? <p>{course.summary}</p> : null}
 
-    {waiting ? <OutlineChange course={course} proposal={proposal} progress={progress} boards={boards} onApply={() => settle('course/proposal-apply', t('proposalApplied'))} onDiscard={() => settle('course/proposal-discard')} /> : <>
+    {upgrading ? <section className="aha-card aha-nextStep">
+      <span style={{ flex: 1, minWidth: 200 }}>{t('upWaits')}</span>
+      <button type="button" className="aha-btn" data-kind="primary" onClick={() => navigate('upgrade', { courseId: course.id })}>{t('upOpen')}</button>
+    </section> : waiting ? <OutlineChange course={course} proposal={proposal} progress={progress} boards={boards} onApply={() => settle('course/proposal-apply', t('proposalApplied'))} onDiscard={() => settle('course/proposal-discard')} /> : <>
       <p className="aha-hint">{t('blueprintHint')}{begun ? `${t('sentenceJoin')}${t('reviseLearnedHint')}` : ''}</p>
       <form className="aha-row" onSubmit={revise}>
         <input className="aha-input" style={{ flex: '1 1 260px', width: 'auto' }} value={instruction} placeholder={t('revisePlaceholder')} onChange={event => setInstruction(event.currentTarget.value)} aria-label={t('reviseLabel')} />
         <button type="submit" className="aha-btn" disabled={!instruction.trim() || locked}>{t('revise')}</button>
         {ready ? <button type="button" className="aha-btn" disabled={locked} onClick={() => revise(null, t('extendInstruction'))}>{t('extendCourse')}</button> : null}
         <button type="button" className="aha-btn" disabled={locked} aria-expanded={adding} onClick={() => setAdding(value => !value)}>{t('addMaterials')}</button>
+        {ready && !course.archived ? <button type="button" className="aha-btn" disabled={locked || saving} title={t('upHint')} onClick={toUpgrade}>{t('upTitle')}</button> : null}
         {course.origin?.kind === 'merged' ? <button type="button" className="aha-btn" disabled={locked} title={t('mergeTidyHint')} onClick={tidy}>{t('mergeTidy')}</button> : null}
       </form>
       {adding ? <AddMaterials course={course} job={job} onClose={() => setAdding(false)} onDone={() => { setAdding(false); onChange() }} /> : null}

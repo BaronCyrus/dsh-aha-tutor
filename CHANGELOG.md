@@ -2,6 +2,25 @@
 
 All notable changes to this plugin are recorded here. Versions follow [SemVer](https://semver.org/); GitHub Release notes for each version live in `docs/releases/`.
 
+## Unreleased
+
+### Added
+
+- **按新目标升级** (Upgrade to a new goal), in a course's **⋯** menu, on its outline page and, once all of it is learned, as a next step. The learner writes a higher goal for a course they have taken, with a day and a syllabus, past papers or another textbook if they like. The tutor looks the goal up on the web and lists what it demands beside what the course has taught: what they know, what they learned but not well or not deep enough, and what is still to learn, each with the lessons on it and where it is from. How well they know it is worked out from their answers, not by the model; they can say otherwise, and up to eight questions, each solved again before it is asked, settle what the record leaves open without counting for anything else.
+- The plan made from that says which lesson sees to each demand before it shows what changes in the outline: lessons learned stay as they are, what has to go deeper gets new lessons after them. Short of time, **只留最要紧的** plans what fits and names what it leaves out. A day that is an exam goes onto the study plan.
+- The plan is applied to the course itself, which **退回升级前** takes back, or to a **进阶版** (advanced version): a course of its own with a copy of the learner's progress, mistakes, flashcards, questions, boards and all else, while the original stays as it was, archived unless they keep it. **回到原课** leads back to it.
+- A course and its advanced version, both being taken, are planned and reviewed once: an idea both have comes up in the later one only, and what the original's own exam asks for waits there until that exam.
+
+### Changed
+
+- A course used as a material goes on with its advanced version once it is archived, as it did with the course it was joined into.
+- With a course taken again beside the one it was joined into, the plan and the reviews no longer have its lessons twice.
+
+### Fixed
+
+- After a lesson that was added among learned ones, to go deeper than they do, the next lesson offered, and the one prepared in advance, is the next still to be learned instead of one learned long ago; and the teacher knows that the lessons after it were taught, and no longer announces them.
+- In a narrow window, the **⋯** menu of a course that is finished opened beyond the edge of the page.
+
 ## 2.7.0 - 2027-01-02
 
 ### Added

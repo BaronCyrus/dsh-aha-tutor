@@ -4,9 +4,10 @@
 // from its materials, in its language and at its level.
 //
 // A part: { courseId, title, emoji, goal, summary, level, language, scope?,
-// assumed?, brought?, subject?, style?, materialIds, units: [unit ids] };
-// brought: it was imported, with its boards; style: how the learner asked for
-// it to be taught.
+// assumed?, brought?, subject?, style?, upgraded?, materialIds, units: [unit
+// ids] }; brought: it was imported, with its boards; style: how the learner
+// asked for it to be taught; upgraded: { goal, was }, when it was taken on to
+// a new goal after it was designed (upgrade.js).
 
 import { subjectOf, titleSubject } from './subjects.js'
 
@@ -14,8 +15,12 @@ export function partOf(course, unitId) {
   return course?.parts?.find(part => part.units.includes(unitId)) ?? null
 }
 
+// Whether a course was imported, and its boards with it: itself, or the one it
+// is a 进阶版 of (upgrade.js).
+const cameWhole = course => course?.origin?.kind === 'pack' || course?.origin?.brought === true
+
 // Whether a unit came with an imported course, and its boards with it.
-export const isBrought = (course, unit) => course?.origin?.kind === 'pack' || partOf(course, unit.id)?.brought === true
+export const isBrought = (course, unit) => cameWhole(course) || partOf(course, unit.id)?.brought === true
 
 // A course as one of its units is written from it: a merged one with what the
 // part the unit is in was designed with. The units stay all of them, so that
@@ -38,6 +43,7 @@ export function courseFor(course, unit) {
     language: part.language,
     scope: part.scope,
     assumed: part.assumed,
+    upgraded: part.upgraded,
     materialIds: [...new Set([...own, ...part.materialIds, ...since])],
     // Beside the merged course's own (see courseSubjects, styleFor).
     partSubject: part.subject ?? titleSubject(part.title),
@@ -88,9 +94,10 @@ export function partsOf(course) {
     level: course.level ?? '',
     language: course.language,
     ...(course.scope === 'system' ? { scope: 'system', assumed: course.assumed ?? [] } : {}),
-    ...(course.origin?.kind === 'pack' ? { brought: true } : {}),
+    ...(cameWhole(course) ? { brought: true } : {}),
     ...(subjectOf(course) ? { subject: subjectOf(course) } : {}),
     ...(course.settings?.style ? { style: course.settings.style } : {}),
+    ...(course.upgraded ? { upgraded: { goal: course.upgraded.goal, was: course.upgraded.was } } : {}),
     materialIds: course.materialIds ?? [],
   }
   const parts = (course.parts ?? []).map(part => ({ ...part, units: part.units.filter(id => units.includes(id)) })).filter(part => part.units.length)

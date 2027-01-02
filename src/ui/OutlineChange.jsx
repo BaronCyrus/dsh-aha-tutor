@@ -19,10 +19,13 @@ const WEAK_SHOWN = 5
 const placesOf = outline => new Map(flattenLessons(outline).map(({ unit, lesson }) => [lesson.id, { n: outline.units.indexOf(unit) + 1, unit: unit.title, title: lesson.title }]))
 
 // proposal: as course/get gives it, with `learned`. boards: the ids of the
-// lessons that have a board.
-export function OutlineChange({ course, proposal, progress, boards = [], onApply, onDiscard }) {
+// lessons that have a board. children: what there is to do about it, for an
+// upgrade (screens/Upgrade.jsx), in place of applying or dropping it here; the
+// goal and the time it is for are said above it there.
+export function OutlineChange({ course, proposal, progress, boards = [], onApply, onDiscard, children }) {
   const { t } = useApp()
   const next = proposal.blueprint
+  const upgrade = proposal.upgrade ?? null
   const diff = useMemo(() => blueprintDiff(course, next), [course, next])
   const [before, after] = useMemo(() => [placesOf(course), placesOf(next)], [course, next])
   const learned = new Set(proposal.learned?.lessons)
@@ -61,7 +64,7 @@ export function OutlineChange({ course, proposal, progress, boards = [], onApply
       ...diff.renamed.map(entry => line(entry, 'renamed', `${entry.from} → ${entry.to}`, where(after.get(entry.id)))),
       ...diff.changed.map(entry => line(entry, 'changed', entry.title, entry.moved ? t('diffMovedTo', { unit: where(after.get(entry.id)) }) : where(after.get(entry.id)))),
     ] },
-    { key: 'removed', title: t('diffGroupRemoved', { count: removed.length }), rows: removed.map(entry => <li key={entry.id} data-kind="removed">
+    { key: 'removed', title: t(upgrade ? 'upGone' : 'diffGroupRemoved', { count: removed.length }), rows: removed.map(entry => <li key={entry.id} data-kind="removed">
       <span>{entry.title}</span>
       {learned.has(entry.id) ? <span className="aha-tag" data-tone="warn">{t('diffLearned')}</span> : null}
       <span className="aha-hint">{where(before.get(entry.id))}{sameAs(entry) ? ` · ${t('tidyDropped', { title: sameAs(entry) })}` : ''}</span>
@@ -71,7 +74,7 @@ export function OutlineChange({ course, proposal, progress, boards = [], onApply
 
   return <section className="aha-card aha-proposal">
     <div className="aha-col" style={{ gap: 2 }}>
-      <b>{t('proposalTitle')}</b>
+      <b>{t(upgrade ? 'upOutline' : 'proposalTitle')}</b>
       {proposal.materials?.length ? <span className="aha-hint">{t('proposalMaterials', { titles: proposal.materials.map(item => `《${item.title}》`).join('') })}</span> : null}
       {proposal.toc ? <span className="aha-hint">{t('tocProposal', { count: proposal.toc.filled })}</span> : null}
       {proposal.toc?.left ? <span className="aha-tocWarn">{t('tocProposalLeft', { count: proposal.toc.left })}</span> : null}
@@ -89,12 +92,12 @@ export function OutlineChange({ course, proposal, progress, boards = [], onApply
         <b>{group.title}</b>
         <ul className="aha-diff">{group.rows}</ul>
       </div>)}
-      <div className="aha-col" style={{ gap: 2 }}><EstimateLine course={{ ...course, units: next.units }} progress={progress} after /></div>
+      {upgrade ? null : <div className="aha-col" style={{ gap: 2 }}><EstimateLine course={{ ...course, units: next.units }} progress={progress} after /></div>}
       {again ? <p className="aha-hint">{t('proposalAgain', { count: again })}</p> : null}
     </>}
-    <div className="aha-row">
+    {children ?? <div className="aha-row">
       <button type="button" className="aha-btn" data-kind="primary" onClick={onApply}>{t('applyProposal')}</button>
       <button type="button" className="aha-btn" onClick={onDiscard}>{t('discardProposal')}</button>
-    </div>
+    </div>}
   </section>
 }

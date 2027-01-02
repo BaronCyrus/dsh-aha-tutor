@@ -12,6 +12,7 @@ import { QUESTION_PICTURES } from '../core/pictures.js'
 import { NOTE_CHARS, PROFILE_FIELDS } from '../core/profile.js'
 import { cleanQuote } from '../core/quote.js'
 import { TEST_PAPER } from '../core/test-paper.js'
+import { UPGRADE } from '../core/upgrade.js'
 import { TutorError } from './generate.js'
 import { publicCode, publicMessage } from './jobs.js'
 import { MAX_IMAGE_BYTES } from './materials.js'
@@ -304,6 +305,17 @@ function courseList(value) {
   return value
 }
 
+// What the learner says of the points of a new goal (core/upgrade.js), by
+// their ids: 'known', 'learn', or null for what the record says.
+function pointMarks(value) {
+  const marks = {}
+  for (const [id, mark] of Object.entries(value && typeof value === 'object' ? value : {}).slice(0, UPGRADE.points)) {
+    if (!/^pt\d{1,2}$/u.test(id) || !['known', 'learn', null].includes(mark)) throw new TutorError('invalid', 'Invalid marks')
+    marks[id] = mark
+  }
+  return marks
+}
+
 // What something is filed under, as the browser sends it: null for none, left
 // out where it says nothing. The filing service checks the names.
 function filingOf(payload, fields = ['subject', 'genre']) {
@@ -347,7 +359,7 @@ function suggestionKeys(value) {
   return value.map(suggestionKey)
 }
 
-export function createRoutes({ courses, merger, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter, testPapers }) {
+export function createRoutes({ courses, merger, upgrades, lessons, learner, studio, folders, filing, methods, pictures, originals, projects, jobs, settings, tts, plugin, info, speechInput, exams, exporter, testPapers }) {
   return {
     'app/info': () => info(),
 
@@ -381,6 +393,26 @@ export function createRoutes({ courses, merger, lessons, learner, studio, folder
     'course/merge': payload => ({ job: merger.merge({ courseIds: courseList(payload.courseIds), title: typeof payload.title === 'string' ? payload.title : '', ...(payload.subject === undefined ? {} : filingOf(payload, ['subject'])) }) }),
     'course/split': payload => merger.split({ courseId: need(payload, 'courseId', 'crs') }),
     'course/tidy': payload => ({ job: merger.tidy({ courseId: need(payload, 'courseId', 'crs') }) }),
+    // 按新目标升级 (host/upgrade.js): what a new goal demands beside what the
+    // learner knows, the outline changed for it, and the course or a 进阶版 of
+    // it with that outline; applied to the course itself it is any other change
+    // (course/proposal-apply).
+    'course/upgrade': payload => ({ job: upgrades.compare({
+      courseId: need(payload, 'courseId', 'crs'),
+      goal: payload.goal,
+      deadline: payload.deadline,
+      weeklyMinutes: payload.weeklyMinutes,
+      exam: typeof payload.exam?.title === 'string' ? { title: payload.exam.title } : null,
+      materialIds: idList(payload.materialIds, 'mat'),
+      web: payload.web !== false,
+    }) }),
+    'course/upgrade-mark': payload => upgrades.mark({ courseId: need(payload, 'courseId', 'crs'), marks: pointMarks(payload.marks) }),
+    'course/upgrade-answer': payload => upgrades.answer({ courseId: need(payload, 'courseId', 'crs'), questionId: questionId(payload.questionId), response: answerOf(payload.response), passed: payload.passed === true, guessed: payload.guessed === true }),
+    'course/upgrade-plan': payload => ({ job: upgrades.plan({ courseId: need(payload, 'courseId', 'crs'), fit: payload.fit === true }) }),
+    'course/upgrade-drop': payload => upgrades.drop({ courseId: need(payload, 'courseId', 'crs') }),
+    'course/derive': payload => ({ job: upgrades.derive({ courseId: need(payload, 'courseId', 'crs'), title: typeof payload.title === 'string' ? payload.title : '', archive: payload.archive !== false }) }),
+    'course/upgrade-undo': payload => courses.undoUpgrade({ courseId: need(payload, 'courseId', 'crs') }),
+    'course/go-back': payload => upgrades.goBack({ courseId: need(payload, 'courseId', 'crs') }),
     'course/file': payload => filing.setCourse({ courseId: need(payload, 'courseId', 'crs'), ...filingOf(payload, ['subject']) }),
     'course/remove': payload => courses.remove({ courseId: need(payload, 'courseId', 'crs') }),
     'course/export': async payload => courses.exportPack({ courseId: need(payload, 'courseId', 'crs'), includeProgress: payload.includeProgress === true, appVersion: (await info()).version }),

@@ -9,6 +9,7 @@ import { COURSE_SCHEMA_VERSION, flattenLessons, LIMITS, numberedOutline, text } 
 import { partOf, partsOf } from './course-parts.js'
 import { EVIDENCE_KEPT } from './evidence-log.js'
 import { skeletonOf } from './syllabus.js'
+import { goesOnFrom } from './upgrade.js'
 
 // How much of what the courses keep a list of (web sources) the new one shows.
 const SOURCES_KEPT = 60
@@ -60,6 +61,7 @@ export function mergedCourse(courses, { id, title, filing, exams = {}, at }) {
   const pages = new Map(all('pages').map(page => [page.url, page]))
   const skips = all('tocSkips')
   const requires = Object.assign({}, ...courses.map(course => course.requires ?? {}))
+  const after = unique(courses.flatMap(goesOnFrom))
   return {
     id,
     schemaVersion: COURSE_SCHEMA_VERSION,
@@ -91,7 +93,7 @@ export function mergedCourse(courses, { id, title, filing, exams = {}, at }) {
     },
     ...(filing ? { filing } : {}),
     parts: courses.flatMap(partsOf),
-    origin: { kind: 'merged', courses: courses.map(course => ({ id: course.id, title: course.title, emoji: course.emoji ?? '' })), exams, at },
+    origin: { kind: 'merged', courses: courses.map(course => ({ id: course.id, title: course.title, emoji: course.emoji ?? '' })), exams, ...(after.length ? { after } : {}), at },
     createdAt: at,
     confirmedAt: at,
   }

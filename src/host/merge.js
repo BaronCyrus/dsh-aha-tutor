@@ -7,30 +7,19 @@
 
 import { flattenLessons, LIMITS, normalizeBlueprint } from '../core/course-model.js'
 import { assertId, newId } from '../core/ids.js'
-import { mergeDecks, mergedCourse, mergeProblem, mergeProgress, movePlan, tidyOutline, tidyUnits } from '../core/merge.js'
+import { mergedCourse, mergeProblem, mergeProgress, movePlan, tidyOutline, tidyUnits } from '../core/merge.js'
 import { cleanSubject, commonSubject, unfiled } from '../core/subjects.js'
+import { createCourseFiles } from './course-files.js'
 import { generateJson, TutorError } from './generate.js'
 import { readLearned } from './learned.js'
 import { tidyPrompt } from './prompts.js'
 
-// What a course keeps by lesson, unit or concept, whose ids go along.
-const FOLDERS = ['boardsDir', 'practiceDir', 'asidesDir', 'handoutsDir', 'sheetsDir', 'quizzesDir', 'unitCardsDir', 'drillsDir']
 // The outline 让老师整理 reads, in characters.
 const TIDY_CHARS = 40_000
 
 export function createMerger({ store, llm, jobs, courses, learner, pictures, now = () => new Date() }) {
   const stamp = () => now().toISOString()
-
-  // The answers a course keeps, with their photos copied for the new course:
-  // deleting either course then leaves the other its own.
-  async function answersOf(courseId, to) {
-    const progress = await store.readJson(store.paths.progress(courseId), null)
-    const mistakes = (await store.readJson(store.paths.mistakes(courseId), null))?.items ?? []
-    const refs = [...(progress?.evidenceLog ?? []).map(entry => entry.item), ...mistakes.flatMap(entry => entry.attempts ?? [])].filter(holder => holder?.pictures?.length)
-    const copies = await pictures.copyAnswers(refs.flatMap(holder => holder.pictures.map(ref => ref.id)), to)
-    for (const holder of refs) holder.pictures = holder.pictures.map(ref => (copies.has(ref.id) ? { ...ref, id: copies.get(ref.id) } : ref))
-    return { progress, mistakes }
-  }
+  const files = createCourseFiles({ store, pictures })
 
   // Everything of the new course but its outline, without which it is not
   // there yet for anyone.
@@ -38,16 +27,14 @@ export function createMerger({ store, llm, jobs, courses, learner, pictures, now
     const answers = []
     for (const [index, course] of list.entries()) {
       api.signal.throwIfAborted()
-      for (const folder of FOLDERS) await store.copyFiles(store.paths[folder](course.id), store.paths[folder](id))
-      answers.push(await answersOf(course.id, id))
+      await files.folders(course.id, id)
+      answers.push(await files.answers(course.id, id))
       api.progress(index + 1, list.length + 1, 'merging')
     }
     await store.writeJson(store.paths.progress(id), mergeProgress(answers.map(answer => answer.progress), id))
     const items = answers.flatMap(answer => answer.mistakes)
     if (items.length) await store.writeJson(store.paths.mistakes(id), { items })
-    const decks = await Promise.all(list.map(async course => ({ courseId: course.id, deck: await store.readJson(store.paths.cards(course.id), null) })))
-    const old = mergeDecks(decks)
-    if (old) await store.writeJson(store.paths.cards(id), old)
+    await files.oldDecks(list.map(course => course.id), id)
     // What the learner said when each course was designed, for its lessons. A
     // merged course has it by part already.
     const parts = {}

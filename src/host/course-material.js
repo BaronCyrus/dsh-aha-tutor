@@ -12,17 +12,20 @@ import { chunkText } from './materials.js'
 
 // Where a course goes on being taught: itself, or, once it was joined with
 // others (host/merge.js), the units that came from it in the course made of
-// them. Returns the course with those units, and whose files they are in.
+// them, or, once it is archived, the 进阶版 made from it (host/upgrade.js).
+// Returns the course with those units, and whose files they are in.
 async function goesOnIn(store, course) {
   const own = new Set([course.id, ...(course.parts ?? []).map(part => part.courseId)])
   let home = course
-  // A merged course can be joined with others again.
-  for (let hop = 0; home.archived && home.mergedInto && hop < 8; hop += 1) {
-    const next = await store.readJson(store.paths.course(home.mergedInto), null)
+  // Either of these can be joined, or taken on to a new goal, again.
+  for (let hop = 0; home.archived && (home.mergedInto || home.continuedIn) && hop < 8; hop += 1) {
+    const next = await store.readJson(store.paths.course(home.mergedInto ?? home.continuedIn), null)
     if (!next?.units) break
+    // A 进阶版 is the whole course, with the units it has got since.
+    if (!home.mergedInto && own.has(home.id)) own.add(next.id)
     home = next
   }
-  const units = home === course ? course.units : home.units.filter(unit => own.has(partOf(home, unit.id)?.courseId))
+  const units = home === course ? course.units : home.units.filter(unit => own.has(partOf(home, unit.id)?.courseId ?? home.id))
   return units.length ? { course: { ...course, units }, home: home.id } : { course, home: course.id }
 }
 

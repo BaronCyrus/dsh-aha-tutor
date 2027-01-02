@@ -44,12 +44,13 @@ const CONFIDENCE = [['sure', 'confSure'], ['unsure', 'confUnsure'], ['guess', 'c
 // a missed question is asked again another day, which the learner is told.
 // draft: an object that keeps what the learner put in, for a round that may
 // come back to the question.
+// skipLabel: what passing the question over is called, where that is an answer.
 // from: the course, lesson or unit, or the materials it is from ({ courseId,
 // lessonId, unitId, materialIds }): the teacher's comment goes by how the
 // learner wants to be taught there, and by their methods for its subject. Once
 // it is answered, the methods its explanation or that comment goes by are
 // named, and the learner can improve one of theirs with the question.
-export function ItemCard({ item: asked, language, from, onResult, onContinue, continueLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, onTakeBack, takenBack = false, comesBack = false, draft = null, check = null, allowPictures = false }) {
+export function ItemCard({ item: asked, language, from, onResult, onContinue, continueLabel, skipLabel, askConfidence = true, compact = false, keyboard = false, onExplain, onChallenge, onTakeBack, takenBack = false, comesBack = false, draft = null, check = null, allowPictures = false }) {
   const { api, t } = useApp()
   const item = check?.item ?? asked
   const [response, setResponse] = useState(() => draft?.response ?? blankResponse(asked))
@@ -402,7 +403,7 @@ export function ItemCard({ item: asked, language, from, onResult, onContinue, co
       {!result ? <button type="button" className="aha-btn" data-kind="primary" disabled={!ready || Boolean(grading)} onClick={submit}>{grading ? <><span className="aha-spinner" />{t(grading === 'again' ? 'gradingAgain' : 'grading')}</> : t(asking ? 'unsureResubmit' : 'submit')}</button> : null}
       {!result && asking ? <button type="button" className="aha-btn" disabled={Boolean(grading)} onClick={reveal}>{t('unsureReveal')}</button> : null}
       {result && onContinue ? <button type="button" className="aha-btn" data-kind="primary" onClick={onContinue}>{continueLabel ?? t('continue')}</button> : null}
-      {!result && !asking && onContinue ? <button type="button" className="aha-btn" data-kind={takenBack ? undefined : 'ghost'} disabled={Boolean(grading)} onClick={onContinue}>{takenBack ? continueLabel ?? t('continue') : t('skip')}</button> : null}
+      {!result && !asking && onContinue ? <button type="button" className="aha-btn" data-kind={takenBack ? undefined : 'ghost'} disabled={Boolean(grading)} onClick={onContinue}>{takenBack ? continueLabel ?? t('continue') : skipLabel ?? t('skip')}</button> : null}
     </div>
   </div>
 }

@@ -24,6 +24,7 @@ import { addDays, buildPlan, daysBetween, inOrder, mergeAgenda, planCalendar, RE
 import { WARM_UP } from '../core/prerequisites.js'
 import { cleanProfile, COURSE_NOTES, emptyProfile, entryList, LIST_ITEMS, MY_NOTES, NOTE_CHARS, PROFILE_FIELDS, PROFILE_LISTS } from '../core/profile.js'
 import { cleanStyle, GUESS_CHARS } from '../core/teaching-style.js'
+import { leftToOthers } from '../core/upgrade.js'
 import { readProfile, readProgress } from './context.js'
 import { generateJson, TutorError } from './generate.js'
 import { createMistakes } from './mistakes.js'
@@ -74,13 +75,14 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
 
   // The profile for its page: each course's entries with that course's
   // title and emoji as they are now; a course that is gone is left out, and
-  // one that another stands for (joined with others, or split again).
+  // one that another stands for (joined with others, or split again; gone on
+  // from in a 进阶版, or gone back from that).
   async function getProfile() {
     const profile = await readProfile(store)
     const courses = {}
     for (const [id, entry] of Object.entries(profile.courses)) {
       const course = await store.readJson(store.paths.course(id), null)
-      const stoodFor = course?.archived && (course.mergedInto || course.origin?.splitAt)
+      const stoodFor = course?.archived && (course.mergedInto || course.continuedIn || course.origin?.splitAt || course.origin?.backAt)
       if (course && !stoodFor) courses[id] = { ...entry, title: text(course.title, 160) || entry.title, emoji: text(course.emoji, 8) }
     }
     return { ...profile, courses }
@@ -252,6 +254,10 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
 
   const validDay = value => (/^\d{4}-\d{2}-\d{2}$/u.test(String(value ?? '')) ? value : null)
 
+  // left: what each leaves to another one of them (leftToOthers in core/
+  // upgrade.js): all of its lessons and reviews where a 进阶版 goes on from it.
+  // Such courses come first, so that what several have is called by the one it
+  // is taken in.
   async function activeCourses() {
     const ids = await store.listIds(store.paths.courses(), 'crs')
     const result = []
@@ -260,7 +266,10 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       if (!course || course.status !== 'ready' || course.archived) continue
       result.push({ course, progress: await readProgress(store, id) })
     }
-    return result
+    const left = leftToOthers(result.map(({ course }) => course))
+    const all = result.map(entry => ({ ...entry, left: left.get(entry.course.id) }))
+    const sharing = all.filter(entry => entry.left.size).sort((a, b) => String(a.course.createdAt ?? '').localeCompare(String(b.course.createdAt ?? '')))
+    return [...sharing, ...all.filter(entry => !entry.left.size)]
   }
 
   // The questions a course keeps on a concept, each with where it is kept,
@@ -372,7 +381,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     const tickedToday = new Set(file.checks.filter(check => check.day === day).map(check => check.refId))
     const reviews = []
     const done = { lessons: new Map(), reviews: new Map() }
-    for (const { course, progress } of active) {
+    for (const { course, progress, left } of active) {
       const label = { courseId: course.id, courseTitle: course.title, courseEmoji: course.emoji ?? '' }
       const index = conceptIndex(course)
       for (const [conceptId, card] of Object.entries(progress.reviews ?? {})) {
@@ -380,7 +389,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
         if (!concept) continue
         const id = `${course.id}:${conceptId}`
         if (card.lastReviewedAt) done.reviews.set(id, new Set([card.lastReviewedAt, ...answeredAt(progress.concepts?.[conceptId])].map(time => toDay(new Date(time)))))
-        if (!tickedToday.has(id)) reviews.push({ id, ...label, title: concept.name, dueDay: toDay(new Date(card.dueAt)), minutes: REVIEW_MINUTES })
+        if (!left.has(conceptId) && !tickedToday.has(id)) reviews.push({ id, ...label, concept: conceptId, title: concept.name, dueDay: toDay(new Date(card.dueAt)), minutes: REVIEW_MINUTES })
       }
       for (const { lesson } of flattenLessons(course)) {
         const record = progress.lessons?.[lesson.id]
@@ -409,12 +418,12 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     for (const { day: handedDay, item } of done.mocks.values()) if (handedDay === day) spent.set(item.refId, item)
     const minutes = items => items.reduce((sum, item) => sum + (Number(item.minutes) || 0), 0)
     const exams = await examConcepts({ file, active, day, info, tickedLessons })
-    const courses = active.map(({ course, progress }) => ({
+    const courses = active.map(({ course, progress, left }) => ({
       id: course.id,
       title: course.title,
       emoji: course.emoji ?? '',
       deadline: course.settings?.deadline ?? null,
-      lessons: flattenLessons(course).map(({ lesson }) => ({ id: lesson.id, title: lesson.title, minutes: lesson.estMinutes, done: progress.lessons?.[lesson.id]?.status === 'done' || tickedLessons.has(lesson.id) })),
+      lessons: flattenLessons(course).filter(({ lesson }) => !left.has(lesson.id)).map(({ lesson }) => ({ id: lesson.id, title: lesson.title, minutes: lesson.estMinutes, done: progress.lessons?.[lesson.id]?.status === 'done' || tickedLessons.has(lesson.id) })),
     }))
     const lay = settings => {
       const rounds = roundsAhead(exams, { day, settings, info })
@@ -435,6 +444,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
           start,
           total: concepts.length,
           doneToday,
+          concepts: concepts.map(({ id }) => id),
           items: left.map(({ refId, name, dueDay, rank }) => ({ id: refId, courseId: course.id, courseTitle: course.title, courseEmoji: course.emoji ?? '', title: name, dueDay, rank })),
         })),
       })
@@ -447,19 +457,31 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
       ? WEEKLY_CHOICES.filter(choice => choice > built.weeklyMinutes).map(choice => ({ choice, built: lay({ ...file.settings, weeklyMinutes: choice }).built }))
       : []
     built.warnings = built.warnings.map(warning => (warning.kind === 'exam-reviews-short' ? { ...warning, neededWeeklyMinutes: more.find(option => !short(option.built, warning.examId))?.choice ?? null } : warning))
-    return { file, day, active, done, tickedToday, rounds, built }
+    // Whether another course asks by now what one has as well: what that one
+    // leaves to others (activeCourses), which is all of it once it is no longer
+    // taken, or what the round of an exam asks in another. What the round of
+    // its own exam (examId) asks stays with it.
+    const leaves = new Map(active.map(({ course, left }) => [course.id, left]))
+    const elsewhere = (courseId, concept, examId) => {
+      const asking = rounds.filter(({ start, concepts }) => start <= day && concepts.some(({ id }) => id === concept))
+      if (asking.some(({ exam, course }) => exam.id === examId && course.id === courseId)) return false
+      return (leaves.get(courseId)?.has(concept) ?? active.some(({ course }) => conceptIndex(course).has(concept))) || asking.some(({ course }) => course.id !== courseId)
+    }
+    return { file, day, active, done, tickedToday, rounds, built, elsewhere }
   }
 
   async function plan({ today } = {}) {
-    const { file, day, done, tickedToday, rounds, built } = await layout({ today })
+    const { file, day, done, tickedToday, rounds, built, elsewhere } = await layout({ today })
     // Keep what is planned today, so it stays on today's list once done.
     // The file is written only when today's list or the kept days change.
     const planned = (built.days.find(entry => entry.day === day)?.items ?? []).filter(item => item.kind !== 'exam').map(agendaItem)
     const oldest = addDays(day, -AGENDA_DAYS)
-    // What was planned for an exam that has left the plan since goes too,
-    // unless it was done.
+    // What was planned for an exam that has left the plan since goes, and so
+    // does a review that another course asks by now, or the idea would be on
+    // the list twice. What was done stays.
     const examIds = new Set(file.exams.map(exam => exam.id))
-    const stays = item => !item.examId || examIds.has(item.examId) || tickedToday.has(item.refId) || done.reviews.get(item.refId)?.has(day)
+    const moved = item => item.kind === 'review' && elsewhere(item.courseId, String(item.refId).slice(String(item.courseId).length + 1), item.examId)
+    const stays = item => tickedToday.has(item.refId) || done.reviews.get(item.refId)?.has(day) || ((!item.examId || examIds.has(item.examId)) && !moved(item))
     const fresh = new Map(planned.map(item => [`${item.kind}:${item.refId}`, item]))
     const merge = saved => mergeAgenda((saved ?? []).filter(stays).map(item => fresh.get(`${item.kind}:${item.refId}`) ?? item), planned).slice(0, 40)
     const merged = merge(file.agenda[day])
@@ -584,38 +606,53 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
   // mistakes alone. examId: what an exam's review round has left, whatever
   // day the plan has for it. more: how many more of either there are.
   // before: a lesson of the course, to warm up for (see warmUp). picks: parts
-  // of courses picked on the map, to go over now (see pickedSession).
+  // of courses picked on the map, to go over now (see pickedSession). All
+  // courses together ask nothing twice that several of them have.
   async function reviewSession({ limit = 8, courseId, examId, before, picks, mistakes: only = false, today } = {}) {
     const at = now().getTime()
     if (before) return warmUpSession({ courseId, lessonId: before })
     if (picks) return pickedSession({ limit, picks, at })
     if (examId) return roundSession({ limit, examId, today, at })
     const active = (await activeCourses()).filter(({ course }) => !courseId || course.id === courseId)
+    // Opened for one course it asks all there is in that course.
+    const elsewhere = courseId || !active.some(({ left }) => left.size) ? () => false : (await layout({ today })).elsewhere
     const books = new Map()
     const due = []
+    const passed = []
     for (const { course } of active) {
       books.set(course.id, await mistakes.entries(course))
-      for (const entry of dueMistakes(books.get(course.id), at)) due.push({ course, entry, dueAt: Date.parse(mistakeState(entry).dueAt) })
+      for (const entry of dueMistakes(books.get(course.id), at)) {
+        const on = mistakeConcepts(entry)
+        const list = (on.length ? on : [entry.lessonId ?? entry.unitId]).every(id => elsewhere(course.id, id)) ? passed : due
+        list.push({ course, entry, dueAt: Date.parse(mistakeState(entry).dueAt) })
+      }
     }
     due.sort((a, b) => a.dueAt - b.dueAt)
     const room = only ? MISTAKE_ROUND : limit
     const items = due.slice(0, room).map(({ course, entry }) => mistakeItem(course, entry))
     if (only) return { items, more: Math.max(0, due.length - room) }
     // A concept a mistake already practises needs no other question.
-    const covered = new Set(items.flatMap(entry => (entry.item.conceptIds ?? []).map(id => `${entry.courseId}:${id}`)))
+    const covered = new Set(items.flatMap(entry => entry.item.conceptIds ?? []))
     const askers = new Map(active.map(({ course, progress }) => [course.id, asker(course, progress, books.get(course.id), at)]))
+    // For its exam a course may have nothing to ask but a mistake that was
+    // passed over above.
+    const missed = (from, conceptId) => {
+      const row = passed.find(({ course, entry }) => course.id === from && mistakeConcepts(entry).includes(conceptId))
+      return row ? mistakeItem(row.course, row.entry) : null
+    }
     const brought = await broughtForward({ today })
     for (const { refId, courseId: from, exam } of brought) {
       if (items.length >= limit) break
-      const asked = covered.has(refId) ? null : await askers.get(from)?.(refId.slice(from.length + 1))
+      const conceptId = refId.slice(from.length + 1)
+      const asked = covered.has(conceptId) ? null : await askers.get(from)?.(conceptId) ?? missed(from, conceptId)
       if (!asked) continue
       items.push({ ...asked, exam })
-      for (const id of asked.item.conceptIds ?? []) covered.add(`${from}:${id}`)
+      for (const id of asked.item.conceptIds ?? []) covered.add(id)
     }
     for (const { course, progress } of active) {
       const index = conceptIndex(course)
       const concepts = Object.entries(progress.reviews ?? {})
-        .filter(([id, card]) => index.has(id) && Date.parse(card.dueAt) <= at && !covered.has(`${course.id}:${id}`))
+        .filter(([id, card]) => index.has(id) && Date.parse(card.dueAt) <= at && !elsewhere(course.id, id) && !covered.has(id))
         .sort((a, b) => Date.parse(a[1].dueAt) - Date.parse(b[1].dueAt))
       for (const [conceptId] of concepts) {
         if (items.length >= limit) break

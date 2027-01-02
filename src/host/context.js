@@ -15,6 +15,7 @@ import { cleanProfile, profileForCourse } from '../core/profile.js'
 import { buildIndex, fitPassages, formatPassages, samplePassages, search, selectPassages, spreadPassages } from '../core/retrieval.js'
 import { subjectOf, titleSubject } from '../core/subjects.js'
 import { styleFor } from '../core/teaching-style.js'
+import { goesOnFrom } from '../core/upgrade.js'
 import { clock, introOnly } from '../core/video.js'
 import { writesVietnamese } from '../core/vietnamese.js'
 import { readCourseMaterial, readCourseMeta } from './course-material.js'
@@ -41,7 +42,8 @@ const TITLE_CHARS = 40
 // who they are (profile, as readLearner), how they want to be taught (style,
 // core/teaching-style.js) and the methods they go by for what is at hand
 // (methods, core/methods.js): { list, own }, own being the ids this course has
-// as the material of a method, its parts' among them. course: the one it is
+// as the material of a method, those of its parts and of the courses it goes on
+// from (core/upgrade.js) among them. course: the one it is
 // in, as the unit at hand is taught (courseFor). materials: the metas of what
 // it is made from, which name the subject where no course does, and said the
 // words that may, a title or a short request; without any, nobody can tell.
@@ -53,7 +55,7 @@ export async function readTeaching(store, { course = null, materials = [], said 
   return {
     profile: profileForCourse(profile, course?.id ?? null),
     style: styleFor(course, profile),
-    methods: { list: pickMethods(methods, { subjects: course || named.length ? named : null, query, few }), own: course ? [course.id, ...(course.parts ?? []).map(part => part.courseId)] : [] },
+    methods: { list: pickMethods(methods, { subjects: course || named.length ? named : null, query, few }), own: course ? [course.id, ...(course.parts ?? []).map(part => part.courseId), ...goesOnFrom(course)] : [] },
   }
 }
 

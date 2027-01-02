@@ -28,6 +28,7 @@ import { CardsScreen, ItemScreen, PracticeScreen, SheetScreen } from './screens/
 import { ExamScreen } from './screens/Exam.jsx'
 import { PaperScreen } from './screens/Paper.jsx'
 import { TestPaperScreen } from './screens/TestPaper.jsx'
+import { UpgradeScreen } from './screens/Upgrade.jsx'
 
 const NAV = [
   ['home', 'navHome', 'home'],
@@ -46,6 +47,7 @@ const SCREENS = {
   home: HomeScreen,
   courses: CoursesScreen,
   craft: CraftScreen,
+  upgrade: UpgradeScreen,
   handout: HandoutScreen,
   course: CourseScreen,
   lesson: LessonScreen,
@@ -67,7 +69,7 @@ const SCREENS = {
   about: AboutScreen,
 }
 
-const ROOT_OF = { craft: 'courses', course: 'courses', lesson: 'courses', handout: 'courses', practice: 'courses', project: 'courses', cards: 'studio', sheet: 'studio', item: 'studio', exam: 'plan', paper: 'plan', testpaper: 'materials' }
+const ROOT_OF = { craft: 'courses', upgrade: 'courses', course: 'courses', lesson: 'courses', handout: 'courses', practice: 'courses', project: 'courses', cards: 'studio', sheet: 'studio', item: 'studio', exam: 'plan', paper: 'plan', testpaper: 'materials' }
 // Flashcards and cheat sheets of a course belong to the courses, not the library.
 // A round of an exam's own mistakes belongs to the plan, where exams are, and
 // the questions of a paper to learn from to the library, where that is.

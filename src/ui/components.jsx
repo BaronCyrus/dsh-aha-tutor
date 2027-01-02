@@ -863,6 +863,16 @@ export function SourceList({ sources }) {
   </li>)}</ol>
 }
 
+// What a web search found before something was designed, or why there was none.
+export function ResearchNote({ research }) {
+  const { t } = useApp()
+  if (research.skipped) return <p className="aha-hint">{t('researchSkipped', { reason: t(`researchSkipped_${research.skipped}`) })}</p>
+  return <details className="aha-sources">
+    <summary>{t('researchFound', { count: research.sources.length })}</summary>
+    <SourceList sources={research.sources} />
+  </details>
+}
+
 // A course named compactly in lists (its emoji and main title); the full
 // title shows on hover.
 export function CourseLabel({ title, emoji }) {

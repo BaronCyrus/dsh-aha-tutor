@@ -16,6 +16,11 @@ export const ROUND_DAYS = 7
 export const ROUND_EARLIEST = 14
 // The study time a week the plan page offers, in minutes.
 export const WEEKLY_CHOICES = Object.freeze([60, 120, 180, 240, 300, 420, 600, 900])
+// One a course is given, within reason; null for none.
+export function weeklyPace(value) {
+  const number = Math.round(Number(value))
+  return Number.isFinite(number) && number > 0 ? Math.min(3000, Math.max(30, number)) : null
+}
 
 export function toDay(date) {
   const value = date instanceof Date ? date : new Date(date)
@@ -172,7 +177,8 @@ function takeExamReviews(rounds, day, slotsOn, today) {
 }
 
 // courses: [{ id, title, deadline?, priority?, lessons: [{ id, title, minutes, done }] }]
-// reviews: [{ id, courseId?, title, courseTitle?, courseEmoji?, dueDay, minutes }]
+// reviews: [{ id, courseId?, concept?, title, courseTitle?, courseEmoji?,
+//          dueDay, minutes }]
 // exams:   [{ id, title, day, courseId? }]
 // mocks:   [{ id, examId, title, day, minutes, courseId? }] (see core/exam.js
 //          mockSlots): kept on their day before anything else
@@ -180,7 +186,10 @@ function takeExamReviews(rounds, day, slotsOn, today) {
 //          [{ id, courseId, title, courseTitle?, courseEmoji?, dueDay?, rank }]
 //          }]: the reviews before each exam that are still to do (see
 //          core/exam-round.js), brought forward from start on. The ones
-//          that do not fit keep their own review day.
+//          that do not fit keep their own review day. concepts?: the ids of
+//          all it asks, done or not. Another course may have one of them too
+//          (leftToOthers in upgrade.js): its review waits there until the day
+//          of the exam.
 // spentToday: minutes already studied today, which today's list leaves out;
 //          reviewedToday: how many of them were reviews.
 export function buildPlan({ today, settings, courses = [], reviews = [], exams = [], mocks = [], rounds = [], spentToday = 0, reviewedToday = 0 }) {
@@ -243,11 +252,15 @@ export function buildPlan({ today, settings, courses = [], reviews = [], exams =
         const own = pendingReviews.findIndex(item => item.id === review.id)
         if (own >= 0) pendingReviews.splice(own, 1)
       }
-      // A concept a round still has to review waits for its turn there.
-      const waiting = new Set(examRounds.filter(round => round.start <= day && day < round.day).flatMap(round => round.items.map(item => item.id)))
+      // A concept a round still has to review waits for its turn there, and one
+      // the round of another course asks waits until that exam, whether it came
+      // due in those days or was carried over into them.
+      const open = examRounds.filter(round => round.start <= day && day < round.day)
+      const waiting = new Set(open.flatMap(round => round.items.map(item => item.id)))
+      const elsewhere = review => open.some(round => round.courseId !== review.courseId && round.concepts?.includes(review.concept))
       for (let next = 0; next < pendingReviews.length && pendingReviews[next].dueDay <= day;) {
         const review = pendingReviews[next]
-        if (waiting.has(review.id)) {
+        if (waiting.has(review.id) || elsewhere(review)) {
           next += 1
           continue
         }

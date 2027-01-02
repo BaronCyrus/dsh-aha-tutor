@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { lessonContext, normalizeBlueprint } from '../src/core/course-model.js'
+import { lessonAfter, lessonContext, normalizeBlueprint } from '../src/core/course-model.js'
 import { createCourses } from '../src/host/courses.js'
 import { createJobs } from '../src/host/jobs.js'
 import { createLessons } from '../src/host/lessons.js'
@@ -49,6 +49,35 @@ test('a lesson\'s context lists what came before by unit, and the next lessons',
   assert.equal(first.after.split('\n').length, 3, 'three lessons ahead')
   assert.equal(lessonContext(course, lesson('数据选择器').id).after, '', 'nothing after the last lesson')
   assert.deepEqual(lessonContext(course, 'les_unknown123'), { before: '', after: '' })
+})
+
+test('a lesson put among learned ones knows that those after it are learned, and what really comes next', () => {
+  const known = new Set(['补码', '与或非', '真值表', '译码器'].map(title => lesson(title).id))
+  const context = lessonContext(course, lesson('二进制').id, { known })
+  assert.equal(context.before, [
+    'Learned already as well, though further on in the outline:',
+    '- 补码 — 原码, 补码',
+    'Unit 2: 逻辑代数 — 与, 或, 非, 真值表',
+    'Unit 3: 组合逻辑 — 译码器',
+  ].join('\n'))
+  assert.equal(context.after, [
+    '- 逻辑函数化简 (Unit 2: 逻辑代数) — 卡诺图',
+    '- 数据选择器 (Unit 3: 组合逻辑) — 数据选择器',
+  ].join('\n'))
+  assert.match(lessonContext(course, lesson('真值表').id, { known }).before, /^- 与或非 — 与, 或, 非\nLearned already as well, though further on in the outline:\nUnit 3: 组合逻辑 — 译码器$/mu)
+  const tight = lessonContext(course, lesson('二进制').id, { known, maxChars: context.before.length - 1 }).before
+  assert.match(tight, /^Unit 3: 组合逻辑$/mu, 'too long, the furthest unit keeps only its title')
+  assert.match(tight, /^Unit 2: 逻辑代数 — /mu)
+})
+
+test('after a lesson comes the next one still to be learned', () => {
+  const progress = { lessons: { [lesson('补码').id]: { status: 'done' }, [lesson('与或非').id]: { status: 'learning' }, [lesson('数据选择器').id]: { status: 'done' } } }
+  const after = (title, ...rest) => lessonAfter(course, lesson(title).id, ...rest)?.lesson.title ?? null
+  assert.equal(after('二进制'), '补码', 'in the outline')
+  assert.equal(after('二进制', progress), '与或非', 'one begun is still to be finished')
+  assert.equal(after('译码器', progress), null, 'nothing further on is left')
+  assert.equal(after('数据选择器', progress), null)
+  assert.equal(lessonAfter(course, 'les_unknown123', progress), null)
 })
 
 test('a long context keeps the newest: old units lose their concepts first, then the oldest lines go', () => {

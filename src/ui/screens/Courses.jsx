@@ -95,6 +95,8 @@ export function CoursesScreen() {
         <SubjectTag item={course} own={filing.own} onSet={value => filing.setCourse(course.id, value)} />
         <CourseStatus course={course} />
         {course.mergedInto ? <span className="aha-hint aha-courseMeta" title={course.mergedInto.title}>{t('mergedInto', { title: course.mergedInto.title })}</span> : null}
+        {course.continuedIn ? <span className="aha-hint aha-courseMeta" title={course.continuedIn.title}>{t('upInto', { title: course.continuedIn.title })}</span> : null}
+        {course.advancedFrom ? <span className="aha-hint aha-courseMeta" title={course.advancedFrom.title}>{t('upFrom', { title: course.advancedFrom.title })}</span> : null}
       </CourseCard>)}
     </div> : <Empty>{t('noCourses')}</Empty>}
     {merging ? <MergeCourses courses={courses.value ?? []} view={subject} onClose={() => setMerging(false)} onDone={made => {

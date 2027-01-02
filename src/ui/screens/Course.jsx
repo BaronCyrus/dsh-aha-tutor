@@ -43,6 +43,9 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
   // a material.
   const [deleting, setDeleting] = useState(null)
   const [splitting, setSplitting] = useState(false)
+  // The way back from an upgrade is about to be taken: 'undo' in the course
+  // itself, 'back' from a 进阶版 to the course it was made from.
+  const [leaving, setLeaving] = useState(null)
   const [styling, setStyling] = useState(false)
   const course = detail.value?.course
   const progress = detail.value?.progress
@@ -100,20 +103,43 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
     }
   }
 
+  // 按新目标升级 (Upgrade.jsx): on the way, done to this course, or this is the
+  // 进阶版 made with it.
+  const toUpgrade = () => navigate('upgrade', { courseId })
+  const planned = Boolean(detail.value.proposal?.upgrade)
+  const advancedFrom = course.origin?.kind === 'advanced' ? course.origin.from : null
+  async function leave() {
+    const way = leaving
+    setLeaving(null)
+    try {
+      const made = await api.call(way === 'undo' ? 'course/upgrade-undo' : 'course/go-back', { courseId })
+      toast(way === 'undo' ? t('upUndone') : t('upBackDone', { title: made.title }))
+      if (way === 'undo') detail.reload()
+      else navigate('course', { courseId: made.courseId }, { replace: true })
+    } catch (failure) {
+      toast(errorText(t, failure))
+    }
+  }
+
   return <div className="aha-page">
     <div className="aha-spread">
       <div className="aha-col" style={{ gap: 4, flex: 1, minWidth: 'min(260px, 100%)' }}>
         <div className="aha-row" style={{ flexWrap: 'nowrap' }}><span style={{ fontSize: 30 }}>{course.emoji}</span><h2 className="aha-title">{course.title}</h2></div>
         {course.subtitle ? <p className="aha-subtitle">{course.subtitle}</p> : null}
+        {advancedFrom ? <span><button type="button" className="aha-textLink" style={{ textAlign: 'start' }} onClick={() => navigate('course', { courseId: advancedFrom.id })}>{t('upFrom', { title: advancedFrom.title })}</button></span> : null}
         {stats ? <div className="aha-col" style={{ gap: 4, maxWidth: 480 }}><Progress value={stats.percent} /><div className="aha-row" style={{ gap: 8 }}><SubjectTag item={course} own={filing.own} onSet={value => filing.setCourse(courseId, value)} /><span className="aha-hint">{t('lessonsCount', stats)} · {t('minutesLeft', { minutes: stats.minutesLeft })}</span></div></div> : null}
       </div>
-      <div className="aha-row" style={{ position: 'relative' }}>
+      {/* With the menu alone, which opens to the left, it keeps to the right where the row is one of its own. */}
+      <div className="aha-row" style={{ position: 'relative', marginLeft: next ? undefined : 'auto' }}>
         {next ? <button type="button" className="aha-btn" data-kind="primary" onClick={() => navigate('lesson', { courseId, lessonId: next.lesson.id })}><Icon name="play" size={14} />{t('continueLearning')}</button> : null}
         <button type="button" className="aha-btn" onClick={() => setMenu(value => !value)}>⋯</button>
         {menu ? <div className="aha-card" style={{ position: 'absolute', right: 0, top: '110%', zIndex: 20, padding: 6, gap: 2, minWidth: 180 }} onMouseLeave={() => setMenu(false)}>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true }) }}>{t('editOutline')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('craft', { courseId, edit: true, add: true }) }}>{t('addMaterials')}</button>
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setStyling(true) }}>{t('styleCourse')}</button>
+          {course.archived ? null : <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); toUpgrade() }}>{t('upTitle')}</button>}
+          {course.upgraded?.undo ? <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setLeaving('undo') }}>{t('upUndo')}</button> : null}
+          {advancedFrom && !course.archived ? <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setLeaving('back') }}>{t('upBack')}</button> : null}
           {taught ? <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); navigate('materials', { page: 'methods', distill: [courseMaterialId(courseId)] }) }}>{t('methodDistillCourse')}</button> : null}
           <button type="button" className="aha-btn" data-kind="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setExporting(true) }}>{t('exportPack')}</button>
           {merged ? <>
@@ -128,9 +154,16 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
     </div>
 
     {merged ? <MergedNote course={course} onTidy={tidy} onSplit={() => setSplitting(true)} /> : null}
+    {(planned || detail.value.upgrade) && !course.archived ? <div className="aha-card aha-nextStep">
+      <span className="aha-col" style={{ gap: 2, flex: 1, minWidth: 'min(220px, 100%)' }}>
+        <b>{t('upGoing', { goal: (detail.value.proposal?.upgrade ?? detail.value.upgrade).goal })}</b>
+        <span className="aha-hint">{t(planned ? 'upGoingPlan' : 'upGoingTable')}</span>
+      </span>
+      <button type="button" className="aha-btn" data-kind="primary" onClick={toUpgrade}>{t('upGoOn')}</button>
+    </div> : null}
     <CourseExams exams={exams ?? []} today={today} />
     <CoursePapers course={course} />
-    {step ? <NextStep step={step} courseId={courseId} /> : null}
+    {step ? <NextStep step={step} courseId={courseId} onUpgrade={course.archived || planned || detail.value.upgrade ? null : toUpgrade} /> : null}
 
     <div className="aha-tabs">{TABS.map(([value, label]) => <button key={value} type="button" className="aha-tab" data-active={tab === value} onClick={() => setTab(value)}>{t(label)}</button>)}</div>
 
@@ -224,8 +257,9 @@ export function CourseScreen({ courseId, tab: initialTab = 'outline' }) {
     </>}><p className="aha-hint">{course.title}</p></Modal> : null}
     {anki ? <AnkiDialog course={course} cards={cards} mistakes={mistakes ?? []} onClose={() => setAnki(false)} /> : null}
     {styling ? <CourseStyle course={course} onClose={() => setStyling(false)} onSaved={() => { setStyling(false); detail.reload() }} /> : null}
+    {leaving ? <Confirm text={leaving === 'undo' ? t('upUndoConfirm') : t('upBackConfirm', { title: advancedFrom.title })} detail={t(leaving === 'undo' ? 'upUndoDetail' : 'upBackDetail')} onCancel={() => setLeaving(null)} onConfirm={leave} /> : null}
     {splitting ? <Confirm text={t('mergeSplitConfirm', { count: course.origin.courses.length })} detail={t('mergeSplitDetail')} onCancel={() => setSplitting(false)} onConfirm={split} /> : null}
-    {deleting ? <Confirm danger text={t('deleteConfirm', { title: course.title })} detail={[deleting.users.length ? t('courseInUse', { courses: deleting.users.length, names: courseNames(t, deleting.users) }) : '', merged ? t('mergeDeleteNote') : ''].filter(Boolean).join(t('sentenceJoin')) || null} onCancel={() => setDeleting(null)} onConfirm={async () => {
+    {deleting ? <Confirm danger text={t('deleteConfirm', { title: course.title })} detail={[deleting.users.length ? t('courseInUse', { courses: deleting.users.length, names: courseNames(t, deleting.users) }) : '', merged ? t('mergeDeleteNote') : '', advancedFrom && !course.archived ? t('upDeleteNote', { title: advancedFrom.title }) : ''].filter(Boolean).join(t('sentenceJoin')) || null} onCancel={() => setDeleting(null)} onConfirm={async () => {
       await api.call('course/remove', { courseId })
       navigate('courses', {}, { replace: true })
     }} /> : null}
@@ -250,8 +284,9 @@ function MergedNote({ course, onTidy, onSplit }) {
 }
 
 // One suggested action at the top of the course: reviews that are due, then
-// a set on the weakest concept, then the next lesson.
-function NextStep({ step, courseId }) {
+// a set on the weakest concept, then the next lesson. Once all of it is done,
+// also going on to a new goal (onUpgrade).
+function NextStep({ step, courseId, onUpgrade = null }) {
   const { t, navigate } = useApp()
   const view = {
     review: [reviewText(t, step), t('startReview'), () => navigate('practice', { courseId, review: true })],
@@ -265,8 +300,10 @@ function NextStep({ step, courseId }) {
     <div className="aha-col" style={{ gap: 2, flex: 1, minWidth: 200 }}>
       <span className="aha-hint">{t('nextStepTitle')}</span>
       <b>{text}</b>
+      {step.kind === 'done' && onUpgrade ? <span className="aha-hint">{t('upDoneStep')}</span> : null}
     </div>
     {go ? <button type="button" className="aha-btn" data-kind="primary" onClick={go}>{label}</button> : null}
+    {step.kind === 'done' && onUpgrade ? <button type="button" className="aha-btn" onClick={onUpgrade}>{t('upTitle')}</button> : null}
   </div>
 }
 

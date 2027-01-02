@@ -70,6 +70,10 @@ export function createStore({ root }) {
     mistakes: id => join(paths.courseDir(id), 'mistakes.json'),
     intake: id => join(paths.courseDir(id), 'intake.json'),
     proposal: id => join(paths.courseDir(id), 'proposal.json'),
+    // Taking the course on to a new goal, while that is under way, and the
+    // course as it was before the last time (see host/upgrade.js).
+    upgrade: id => join(paths.courseDir(id), 'upgrade.json'),
+    beforeUpgrade: id => join(paths.courseDir(id), 'before-upgrade.json'),
     // The whole-course deck of versions before 1.10; decks are per unit now.
     cards: id => join(paths.courseDir(id), 'cards.json'),
     unitCardsDir: id => join(paths.courseDir(id), 'cards'),

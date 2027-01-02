@@ -801,10 +801,13 @@ export function nextLesson(course, progress) {
     ?? null
 }
 
-export function lessonAfter(course, lessonId) {
+// The lesson after another one in the outline or, given the learner's
+// progress, the next after it that they have not finished: a changed outline
+// has new lessons among those learned.
+export function lessonAfter(course, lessonId, progress = null) {
   const rows = flattenLessons(course)
   const index = rows.findIndex(row => row.lesson.id === lessonId)
-  return index >= 0 ? rows[index + 1] ?? null : null
+  return index >= 0 ? rows.slice(index + 1).find(row => !progress || lessonStatus(progress, row.lesson.id) !== 'done') ?? null : null
 }
 
 export function lessonBefore(course, lessonId) {
@@ -868,13 +871,24 @@ export function partConcepts(course) {
   return parts
 }
 
+// The lessons of each of these parts, by their ids.
+export function partLessons(course) {
+  const parts = new Map()
+  ;(course?.units ?? []).forEach((unit, u) => unit.lectures.forEach((lecture, l) => lecture.lessons.forEach((lesson, s) => {
+    for (const number of [`${u + 1}`, `${u + 1}.${l + 1}`, `${u + 1}.${l + 1}.${s + 1}`]) parts.set(number, [...(parts.get(number) ?? []), lesson.id])
+  })))
+  return parts
+}
+
 // What the board of a lesson may build on, and what it should leave for
 // later, for the prompt that writes it: `before`, the concepts the course
 // taught ahead of it (earlier units a line each, the lessons before it in its
-// own unit one by one), and `after`, the next few lessons. When `before` runs
-// past maxChars, the oldest units keep only their titles, and then the
-// oldest lines go.
-export function lessonContext(course, lessonId, { maxChars = 3600, ahead = 3 } = {}) {
+// own unit one by one), and `after`, the next few lessons. known: the ids of
+// the lessons the learner has finished. One of those that stands after this
+// one, as where an upgrade put this one among them, is taught already as well,
+// and not what comes next. When `before` runs past maxChars, the oldest units
+// keep only their titles, and then the oldest lines go.
+export function lessonContext(course, lessonId, { maxChars = 3600, ahead = 3, known = new Set() } = {}) {
   const rows = flattenLessons(course)
   const at = rows.findIndex(row => row.lesson.id === lessonId)
   if (at < 0) return { before: '', after: '' }
@@ -887,9 +901,12 @@ export function lessonContext(course, lessonId, { maxChars = 3600, ahead = 3 } =
   const earlier = units.slice(0, units.indexOf(here.unit)).map(unit => ({ full: withConcepts(unitLabel(unit), names(unit.lectures.flatMap(lecture => lecture.lessons))), short: unitLabel(unit) }))
   const inUnit = rows.slice(0, at).filter(row => row.unit === here.unit).map(row => withConcepts(`- ${row.lesson.title}`, names([row.lesson])))
   const own = inUnit.length ? [`${unitLabel(here.unit)}, before this lesson:`, ...inUnit] : []
-  const lines = () => [...earlier.map(unit => unit.line ?? unit.full), ...own]
+  const later = rows.slice(at + 1).filter(row => known.has(row.lesson.id))
+  const beside = later.filter(row => row.unit === here.unit).map(row => withConcepts(`- ${row.lesson.title}`, names([row.lesson])))
+  const further = units.slice(units.indexOf(here.unit) + 1).map(unit => ({ unit, lessons: later.filter(row => row.unit === unit).map(row => row.lesson) })).filter(({ lessons }) => lessons.length).map(({ unit, lessons }) => ({ full: withConcepts(unitLabel(unit), names(lessons)), short: unitLabel(unit) }))
+  const lines = () => [...earlier.map(unit => unit.line ?? unit.full), ...own, ...(later.length ? ['Learned already as well, though further on in the outline:', ...beside, ...further.map(unit => unit.line ?? unit.full)] : [])]
   const length = () => lines().join('\n').length
-  for (const unit of earlier) {
+  for (const unit of [...earlier, ...further.toReversed()]) {
     if (length() <= maxChars) break
     unit.line = unit.short
   }
@@ -902,7 +919,7 @@ export function lessonContext(course, lessonId, { maxChars = 3600, ahead = 3 } =
   }
   const before = joined()
 
-  const after = rows.slice(at + 1, at + 1 + ahead)
+  const after = rows.slice(at + 1).filter(row => !known.has(row.lesson.id)).slice(0, ahead)
     .map(row => withConcepts(`- ${row.lesson.title}${row.unit === here.unit ? '' : ` (${unitLabel(row.unit)})`}`, names([row.lesson])))
     .join('\n')
   return { before, after }

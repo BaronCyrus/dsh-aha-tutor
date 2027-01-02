@@ -27,6 +27,7 @@ import { quotedQuestion } from '../core/quote.js'
 import { isDue, rateCard, unrateCard } from '../core/srs.js'
 import { isSystemCourse } from '../core/syllabus.js'
 import { openingFor, styleFor, styleMark } from '../core/teaching-style.js'
+import { answersSince } from '../core/upgrade.js'
 import { allChunks, emptyProgress, masteryFor, materialMeta, materialPassages, readMaterials, readMethods, readProfile, readProgress, readTeaching } from './context.js'
 import { fieldCounter, generateJson, generateSteps, TutorError } from './generate.js'
 import { publicCode, publicMessage } from './jobs.js'
@@ -121,7 +122,7 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       asides: Array.isArray(asides?.items) ? asides.items.map(shownAside) : [],
       state,
       prerequisites: state.status === 'new' ? await beforeLesson(course, progress, lessonId) : null,
-      next: lessonAfter(course, lessonId)?.lesson ?? null,
+      next: lessonAfter(course, lessonId, state.status === 'done' ? null : progress)?.lesson ?? null,
       job: jobs.running(boardKey(courseId, lessonId)),
       mastery: Object.fromEntries(row.lesson.concepts.map(concept => [concept.id, masteryPercent(progress.concepts?.[concept.id] ?? createConceptState(concept.id, concept.name))])),
     }
@@ -185,8 +186,8 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       opening: openingFor(course, row.lesson.id),
       passages: read.text,
       previous: previous ? `${previous.title}: ${previous.summary}` : '',
-      context: lessonContext(course, row.lesson.id),
-      answers: text(intakeSummary(intake?.questionnaire, intake?.answers), 1500),
+      context: lessonContext(course, row.lesson.id, { known: new Set(Object.keys(progress.lessons ?? {}).filter(id => progress.lessons[id].status === 'done')) }),
+      answers: answersSince(course, text(intakeSummary(intake?.questionnaire, intake?.answers), 1500)),
       directive: taught ?? undefined,
       shaky: await readShaky(store, course, progress, row.lesson.id, { own: true }),
       style,
@@ -1254,9 +1255,11 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
   async function complete({ courseId, lessonId, selfRating, backTo }) {
     const { course: written, saved: course, row } = await context(courseId, lessonId)
     if (selfRating) await record({ courseId, lessonId, evidence: { kind: 'self', rating: selfRating } })
+    let again = false
     const progress = await store.updateJson(store.paths.progress(courseId), null, value => {
       const next = value ?? { courseId, lessons: {}, concepts: {}, reviews: {}, events: [] }
       next.lessons ??= {}
+      again = next.lessons[lessonId]?.status === 'done'
       next.lessons[lessonId] = { ...(next.lessons[lessonId] ?? {}), status: 'done', completedAt: stamp() }
       pushEvent(next, { type: 'lesson-done', lessonId, title: row.lesson.title, at: stamp() })
       return next
@@ -1280,15 +1283,17 @@ export function createLessons({ store, llm, jobs, courses, learner, mistakes = c
       await courses.saveCourse(course)
     }
     learner.noteLesson({ course, lesson: row.lesson, states }).catch(() => undefined)
-    // The lesson after this one (a remedial lesson just added, if any), or
-    // the one they go back to, is written now, knowing how this one went.
+    // The lesson they go on to (a remedial lesson just added, if any), or the
+    // one they go back to, is written now, knowing how this one went. One gone
+    // through again leads to the one after it, learned or not.
     // deeper: it goes deeper, as the end of a lesson that went well says.
     const back = backTo && !inserted ? findLesson(course, backTo) : null
-    const following = await prefetch(course, back ?? lessonAfter(course, lessonId)).catch(() => null)
+    const onward = lessonAfter(course, lessonId, again ? null : progress)
+    const following = await prefetch(course, back ?? onward).catch(() => null)
     const deeper = !back && recommendation.action === 'challenge' && following === 'challenge'
     // The questions of a paper this lesson was the last one for.
     const questions = await testPapers.leadsTo(course, progress, lessonId).catch(() => [])
-    return { recommendation, inserted, deeper, next: lessonAfter(course, lessonId)?.lesson ?? null, ...(questions.length ? { questions } : {}) }
+    return { recommendation, inserted, deeper, next: onward?.lesson ?? null, ...(questions.length ? { questions } : {}) }
   }
 
   // Practice for one lesson. The first unit's comes with the course; a later

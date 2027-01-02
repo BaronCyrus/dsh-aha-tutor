@@ -160,6 +160,23 @@ test('a lesson opened before the one before it is finished goes deeper only afte
   assert.equal(rewritten.board.directive, 'challenge')
 }))
 
+test('a lesson put among learned ones leads on to what is still to be learned, and is taught knowing them', () => withCourse(async ({ store, llm, jobs, lessons, courseId, first, second, third, boardOf }) => {
+  await store.updateJson(store.paths.progress(courseId), null, value => ({ courseId, concepts: {}, reviews: {}, events: [], ...value, lessons: { [second.id]: { status: 'done' } } }))
+  assert.equal((await lessons.get({ courseId, lessonId: first.id })).next.id, third.id)
+  await finish(jobs, (await lessons.prepare({ courseId, lessonId: first.id })).job)
+  const [told] = llm.lessonPrompts()
+  assert.match(told, /<taught_before>\nLearned already as well, though further on in the outline:\n- 运算顺序 — 运算顺序\n<\/taught_before>/u)
+  assert.match(told, /<coming_next>\n- 认识分数/u)
+  const done = await lessons.complete({ courseId, lessonId: first.id, selfRating: 4 })
+  assert.equal(done.next.id, third.id)
+  assert.ok((await boardOf(third)).steps.length, 'and that one is prepared')
+  await settle()
+  assert.equal(await store.exists(store.paths.board(courseId, second.id)), false)
+  // Gone through again it leads to the one after it, learned or not.
+  assert.equal((await lessons.get({ courseId, lessonId: first.id })).next.id, second.id)
+  assert.equal((await lessons.complete({ courseId, lessonId: first.id, selfRating: 4 })).next.id, second.id)
+}))
+
 test('the last lesson prepares nothing and promises nothing', () => withCourse(async ({ llm, lessons, courseId, third, answer }) => {
   await answer(third, third.concepts, 3, { confidence: 'sure' })
   const done = await lessons.complete({ courseId, lessonId: third.id, selfRating: 5 })

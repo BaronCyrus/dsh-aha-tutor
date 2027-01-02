@@ -180,6 +180,23 @@ a.aha-btn{text-decoration:none}
 .aha-proposalNotes li::before{flex:none;width:1em;content:"✓";color:var(--aha-ok)}
 .aha-proposalNotes li[data-kind=weak]{color:#b7791f}.aha-proposalNotes li[data-kind=weak]::before{content:"⚠";color:inherit}
 .aha-courseTime{gap:6px}
+.aha-upForm{gap:14px}
+.aha-upTime{align-items:stretch;gap:12px}.aha-upTime .aha-label{flex:1 1 200px}.aha-upTime .aha-input,.aha-upTime .aha-select{flex:1}
+.aha-upExam{max-width:420px;margin-left:28px;width:calc(100% - 28px)}
+.aha-upGoal{font-weight:600;overflow-wrap:anywhere}
+.aha-upTable{gap:14px}
+.aha-upGroup{display:flex;flex-direction:column;gap:4px}
+.aha-upGroup>summary{cursor:pointer;font-weight:600}
+.aha-upPoints{margin:0;padding:0;list-style:none;display:flex;flex-direction:column}
+.aha-upPoint{display:flex;align-items:flex-start;gap:12px;padding:9px 0}
+.aha-upPoint+.aha-upPoint{border-top:1px solid var(--aha-border)}
+.aha-upWhat{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
+.aha-upFrom{gap:2px 12px}
+.aha-upSources{display:inline-flex;flex-wrap:wrap;gap:2px 8px}
+.aha-upSources a{color:var(--aha-brand);text-decoration:none}.aha-upSources a:hover{text-decoration:underline}
+.aha-upSeen{color:var(--aha-ok)}
+.aha-upAsk{border-color:color-mix(in srgb,var(--aha-brand) 40%,var(--aha-border))}
+@container aha (max-width:520px){.aha-upPoint{flex-direction:column;gap:6px}}
 .aha-timeForm{align-items:flex-end;gap:10px}
 .aha-timeForm .aha-label{flex:0 1 200px}
 .aha-timeHint{flex-basis:100%}

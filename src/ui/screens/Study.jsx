@@ -429,14 +429,15 @@ function PracticeSummary({ set, stats, context, after, needs, recommendation, co
   }, [set, course, progress, after, needs])
   const step = useMemo(() => {
     if (!course || examId || onward) return null
-    // After a lesson's practice: the lesson after it, and its unit's quiz for
-    // a challenge. After a unit quiz: the first lesson after the unit.
+    // After a lesson's practice: the next lesson still to be learned, and its
+    // unit's quiz for a challenge. After a unit quiz: the next one after the unit.
     const rows = flattenLessons(course)
     // A set on a concept sits in its concept's lesson; after it comes the
     // learner's next lesson, wherever that is.
     const home = lessonId ?? (conceptId ? set.lessonId : null)
     const lessonRow = home ? rows.find(row => row.lesson.id === home) : null
-    const following = conceptId ? null : lessonRow ? lessonAfter(course, home)?.lesson.id : unitId ? rows.find((row, index) => index > rows.findLastIndex(entry => entry.unit.id === unitId))?.lesson.id : null
+    const from = lessonRow ? home : rows.findLast(row => row.unit.id === unitId)?.lesson.id
+    const following = conceptId || !from ? null : lessonAfter(course, from, progress)?.lesson.id
     return nextStepFor(recommendation, { lessonId: home, unitId: lessonRow?.unit.id ?? null, nextLessonId: following ?? nextLesson(course, progress)?.lesson.id })
   }, [course, progress, recommendation, lessonId, unitId, conceptId, examId, Boolean(onward), set])
 

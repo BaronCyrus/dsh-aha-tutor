@@ -293,13 +293,20 @@ test('a lesson an earlier version prepared, without marks, is written again once
     }
     await store.updateJson(store.paths.methods(), null, kept => ({ methods: kept.methods.map(method => ({ ...method, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' })) }))
     await change({ ...all, used })
-    const practised = async () => Boolean((await lessons.practice(NEXT)).job)
+    // Opening the lesson has its practice written in the background, which may
+    // have ended by now: what is kept says whether it was written again.
+    let kept = before
+    const practised = async () => {
+      const was = kept
+      const { job } = await lessons.practice(NEXT)
+      if (job) await ended(job)
+      kept = (await store.readJson(store.paths.practice(NEXT.courseId, NEXT.lessonId), null)).createdAt
+      return kept !== was
+    }
     const first = [(await all.open(NEXT)).rewritten, await practised()]
-    await Promise.all(jobsOf(all).map(job => ended(job)))
     const again = [(await all.open(NEXT)).rewritten, await practised()]
     return [title, first, again]
   }
-  const jobsOf = ({ jobs }) => [jobs.running(`practice:${NEXT.courseId}:lec_aaaaaa`)].filter(Boolean)
   const edit = ({ methods, used }) => methods.save({ id: used.id, method: { ...FOUR, steps: ['锁时空', '回扣'] } })
   const [yes, no] = [[true, true], [false, false]]
   assert.deepEqual(await now('changed since', edit), ['changed since', yes, no])

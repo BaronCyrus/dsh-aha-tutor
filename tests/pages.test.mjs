@@ -433,7 +433,7 @@ test('the books beside a board: the lesson’s own first, open where it starts',
   assert.equal(await store.readJson(store.paths.item('assist', fresh), null), null)
   assert.equal((await originals.books({ scope: { kind: 'thread', id: fresh, jobId: job.id } })).books[0]?.id, bookMeta.id)
   assert.deepEqual((await originals.books({ scope: { kind: 'thread', id: 'thd_other000001', jobId: job.id } })).books, [], 'that job is another thread’s')
-  await new Promise(resolve => setTimeout(resolve, 30))
+  for (let i = 0; i < 1500 && jobs.get(job.id).status === 'running'; i += 1) await new Promise(resolve => setTimeout(resolve, 2))
   assert.equal(jobs.get(job.id).status, 'done')
   await assert.rejects(originals.books({ scope: { kind: 'course', courseId: 'crs_nothere0001' } }), { code: 'not-found' })
 

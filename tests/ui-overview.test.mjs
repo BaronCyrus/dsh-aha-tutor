@@ -295,6 +295,21 @@ test('what is picked goes along to a new course or a question, or is gone over',
   await other.close()
 })
 
+test('back on the map, what was picked and the lesson that was open are still there', async () => {
+  const map = await overview()
+  await map.tick('求导法则')
+  await map.click(map.node('导数的概念'))
+  await map.click(map.node('导数的定义'))
+  const card = () => map.all(entry => entry.type === 'section' && entry.props.className === 'aha-overCard').map(entry => entry.props['aria-label'])
+  assert.deepEqual(card(), ['导数的定义'])
+  await map.update({ key: 'later', list: COURSES, ids, whole: true, subject: '', query: '', onWiden() {} })
+  assert.equal(map.asked('course/map').length, 2, 'the page was opened anew')
+  assert.equal(map.node('求导法则').props['data-pick'], 'all')
+  assert.match(map.text(), /已选 1 个单元/u)
+  assert.deepEqual(card(), ['导数的定义'])
+  await map.close()
+})
+
 test('more than can be used at once is said, and a part that could not be taken as well', async () => {
   const courses = many(31, 1, 1)
   const map = await overview({ list: courses, ids: new Set(courses.map(({ id }) => id)) }, { courses, height: 5000 })
@@ -389,10 +404,10 @@ test('the courses page switches between cards and the map, which its filters go 
 
 const LISTED = COURSES.filter(({ status }) => status === 'ready').map(entry => ({ id: `mat_crs${entry.id.slice(4)}`, courseId: entry.id, kind: 'course', title: entry.title, emoji: entry.emoji, taught: entry.units.flatMap(({ lessons }) => lessons).filter(({ taught }) => taught).length, total: entry.units.flatMap(({ lessons }) => lessons).length, filing: entry.filing, brief: { topics: [] } }))
 
-async function picker(selected, { cuts = [], ...props } = {}) {
+async function picker(selected, { cuts = [], answers = {}, ...props } = {}) {
   const state = { selected, closed: 0 }
   const given = () => ({ selected: state.selected, onChange: value => { state.selected = value }, onClose: () => { state.closed += 1 }, ...props })
-  const box = await open('MaterialPicker', given(), { answers: { 'library/courses': { courses: LISTED, cuts }, 'folder/list': { folders: [] } } })
+  const box = await open('MaterialPicker', given(), { answers: { 'library/courses': { courses: LISTED, cuts }, 'folder/list': { folders: [] }, ...answers } })
   const draw = () => box.update(given())
   await box.click(box.all(entry => entry.props.role === 'tab')[1])
   await draw()
@@ -459,8 +474,15 @@ test('a part the course has already is not added twice, and one that fails keeps
   await box.unfold('函数与导数')
   await box.tickBox('函数与导数', '选上 导数的概念')
   await box.finish()
-  assert.deepEqual(box.state.selected, [])
+  assert.deepEqual([box.state.selected, box.state.closed], [[], 1])
   await box.close()
+  const failing = await picker([], { answers: { 'library/cut': () => { throw Object.assign(new Error('gone'), { code: 'aha-tutor/not-found' }) } } })
+  await failing.unfold('函数与导数')
+  await failing.tickBox('函数与导数', '选上 导数的概念')
+  await failing.finish()
+  assert.deepEqual([failing.state.selected, failing.state.closed, failing.all(entry => entry.props.role === 'alert').length], [[], 0, 1])
+  assert.ok(!failing.buttons('确定')[0].props.disabled, 'to try again, or to pick something else')
+  await failing.close()
   const room = await picker(['mat_book00001', 'mat_notes0001'], { max: 2 })
   assert.ok(room.ticks('函数与导数')[0].props.disabled)
   assert.equal(room.buttons('选单元').length, 0, 'there is no room for any of it')

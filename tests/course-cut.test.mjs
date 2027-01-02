@@ -199,6 +199,14 @@ test('a long pick loses what its lessons are on before it loses lessons', () => 
   assert.deepEqual(shownContents(outline, { maxChars: 600 }).map(({ title, n, said }) => [title, n, said]), [['单元', 1, undefined]])
 })
 
+test('among books a pick keeps every one of its lessons', () => {
+  const entries = [{ title: '单元', level: 1, key: 'unt_long0001', note: 'not taught yet' }, ...Array.from({ length: 60 }, (_, index) => ({ title: `第${index}讲的题目`, level: 3, key: `les_long${index}`, note: 'not taught yet', about: '一个知识点' }))]
+  const pick = { meta: { id: 'mat_cutlong00001', kind: 'course', title: '数学 · 单元', courseTitle: '数学', taught: 0, total: 60, outline: { source: 'course', entries } }, chunks: [] }
+  const books = Array.from({ length: 8 }, (_, index) => ({ meta: { id: `mat_book0000${index}`, kind: 'markdown', title: `课本${index}`, chars: 10 }, chunks: [] }))
+  const summary = materialsSummary([...books, pick])
+  assert.deepEqual(entries.filter(({ title }) => !summary.includes(title)), [])
+})
+
 test('what the teacher says of it in class and in an answer names the course, never the pick', async t => {
   const { store, teach, pick } = await setup(t)
   await teach(MATH, 'les_rate0001', '平均变化率', '先看两点连线的斜率。')

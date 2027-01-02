@@ -107,6 +107,17 @@ test('while an outline is written the view follows what comes last, until the le
   await map.close()
 })
 
+test('an outline that was changed is shown from its beginning again', async () => {
+  const [map, fresh] = [await open(2), await open(3)]
+  await map.drag(120, 80)
+  const moved = cameraOf(map.view)
+  await map.show(3)
+  assert.notDeepEqual(cameraOf(map.view), moved)
+  assert.deepEqual(cameraOf(map.view), cameraOf(fresh.view))
+  await map.close()
+  await fresh.close()
+})
+
 test('only the boxes near the view are drawn, others as it moves; a press that drags picks nothing', async () => {
   const picked = []
   const map = await open(40, { onPick: key => picked.push(key) })

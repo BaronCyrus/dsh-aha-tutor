@@ -282,6 +282,18 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     ].filter(({ item }) => item.conceptIds?.includes(conceptId))
   }
 
+  // The same from every lesson on it. A lesson that goes over an idea again
+  // (lessons.js complete) is on it as much as the one before, and has no
+  // questions of its own until it is practised.
+  async function everyQuestionOn(course, conceptId, files = new Map()) {
+    const kept = new Map()
+    for (const { lesson } of flattenLessons(course)) {
+      if (!lesson.concepts?.some(concept => concept.id === conceptId)) continue
+      for (const question of await questionsOn(course, { id: conceptId, lessonId: lesson.id }, files)) kept.set(itemKey(question.source), question)
+    }
+    return [...kept.values()]
+  }
+
   // The exams of active courses with what each covers: the concepts learned
   // so far, which its review round asks once more (ready: false when there
   // is nothing to ask today, its only questions having been missed today),
@@ -322,7 +334,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
           continue
         }
         const practises = entry => mistakeConcepts(entry).includes(id)
-        const questions = near ? await questionsOn(course, { id, lessonId }, files) : null
+        const questions = near ? await everyQuestionOn(course, id, files) : null
         if (questions && !questions.length && !open.some(practises)) {
           unready.push({ ...place, kind: 'questions' })
           continue
@@ -721,10 +733,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     const lists = new Map()
     for (const id of weak) {
       const missed = list => list.filter(entry => mistakeConcepts(entry).includes(id)).map(entry => mistakeItem(course, entry))
-      const taught = flattenLessons(course).filter(({ lesson }) => lesson.concepts.some(concept => concept.id === id))
-      const kept = new Map()
-      for (const { lesson } of taught) for (const question of await questionsOn(course, { id, lessonId: lesson.id }, files)) kept.set(itemKey(question.source), question)
-      const others = notMissed([...kept.values()], open)
+      const others = notMissed(await everyQuestionOn(course, id, files), open)
         .filter(({ item }) => !needsGrader(item))
         .sort((a, b) => lastAt(a) - lastAt(b) || isWrittenKind(b.item.kind) - isWrittenKind(a.item.kind))
       lists.set(id, [...missed(due), ...others.map(question => conceptItem(course, index.get(id), question)), ...missed(open.filter(entry => !due.includes(entry)))])
@@ -761,7 +770,7 @@ export function createLearner({ store, llm, now = () => new Date(), logger, mist
     return async conceptId => {
       const concept = index.get(conceptId)
       if (!concept) return null
-      const candidates = notMissed(await questionsOn(course, concept, files), open)
+      const candidates = notMissed(await everyQuestionOn(course, conceptId, files), open)
       const pick = longestAgo(reviewKinds(candidates, progress.concepts?.[conceptId], at), answered)
       return pick && conceptItem(course, concept, pick)
     }

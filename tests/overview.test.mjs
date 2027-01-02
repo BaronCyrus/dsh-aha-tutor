@@ -136,6 +136,27 @@ test('mistakes due again come first in it, also those of a unit\'s quiz when the
   assert.deepEqual(asked(lessonRound), ['math:定义一'], 'a question of the quiz goes with the whole unit')
 })
 
+test('an idea that got a lesson to go over it again is asked before that one is taken, in every kind of review', async t => {
+  const { store, courses, learner, asked } = await setup(t)
+  const again = { ...lesson('again001', '巩固：导数', []), concepts: [{ id: 'cpt_deriv001', name: '导数' }], kind: 'remedial' }
+  await store.updateJson(store.paths.course(MATH.id), null, course => {
+    course.units[0].lectures[0].lessons.push(again)
+    return course
+  })
+  await store.updateJson(store.paths.progress(MATH.id), null, progress => ({ ...progress, reviews: { cpt_deriv001: { dueAt: iso(NOW - DAY) } } }))
+  await store.writeJson(store.paths.plan(), { exams: [{ id: 'exm_finals001', title: '期末', day: '2027-01-05', courseId: MATH.id }], checks: [] })
+  const today = '2027-01-02'
+  const [, math] = (await courses.map()).courses
+  assert.deepEqual(math.units[0].lessons.map(({ title, due }) => [title, due]), [['平均变化率', undefined], ['导数的定义', undefined], ['巩固：导数', 1]])
+  assert.ok(asked(await learner.reviewSession({ today })).includes('math:定义一'), 'what is due')
+  assert.ok(asked(await learner.reviewSession({ examId: 'exm_finals001', today })).includes('math:定义一'), 'what an exam asks once more')
+  for (const keys of [['les_deriv001'], ['les_again001']]) assert.deepEqual(asked(await learner.reviewSession({ picks: [{ courseId: MATH.id, keys }] })), ['math:定义一'], `what was picked: ${keys}`)
+  // Once it has questions of its own, those never answered come before.
+  await store.writeJson(store.paths.practice(MATH.id, 'les_again001'), { items: [question('a1', 'deriv001', '巩固一')] })
+  await store.updateJson(store.paths.progress(MATH.id), null, progress => ({ ...progress, evidenceLog: [{ id: 'evd_first00001', at: iso(NOW - 2 * DAY), lessonId: 'les_deriv001', conceptIds: ['cpt_deriv001'], evidence: { kind: 'practice', score: 1 }, item: { key: 'practice:les_deriv001:d1' } }] }))
+  assert.deepEqual(asked(await learner.reviewSession({ picks: [{ courseId: MATH.id, keys: ['les_again001'] }] })), ['math:巩固一'])
+})
+
 test('the browser asks for the map, a part of a course and a round on it; anything else is refused', async () => {
   const seen = []
   const keep = name => request => { seen.push([name, request]); return {} }
